@@ -177,9 +177,9 @@ test('chat search result rows render current names/handles and navigate by UUID'
   const custom = f.ctx.userRowHtml(f.tables.profiles[1], false);
   assert.match(initial, /FreeUpper User/);
   assert.match(initial, /@fu111111111111/);
-  assert.match(initial, /startConversationWith\\('b'\\)/);
+  assert.match(initial, /startConversationWith\('b'\)/);
   assert.match(custom, /Custom Public Name/);
   assert.match(custom, /@custom_handle/);
-  assert.match(custom, /startConversationWith\\('c'\\)/);
+  assert.match(custom, /startConversationWith\('c'\)/);
   assert.doesNotMatch(initial + custom, /@[^< ]+@/);
 });
