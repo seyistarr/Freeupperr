@@ -4224,6 +4224,21 @@
             selectConversation(conversation.id);
         }
 
+        // Preserve the fast in-memory path used by an already-loaded chat list.
+        // Restore visibility before opening if this user previously hid the row.
+        const cachedConversation = conversations.find(c =>
+            c.user1_id === id1 && c.user2_id === id2
+        );
+        if (cachedConversation) {
+            try {
+                await restoreAndOpenConversation(cachedConversation);
+            } catch (err) {
+                console.error('Could not restore cached conversation:', err);
+                showToast(err.message || 'Failed to reopen conversation', 'r');
+            }
+            return;
+        }
+
         try {
             // Query the exact ordered participant pair. A broad OR can match
             // unrelated conversations and make maybeSingle() fail.
