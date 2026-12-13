@@ -64,7 +64,9 @@ BEGIN
     NEW.initiated_by := NULL;
     RETURN NEW;
   END IF;
-  IF auth.uid() IS NULL OR auth.uid() NOT IN (NEW.user1_id, NEW.user2_id) THEN
+  IF auth.uid() IS NULL OR NEW.user1_id IS NULL OR NEW.user2_id IS NULL
+     OR NEW.user1_id = NEW.user2_id
+     OR auth.uid() NOT IN (NEW.user1_id, NEW.user2_id) THEN
     RAISE EXCEPTION 'A direct conversation must be initiated by a participant'
       USING ERRCODE = '42501';
   END IF;
