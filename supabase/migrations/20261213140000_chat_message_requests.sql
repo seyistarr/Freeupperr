@@ -155,7 +155,7 @@ CREATE OR REPLACE FUNCTION public.chat_respond_to_request(
 )
 RETURNS text
 LANGUAGE sql
-SECURITY INVOKER
+SECURITY DEFINER
 SET search_path = ''
 AS $function$
   SELECT chat_requests_private.respond_to_request(p_conversation_id, p_action);
