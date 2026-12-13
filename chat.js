@@ -1454,7 +1454,7 @@
                 const lastMsg = eligibleMsgs.length ? eligibleMsgs.reduce((a, b) =>
                     new Date(a.created_at) > new Date(b.created_at) ? a : b) : null;
                 const base = { ...conv, lastMessage: lastMsg, lastMessageTime: lastMsg ? lastMsg.created_at :
-                        conv.updated_at };
+                        conv.updated_at, hasInitiatorMessage: !!conv.initiated_by && msgs.some(m => m.sender_id === conv.initiated_by) };
 
                 base.unreadCount = eligibleMsgs.filter(m =>
                     m.sender_id !== currentUserId &&
@@ -1491,12 +1491,21 @@
         requests: { title: 'Message Requests', sub: 'People who want to chat with you.', search: false, placeholder: '' }
     };
     function isIncomingRequest(c) {
+        // A request becomes visible to the recipient only after the initiator's first message.
         return !c.is_group && !c.is_note && c.request_status === 'pending' &&
-            c.initiated_by && c.initiated_by !== currentUserId;
+            c.initiated_by && c.initiated_by !== currentUserId && c.hasInitiatorMessage;
     }
     function isIgnoredRequest(c) {
-        return !c.is_group && !c.is_note && c.request_status === 'ignored' &&
-            c.initiated_by !== currentUserId;
+        // Ignored requests stay out of both participants' normal chat lists.
+        return !c.is_group && !c.is_note && c.request_status === 'ignored';
+    }
+    function isUnstartedIncomingRequest(c) {
+        return !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by && c.initiated_by !== currentUserId && !c.hasInitiatorMessage;
+    }
+    function isOutgoingPendingRequest(c) {
+        return !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by === currentUserId && c.hasInitiatorMessage;
     }
     async function loadGroupMemberCounts() {
         const ids = conversations.filter(c => c.is_group && !c.is_note).map(c => c.id);
@@ -1532,7 +1541,7 @@
         renderConversations('');
     };
     function updateChatTabCounts() {
-        const available = conversations.filter(c => !(c.archived_by || []).includes(currentUserId) && !isIgnoredRequest(c));
+        const available = conversations.filter(c => !(c.archived_by || []).includes(currentUserId) && !isIgnoredRequest(c) && !isUnstartedIncomingRequest(c));
         const requestCount = available.filter(isIncomingRequest).length;
         const unreadCount = available.filter(c => !isIncomingRequest(c) && c.unreadCount > 0).length;
         [['tabUnreadCount', unreadCount], ['tabRequestCount', requestCount]].forEach(([id,count]) => {
@@ -1647,7 +1656,7 @@
         let html = '';
 
         let matchedConvs = conversations.filter(c =>
-            !(c.archived_by || []).includes(currentUserId) && !isIgnoredRequest(c) &&
+            !(c.archived_by || []).includes(currentUserId) && !isIgnoredRequest(c) && !isUnstartedIncomingRequest(c) &&
             (chatTab === 'requests' ? isIncomingRequest(c) : !isIncomingRequest(c)) &&
             (chatTab !== 'unread' || c.unreadCount > 0) &&
             (chatTab !== 'groups' || (c.is_group && !c.is_note))
@@ -1792,6 +1801,13 @@
     window.openMyProfile = function() { if (currentUserId && window.Router && window.Router.openProfile) window.Router.openProfile(currentUserId); };
 
     window.selectConversation = async function(convId) {
+        // Keep request checks local: isolated browser harnesses may evaluate
+        // this entrypoint without the surrounding IIFE helper declarations.
+        const incomingRequest = c => !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by && c.initiated_by !== currentUserId && c.hasInitiatorMessage;
+        const ignoredRequest = c => !c.is_group && !c.is_note && c.request_status === 'ignored';
+        const outgoingPendingRequest = c => !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by === currentUserId && c.hasInitiatorMessage;
         window.cancelVoiceRecording?.();
         stopActivity();
         stopTypingBroadcast();
@@ -1814,6 +1830,18 @@
         if (sendBtn) { sendBtn.disabled = true; sendBtn.classList.remove('visible'); }
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
+        // Incoming requests are read-only until the recipient accepts them.
+        if (incomingRequest(conv) || ignoredRequest(conv) || outgoingPendingRequest(conv)) {
+            canSendMessages = false;
+            if (messageInput) messageInput.disabled = true;
+            if (sendBtn) sendBtn.disabled = true;
+            if (incomingRequest(conv)) {
+                messagesArea.innerHTML = '<div class="no-messages"><p>Accept this message request before replying.</p></div>';
+            } else if (outgoingPendingRequest(conv)) {
+                messagesArea.innerHTML = '<div class="no-messages"><p>Your message request has been sent. You can send another message after it is accepted.</p></div>';
+            }
+            return;
+        }
 
         if (!conv.is_group) {
             selectedPartnerId = conv.otherUserId;
@@ -3511,6 +3539,11 @@
     async function sendMessageToConv(text, type = 'text', mediaUrl = null, replyTo = null, pollData = null,
         mediaUrls = null, voiceDurationSecs = null, mediaMeta = null, convId = selectedConversationId) {
         if (!convId) return;
+        const targetConversation = conversations.find(c => c.id === convId);
+        if (targetConversation && (isIncomingRequest(targetConversation) || isIgnoredRequest(targetConversation) || isOutgoingPendingRequest(targetConversation))) {
+            showToast(window.fuT('Wait until the message request is accepted before sending another message'), 'o');
+            return;
+        }
         if (convId === selectedConversationId && (isBlockedConversation || !canSendMessages)) return;
         const payload = {
             conversation_id: convId,
@@ -4201,6 +4234,10 @@
     window.startConversationWith = async function(otherUserId) {
         if (otherUserId === currentUserId) return;
         closeNewChatModal();
+        // Keep this entrypoint self-contained for isolated integration harnesses.
+        const incomingRequest = c => !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by && c.initiated_by !== currentUserId && c.hasInitiatorMessage;
+        const ignoredRequest = c => !c.is_group && !c.is_note && c.request_status === 'ignored';
 
         const status = await getBlockStatus(otherUserId);
         if (status.blocked) {
@@ -4230,6 +4267,14 @@
             c.user1_id === id1 && c.user2_id === id2
         );
         if (cachedConversation) {
+            if (incomingRequest(cachedConversation)) {
+                window.setChatTab('requests');
+                return;
+            }
+            if (ignoredRequest(cachedConversation)) {
+                showToast(window.fuT('This message request was ignored'), 'o');
+                return;
+            }
             try {
                 await restoreAndOpenConversation(cachedConversation);
             } catch (err) {
@@ -4252,6 +4297,15 @@
                 .maybeSingle();
             if (lookupError) throw lookupError;
             if (existingConv) {
+                if (incomingRequest(existingConv)) {
+                    await loadConversations();
+                    window.setChatTab('requests');
+                    return;
+                }
+                if (ignoredRequest(existingConv)) {
+                    showToast(window.fuT('This message request was ignored'), 'o');
+                    return;
+                }
                 await restoreAndOpenConversation(existingConv);
                 return;
             }
@@ -4282,6 +4336,15 @@
                         .maybeSingle();
                     if (fetchError) throw fetchError;
                     if (!racedConversation) throw new Error('Conversation already exists but could not be loaded');
+                    if (incomingRequest(racedConversation)) {
+                        await loadConversations();
+                        window.setChatTab('requests');
+                        return;
+                    }
+                    if (ignoredRequest(racedConversation)) {
+                        showToast(window.fuT('This message request was ignored'), 'o');
+                        return;
+                    }
                     await restoreAndOpenConversation(racedConversation);
                     return;
                 }
