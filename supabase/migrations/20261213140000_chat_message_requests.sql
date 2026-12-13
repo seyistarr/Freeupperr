@@ -185,6 +185,10 @@ CREATE POLICY chat_message_request_send_guard
           OR (
             c.request_status = 'pending'
             AND c.initiated_by = auth.uid()
+            AND NOT EXISTS (
+              SELECT 1 FROM public.messages prior
+              WHERE prior.conversation_id = messages.conversation_id
+            )
           )
         )
     )
