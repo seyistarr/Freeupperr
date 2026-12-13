@@ -1491,8 +1491,10 @@
         requests: { title: 'Message Requests', sub: 'People who want to chat with you.', search: false, placeholder: '' }
     };
     function isIncomingRequest(c) {
+        // A request becomes visible to the recipient only after the initiator's first message.
         return !c.is_group && !c.is_note && c.request_status === 'pending' &&
-            c.initiated_by && c.initiated_by !== currentUserId;
+            c.initiated_by && c.initiated_by !== currentUserId &&
+            c.lastMessage && c.lastMessage.sender_id === c.initiated_by;
     }
     function isIgnoredRequest(c) {
         // Ignored requests stay out of both participants' normal chat lists.
