@@ -1570,6 +1570,8 @@
                 window.setChatTab('all');
                 await window.selectConversation(convId);
             } else {
+                if (selectedConversationId === convId) window.closeChatView();
+                window.setChatTab('requests');
                 showToast(window.fuT('Request ignored'), 'g');
             }
         } catch (error) {
