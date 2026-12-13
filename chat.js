@@ -3376,6 +3376,25 @@
         const ignored = conversations.filter(isIgnoredRequest);
         let modal = document.getElementById('fuIgnoredModal');
         if (!modal) { modal = document.createElement('div'); modal.id = 'fuIgnoredModal'; modal.className = 'fu-screen'; document.body.appendChild(modal); }
+        // Delegate row activation in capture phase: taps on any nested row content
+        // reliably open the conversation, including on mobile Safari.
+        if (!modal.dataset.ignoredRowEventsBound) {
+            modal.addEventListener('click', function(e) {
+                const row = e.target.closest('[data-ignored-conversation-id]');
+                if (!row || !modal.contains(row)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                window.openIgnoredConversation(row.dataset.ignoredConversationId);
+            }, true);
+            modal.addEventListener('keydown', function(e) {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                const row = e.target.closest('[data-ignored-conversation-id]');
+                if (!row || !modal.contains(row)) return;
+                e.preventDefault();
+                window.openIgnoredConversation(row.dataset.ignoredConversationId);
+            });
+            modal.dataset.ignoredRowEventsBound = '1';
+        }
         const listHtml = ignored.map(c => {
             const other = c.otherUser || {};
             const name = c.is_group ? (c.group_name || 'Group') : (other.display_name || other.username || 'User');
@@ -3383,7 +3402,7 @@
             const last = c.lastMessage;
             const preview = last ? (last.sender_id === currentUserId ? 'You: ' : '') + (last.text || mediaLabel(last.message_type)) : 'No messages yet';
             const time = c.lastMessageTime ? formatDate(c.lastMessageTime) : '';
-            return '<div class="conv-swipe-wrap"><div class="conv-item" style="cursor:pointer" onclick="openIgnoredConversation(\'' + c.id + '\')"><div class="av ' + (c.is_group ? 'av-group' : '') + '"><img src="' + avatar + '" alt="' + escapeHtml(name) + '" ' + avatarErrAttr() + '></div><div class="conv-info"><div class="conv-name">' + escapeHtml(name) + '</div><div class="conv-last-msg">' + escapeHtml(preview) + '</div></div><div class="conv-time-row"><div class="conv-time">' + escapeHtml(time) + '</div><span class="conv-more-btn" title="Ignored"><i class="ri-forbid-2-line"></i></span></div></div></div>';
+            return '<div class="conv-swipe-wrap"><div class="conv-item" role="button" tabindex="0" data-ignored-conversation-id="' + escapeHtml(c.id) + '" style="cursor:pointer;touch-action:manipulation"><div class="av ' + (c.is_group ? 'av-group' : '') + '"><img src="' + avatar + '" alt="' + escapeHtml(name) + '" ' + avatarErrAttr() + '></div><div class="conv-info"><div class="conv-name">' + escapeHtml(name) + '</div><div class="conv-last-msg">' + escapeHtml(preview) + '</div></div><div class="conv-time-row"><div class="conv-time">' + escapeHtml(time) + '</div><span class="conv-more-btn" title="Ignored"><i class="ri-forbid-2-line"></i></span></div></div></div>';
         }).join('');
         modal.innerHTML = '<div class="fu-screen-header"><button onclick="closeIgnoredModal()"><i class="ri-arrow-left-line"></i></button><h3>Ignored Chats</h3></div><div class="fu-body">' + (listHtml || '<div class="fu-empty-tab">No ignored chats.</div>') + '</div>';
         document.body.classList.add('modal-lock');
@@ -3392,10 +3411,13 @@
 
     window.openIgnoredConversation = async function(convId) {
         const conv = conversations.find(c => c.id === convId && isIgnoredRequest(c));
-        if (!conv) return;
+        if (!conv) {
+            console.warn('Ignored conversation is no longer available:', convId);
+            return;
+        }
         returnToIgnoredAfterChat = true;
         closeIgnoredModal();
-        await selectConversation(convId);
+        await window.selectConversation(conv.id);
     };
 
     window.closeIgnoredModal = function() {
