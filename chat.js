@@ -3839,27 +3839,46 @@
             }
 
             xhr.onload = () => {
-                if (xhr.status === 200) {
+                const status = Number(xhr.status) || 0;
+                if (status >= 200 && status < 300) {
+                    let data;
                     try {
-                        const data = JSON.parse(xhr.responseText);
-                        resolve({ url: data.secure_url, type: resourceType });
-                    } catch (e) { reject(new Error('Invalid response from Cloudinary')); }
-                } else {
-                    let details = '';
-                    try {
-                        const response = JSON.parse(xhr.responseText);
-                        details = response?.error?.message || xhr.responseText;
+                        data = JSON.parse(xhr.responseText || '{}');
                     } catch (e) {
-                        details = xhr.responseText || xhr.statusText || 'No response details';
+                        console.error('Cloudinary returned an unreadable success response:', {
+                            status, resourceType, preset, response: xhr.responseText
+                        });
+                        reject(new Error('Cloudinary returned an invalid success response'));
+                        return;
                     }
-                    console.error('Cloudinary upload rejected:', {
-                        status: xhr.status,
-                        resourceType,
-                        preset,
-                        response: details
-                    });
-                    reject(new Error(`Upload failed (HTTP ${xhr.status}): ${details}`));
+                    if (!data.secure_url || typeof data.secure_url !== 'string') {
+                        console.error('Cloudinary success response did not include secure_url:', {
+                            status, resourceType, preset, response: data
+                        });
+                        reject(new Error('Cloudinary upload response did not include a secure file URL'));
+                        return;
+                    }
+                    resolve({ url: data.secure_url, type: resourceType, assetId: data.asset_id || null });
+                    return;
                 }
+
+                let response = null;
+                let details = '';
+                try {
+                    response = JSON.parse(xhr.responseText);
+                    details = response?.error?.message || xhr.responseText;
+                } catch (e) {
+                    details = xhr.responseText || xhr.statusText || 'No response details';
+                }
+                console.error('Cloudinary upload rejected:', {
+                    status, resourceType, preset, response, responseText: xhr.responseText
+                });
+                const error = new Error(`Upload failed (HTTP ${status}): ${details}`);
+                error.status = status;
+                error.resourceType = resourceType;
+                error.uploadPreset = preset;
+                error.providerResponse = response;
+                reject(error);
             };
             xhr.onerror = () => reject(new Error('Network error during upload'));
             xhr.ontimeout = () => reject(new Error('Upload timed out'));
@@ -4192,16 +4211,51 @@
         const id1 = currentUserId < otherUserId ? currentUserId : otherUserId;
         const id2 = currentUserId < otherUserId ? otherUserId : currentUserId;
 
-        let existing = conversations.find(c =>
-            (c.user1_id === id1 && c.user2_id === id2)
-        );
+        async function restoreAndOpenConversation(conversation) {
+            const hiddenBy = (conversation.hidden_by || []).filter(id => id !== currentUserId);
+            if (hiddenBy.length !== (conversation.hidden_by || []).length) {
+                const { error: restoreError } = await sb
+                    .from('conversations')
+                    .update({ hidden_by: hiddenBy })
+                    .eq('id', conversation.id);
+                if (restoreError) throw restoreError;
+            }
+            await loadConversations();
+            selectConversation(conversation.id);
+        }
 
-        if (existing) {
-            selectConversation(existing.id);
+        // Preserve the fast in-memory path used by an already-loaded chat list.
+        // Restore visibility before opening if this user previously hid the row.
+        const cachedConversation = conversations.find(c =>
+            c.user1_id === id1 && c.user2_id === id2
+        );
+        if (cachedConversation) {
+            try {
+                await restoreAndOpenConversation(cachedConversation);
+            } catch (err) {
+                console.error('Could not restore cached conversation:', err);
+                showToast(err.message || 'Failed to reopen conversation', 'r');
+            }
             return;
         }
 
         try {
+            // Query the exact ordered participant pair. A broad OR can match
+            // unrelated conversations and make maybeSingle() fail.
+            const { data: existingConv, error: lookupError } = await sb
+                .from('conversations')
+                .select('*')
+                .eq('user1_id', id1)
+                .eq('user2_id', id2)
+                .eq('is_group', false)
+                .eq('is_note', false)
+                .maybeSingle();
+            if (lookupError) throw lookupError;
+            if (existingConv) {
+                await restoreAndOpenConversation(existingConv);
+                return;
+            }
+
             const { data, error } = await sb
                 .from('conversations')
                 .insert({
@@ -4216,17 +4270,19 @@
 
             if (error) {
                 if (error.code === '23505') {
-                    const { data: existingConv, error: fetchError } = await sb
+                    // Another device may have created the same pair after our
+                    // lookup. Fetch that exact row and restore it for this user.
+                    const { data: racedConversation, error: fetchError } = await sb
                         .from('conversations')
                         .select('*')
-                        .or(`user1_id.eq.${id1},user2_id.eq.${id2}`)
+                        .eq('user1_id', id1)
+                        .eq('user2_id', id2)
+                        .eq('is_group', false)
+                        .eq('is_note', false)
                         .maybeSingle();
-                    if (fetchError || !existingConv) {
-                        showToast(window.fuT('Could not find the conversation'), 'r');
-                        return;
-                    }
-                    await loadConversations();
-                    selectConversation(existingConv.id);
+                    if (fetchError) throw fetchError;
+                    if (!racedConversation) throw new Error('Conversation already exists but could not be loaded');
+                    await restoreAndOpenConversation(racedConversation);
                     return;
                 }
                 throw error;
@@ -6547,10 +6603,42 @@
                 container.innerHTML = ''; container.appendChild(pre);
                 return true;
             }
-        } catch (err) { console.warn('doc render failed:', err); }
-        container.innerHTML = `<div class="doc-msg"><div style="font-size:3.5rem">📄</div>
-            <div style="margin-top:10px;font-weight:700;color:#fff">Preview not available</div>
-            ${url ? `<button class="doc-dl" onclick="downloadMedia('${url}')">Download</button>` : ''}</div>`;
+        } catch (err) {
+            console.warn('doc render failed:', {
+                extension: ext,
+                sourceType: src instanceof Blob ? 'blob' : 'url',
+                error: err?.message || String(err)
+            });
+            container.dataset.previewError = err?.message || 'Document preview failed';
+        }
+        const unsupported = !['pdf', 'docx', 'xlsx', 'xls', 'csv', 'txt'].includes(ext);
+        const detail = container.dataset.previewError ||
+            (unsupported ? 'This file type cannot be previewed here.' : 'The file could not be loaded for preview.');
+        container.replaceChildren();
+        const fallback = document.createElement('div');
+        fallback.className = 'doc-msg';
+        const icon = document.createElement('div');
+        icon.style.fontSize = '3.5rem';
+        icon.textContent = '📄';
+        const heading = document.createElement('div');
+        heading.style.marginTop = '10px';
+        heading.style.fontWeight = '700';
+        heading.style.color = '#fff';
+        heading.textContent = 'Preview not available';
+        const reason = document.createElement('div');
+        reason.style.marginTop = '6px';
+        reason.style.color = 'var(--muted, #aaa)';
+        reason.textContent = detail;
+        fallback.append(icon, heading, reason);
+        if (url) {
+            const button = document.createElement('button');
+            button.className = 'doc-dl';
+            button.type = 'button';
+            button.textContent = 'Download';
+            button.addEventListener('click', () => window.downloadMedia(url));
+            fallback.appendChild(button);
+        }
+        container.appendChild(fallback);
         return false;
     }
 
