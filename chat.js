@@ -1851,7 +1851,7 @@
         const pendingIncoming = incomingRequest(conv);
         const pendingOutgoing = outgoingPendingRequest(conv);
         const pendingRequest = pendingIncoming || pendingOutgoing;
-        if (ignoredRequest(conv)) return;
+        const isIgnoredConversation = ignoredRequest(conv);
         // Render request actions locally so isolated chat entrypoints do not depend on
         // tab-module lexical helpers. Opening the room never changes request_status.
         const requestBanner = document.getElementById('pendingRequestBanner');
@@ -1865,7 +1865,7 @@
                 requestBanner.innerHTML = '';
             }
         }
-        if (messageInputArea.style) messageInputArea.style.display = pendingRequest ? 'none' : '';
+        if (messageInputArea.style) messageInputArea.style.display = (pendingRequest || isIgnoredConversation) ? 'none' : '';
 
         if (!conv.is_group) {
             selectedPartnerId = conv.otherUserId;
@@ -1942,10 +1942,10 @@
         const allowed = await canSendInConversation(conv);
         if (selection !== activitySession || selectedConversationId !== convId) return;
         // Pending requests are readable by both participants but remain send-locked.
-        canSendMessages = pendingRequest ? false : allowed;
+        canSendMessages = (pendingRequest || isIgnoredConversation) ? false : allowed;
 
-        if (pendingRequest) {
-            // Keep the composer hidden, not replaced with the group-admin restriction.
+        if (pendingRequest || isIgnoredConversation) {
+            // Pending and ignored requests remain read-only; never expose the composer.
             if (messageInputArea.style) messageInputArea.style.display = 'none';
         } else if (!canSendMessages) {
             if (!messageInputArea.dataset.defaultHtml) {
@@ -3386,11 +3386,19 @@
             const last = c.lastMessage;
             const preview = last ? (last.sender_id === currentUserId ? 'You: ' : '') + (last.text || mediaLabel(last.message_type)) : 'No messages yet';
             const time = c.lastMessageTime ? formatDate(c.lastMessageTime) : '';
-            return '<div class="conv-swipe-wrap"><div class="conv-item"><div class="av ' + (c.is_group ? 'av-group' : '') + '"><img src="' + avatar + '" alt="' + escapeHtml(name) + '" ' + avatarErrAttr() + '></div><div class="conv-info"><div class="conv-name">' + escapeHtml(name) + '</div><div class="conv-last-msg">' + escapeHtml(preview) + '</div></div><div class="conv-time-row"><div class="conv-time">' + escapeHtml(time) + '</div><span class="conv-more-btn" title="Ignored"><i class="ri-forbid-2-line"></i></span></div></div></div>';
+            return '<div class="conv-swipe-wrap"><div class="conv-item" style="cursor:pointer" onclick="openIgnoredConversation(\'' + c.id + '\')"><div class="av ' + (c.is_group ? 'av-group' : '') + '"><img src="' + avatar + '" alt="' + escapeHtml(name) + '" ' + avatarErrAttr() + '></div><div class="conv-info"><div class="conv-name">' + escapeHtml(name) + '</div><div class="conv-last-msg">' + escapeHtml(preview) + '</div></div><div class="conv-time-row"><div class="conv-time">' + escapeHtml(time) + '</div><span class="conv-more-btn" title="Ignored"><i class="ri-forbid-2-line"></i></span></div></div></div>';
         }).join('');
         modal.innerHTML = '<div class="fu-screen-header"><button onclick="closeIgnoredModal()"><i class="ri-arrow-left-line"></i></button><h3>Ignored Chats</h3></div><div class="fu-body">' + (listHtml || '<div class="fu-empty-tab">No ignored chats.</div>') + '</div>';
         document.body.classList.add('modal-lock');
         requestAnimationFrame(() => modal.classList.add('open'));
+    };
+
+    window.openIgnoredConversation = async function(convId) {
+        const conv = conversations.find(c => c.id === convId && isIgnoredRequest(c));
+        if (!conv) return;
+        returnToIgnoredAfterChat = true;
+        closeIgnoredModal();
+        await selectConversation(convId);
     };
 
     window.closeIgnoredModal = function() {
@@ -6261,7 +6269,9 @@
     window.closeChatView = function() {
         window.cancelVoiceRecording?.();
         const shouldReturnToArchived = returnToArchivedAfterChat;
+        const shouldReturnToIgnored = returnToIgnoredAfterChat;
         returnToArchivedAfterChat = false;
+        returnToIgnoredAfterChat = false;
 
         if (chatSearch.open) closeChatSearch();
         stopActivity();
@@ -6310,9 +6320,8 @@
         applyChatBackground(null);
         const pbar = document.getElementById('pinnedMsgBar');
         if (pbar) pbar.style.display = 'none';
-        if (shouldReturnToArchived) {
-            window.openArchivedChatsScreen();
-        }
+        if (shouldReturnToArchived) window.openArchivedChatsScreen();
+        if (shouldReturnToIgnored) window.openIgnoredChatsScreen();
     };
 
     window.openPartnerProfile = function() {
