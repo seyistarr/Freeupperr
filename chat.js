@@ -432,9 +432,9 @@
         // retain references to detached controls after those replacements.
         const input = document.getElementById('messageInput');
         const button = document.getElementById('sendBtn');
-        if (input) messageInput = input;
-        if (button) sendBtn = button;
-        return { input: input || null, button: button || null };
+        messageInput = input || null;
+        sendBtn = button || null;
+        return { input: messageInput, button: sendBtn };
     }
     const chatPartnerName = document.getElementById('chatPartnerName');
     const chatPartnerAvatar = document.getElementById('chatPartnerAvatar');
@@ -1395,7 +1395,7 @@
                     *,
                     messages:messages!messages_conversation_id_fkey(
                         id, text, sender_id, created_at, message_type,
-                        media_url, reply_to, metadata,
+                        media_url, reply_to, metadata, expires_at, deleted_at, deleted_for, is_system,
                         message_reads ( user_id )
                     )
                 `)
@@ -1444,14 +1444,21 @@
 
             conversations = data.map(conv => {
                 const msgs = conv.messages || [];
-                const lastMsg = msgs.length ? msgs.reduce((a, b) => new Date(a.created_at) > new Date(b
-                    .created_at) ? a : b) : null;
+                const now = Date.now();
+                const eligibleMsgs = msgs.filter(m =>
+                    m.deleted_at == null &&
+                    !(m.deleted_for || []).includes(currentUserId) &&
+                    (m.expires_at == null || (Number.isFinite(Date.parse(m.expires_at)) &&
+                        Date.parse(m.expires_at) > now))
+                );
+                const lastMsg = eligibleMsgs.length ? eligibleMsgs.reduce((a, b) =>
+                    new Date(a.created_at) > new Date(b.created_at) ? a : b) : null;
                 const base = { ...conv, lastMessage: lastMsg, lastMessageTime: lastMsg ? lastMsg.created_at :
                         conv.updated_at };
 
-                // ═══ CHANGE 2b ═══
-                base.unreadCount = msgs.filter(m =>
+                base.unreadCount = eligibleMsgs.filter(m =>
                     m.sender_id !== currentUserId &&
+                    !m.is_system &&
                     !(m.message_reads || []).some(r => r.user_id === currentUserId)
                 ).length;
 
@@ -1796,6 +1803,15 @@
         const selection = activitySession;
         if (chatSearch.open) closeChatSearch();
         selectedConversationId = convId;
+        canSendMessages = false;
+        if (messageInputArea.classList.contains('blocked-input')) {
+            const saved = messageInputArea.dataset.defaultHtml;
+            if (saved) messageInputArea.innerHTML = saved;
+            messageInputArea.classList.remove('blocked-input');
+        }
+        refreshComposerElements();
+        if (messageInput) messageInput.disabled = true;
+        if (sendBtn) { sendBtn.disabled = true; sendBtn.classList.remove('visible'); }
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
 
@@ -1882,10 +1898,16 @@
             messageInputArea.classList.add('blocked-input');
             messageInputArea.innerHTML = `<span>Only admins can send messages in this group</span>`;
         } else {
-            messageInput.disabled = false;
-            sendBtn.disabled = false;
-            sendBtn.classList.remove('visible');
-            messageInput.focus();
+            const composer = refreshComposerElements();
+            if (!composer.input || !composer.button) {
+                canSendMessages = false;
+                console.error('Composer controls missing after conversation restoration');
+                return;
+            }
+            composer.input.disabled = false;
+            composer.button.disabled = false;
+            composer.button.classList.remove('visible');
+            composer.input.focus();
         }
 
         await loadMessages(convId);
@@ -3446,7 +3468,9 @@
     window.sendMessage = async function() {
         const convId = selectedConversationId;
         if (isBlockedConversation || !canSendMessages) return;
-        const input = document.getElementById('messageInput');
+        const composer = refreshComposerElements();
+        const input = composer.input;
+        if (!input || input.disabled) return;
         const text = input.value.trim();
         if (!text) return;
 
