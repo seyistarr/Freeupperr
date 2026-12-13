@@ -114,7 +114,7 @@
          * reduces the badge refresh to one scalar RPC result.
          */
         const { data, error } = await window.sb
-            .rpc('get_unread_message_count');
+    .rpc('get_my_unread_message_count');
 
         if (error) {
             console.error(
