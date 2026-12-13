@@ -4192,16 +4192,36 @@
         const id1 = currentUserId < otherUserId ? currentUserId : otherUserId;
         const id2 = currentUserId < otherUserId ? otherUserId : currentUserId;
 
-        let existing = conversations.find(c =>
-            (c.user1_id === id1 && c.user2_id === id2)
-        );
-
-        if (existing) {
-            selectConversation(existing.id);
-            return;
+        async function restoreAndOpenConversation(conversation) {
+            const hiddenBy = (conversation.hidden_by || []).filter(id => id !== currentUserId);
+            if (hiddenBy.length !== (conversation.hidden_by || []).length) {
+                const { error: restoreError } = await sb
+                    .from('conversations')
+                    .update({ hidden_by: hiddenBy })
+                    .eq('id', conversation.id);
+                if (restoreError) throw restoreError;
+            }
+            await loadConversations();
+            selectConversation(conversation.id);
         }
 
         try {
+            // Query the exact ordered participant pair. A broad OR can match
+            // unrelated conversations and make maybeSingle() fail.
+            const { data: existingConv, error: lookupError } = await sb
+                .from('conversations')
+                .select('*')
+                .eq('user1_id', id1)
+                .eq('user2_id', id2)
+                .eq('is_group', false)
+                .eq('is_note', false)
+                .maybeSingle();
+            if (lookupError) throw lookupError;
+            if (existingConv) {
+                await restoreAndOpenConversation(existingConv);
+                return;
+            }
+
             const { data, error } = await sb
                 .from('conversations')
                 .insert({
@@ -4216,17 +4236,19 @@
 
             if (error) {
                 if (error.code === '23505') {
-                    const { data: existingConv, error: fetchError } = await sb
+                    // Another device may have created the same pair after our
+                    // lookup. Fetch that exact row and restore it for this user.
+                    const { data: racedConversation, error: fetchError } = await sb
                         .from('conversations')
                         .select('*')
-                        .or(`user1_id.eq.${id1},user2_id.eq.${id2}`)
+                        .eq('user1_id', id1)
+                        .eq('user2_id', id2)
+                        .eq('is_group', false)
+                        .eq('is_note', false)
                         .maybeSingle();
-                    if (fetchError || !existingConv) {
-                        showToast(window.fuT('Could not find the conversation'), 'r');
-                        return;
-                    }
-                    await loadConversations();
-                    selectConversation(existingConv.id);
+                    if (fetchError) throw fetchError;
+                    if (!racedConversation) throw new Error('Conversation already exists but could not be loaded');
+                    await restoreAndOpenConversation(racedConversation);
                     return;
                 }
                 throw error;
