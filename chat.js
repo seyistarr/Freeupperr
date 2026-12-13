@@ -1454,7 +1454,7 @@
                 const lastMsg = eligibleMsgs.length ? eligibleMsgs.reduce((a, b) =>
                     new Date(a.created_at) > new Date(b.created_at) ? a : b) : null;
                 const base = { ...conv, lastMessage: lastMsg, lastMessageTime: lastMsg ? lastMsg.created_at :
-                        conv.updated_at };
+                        conv.updated_at, hasInitiatorMessage: !!conv.initiated_by && msgs.some(m => m.sender_id === conv.initiated_by) };
 
                 base.unreadCount = eligibleMsgs.filter(m =>
                     m.sender_id !== currentUserId &&
@@ -1493,8 +1493,7 @@
     function isIncomingRequest(c) {
         // A request becomes visible to the recipient only after the initiator's first message.
         return !c.is_group && !c.is_note && c.request_status === 'pending' &&
-            c.initiated_by && c.initiated_by !== currentUserId &&
-            c.lastMessage && c.lastMessage.sender_id === c.initiated_by;
+            c.initiated_by && c.initiated_by !== currentUserId && c.hasInitiatorMessage;
     }
     function isIgnoredRequest(c) {
         // Ignored requests stay out of both participants' normal chat lists.
@@ -1502,7 +1501,7 @@
     }
     function isUnstartedIncomingRequest(c) {
         return !c.is_group && !c.is_note && c.request_status === 'pending' &&
-            c.initiated_by && c.initiated_by !== currentUserId && !c.lastMessage;
+            c.initiated_by && c.initiated_by !== currentUserId && !c.hasInitiatorMessage;
     }
     async function loadGroupMemberCounts() {
         const ids = conversations.filter(c => c.is_group && !c.is_note).map(c => c.id);
@@ -4224,8 +4223,7 @@
         closeNewChatModal();
         // Keep this entrypoint self-contained for isolated integration harnesses.
         const incomingRequest = c => !c.is_group && !c.is_note && c.request_status === 'pending' &&
-            c.initiated_by && c.initiated_by !== currentUserId && c.lastMessage &&
-            c.lastMessage.sender_id === c.initiated_by;
+            c.initiated_by && c.initiated_by !== currentUserId && c.hasInitiatorMessage;
         const ignoredRequest = c => !c.is_group && !c.is_note && c.request_status === 'ignored';
 
         const status = await getBlockStatus(otherUserId);
