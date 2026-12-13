@@ -51,7 +51,7 @@ export async function fixture(options = {}) {
       const channel = { name, callbacks: [], on(event, filter, cb) { this.callbacks.push({ filter, cb }); return this; }, subscribe() { channels.push(this); return this; } };
       return channel;
     }, removeChannel() {}, async rpc(name, args) {
-      if (name === 'get_unread_message_count') return { data: 4 };
+      if (name === 'get_unread_message_count' || name === 'get_my_unread_message_count') return { data: 4 };
       const key = state.uid;
       if (queryGate) await queryGate('user_settings', name);
       if (name === 'get_user_settings' && options.preferenceError) return { error: Error('offline') };
