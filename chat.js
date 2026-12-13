@@ -1500,6 +1500,10 @@
         // Ignored requests stay out of both participants' normal chat lists.
         return !c.is_group && !c.is_note && c.request_status === 'ignored';
     }
+    function isUnstartedIncomingRequest(c) {
+        return !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by && c.initiated_by !== currentUserId && !c.lastMessage;
+    }
     async function loadGroupMemberCounts() {
         const ids = conversations.filter(c => c.is_group && !c.is_note).map(c => c.id);
         if (!ids.length) { groupMemberCounts = {}; return; }
@@ -1534,7 +1538,7 @@
         renderConversations('');
     };
     function updateChatTabCounts() {
-        const available = conversations.filter(c => !(c.archived_by || []).includes(currentUserId) && !isIgnoredRequest(c));
+        const available = conversations.filter(c => !(c.archived_by || []).includes(currentUserId) && !isIgnoredRequest(c) && !isUnstartedIncomingRequest(c));
         const requestCount = available.filter(isIncomingRequest).length;
         const unreadCount = available.filter(c => !isIncomingRequest(c) && c.unreadCount > 0).length;
         [['tabUnreadCount', unreadCount], ['tabRequestCount', requestCount]].forEach(([id,count]) => {
@@ -1649,7 +1653,7 @@
         let html = '';
 
         let matchedConvs = conversations.filter(c =>
-            !(c.archived_by || []).includes(currentUserId) && !isIgnoredRequest(c) &&
+            !(c.archived_by || []).includes(currentUserId) && !isIgnoredRequest(c) && !isUnstartedIncomingRequest(c) &&
             (chatTab === 'requests' ? isIncomingRequest(c) : !isIncomingRequest(c)) &&
             (chatTab !== 'unread' || c.unreadCount > 0) &&
             (chatTab !== 'groups' || (c.is_group && !c.is_note))
