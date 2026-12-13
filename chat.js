@@ -1579,6 +1579,19 @@
     }
     window.acceptRequest = convId => respondToChatRequest(convId, 'accepted');
     window.ignoreRequest = convId => respondToChatRequest(convId, 'ignored');
+
+    function renderPendingRequestBanner(conv) {
+        const banner = document.getElementById('pendingRequestBanner');
+        if (!banner) return;
+        const incoming = isIncomingRequest(conv);
+        const outgoing = isOutgoingPendingRequest(conv);
+        const pending = incoming || outgoing;
+        banner.classList.toggle('hidden', !pending);
+        if (!pending) { banner.innerHTML = ''; return; }
+        banner.innerHTML = incoming
+            ? `<div class="pending-request-copy"><strong>Message request</strong><span>You can read this message before deciding whether to accept.</span></div><div class="pending-request-actions"><button type="button" class="req-btn ignore" onclick="ignoreRequest('${conv.id}')">Ignore</button><button type="button" class="req-btn accept" onclick="acceptRequest('${conv.id}')">Accept</button></div>`
+            : '<div class="pending-request-copy"><strong>Request sent</strong><span>You can read your message here. You can send another message after it is accepted.</span></div>';
+    }
     let chat3dFrame = null;
     function updateChat3D() {
         chat3dFrame = null;
@@ -1752,7 +1765,7 @@
                 // ═══ CHANGE 2C ═══
                 return `
 <div class="conv-swipe-wrap" data-conv-id="${c.id}">
-  <div class="conv-item ${active} ${c.unreadCount > 0 && chatTab !== 'requests' ? 'has-unread' : ''}" ${chatTab === 'requests' ? '' : `onclick="handleConvTap('${c.id}')"`}>
+  <div class="conv-item ${active} ${c.unreadCount > 0 && chatTab !== 'requests' ? 'has-unread' : ''}" onclick="handleConvTap('${c.id}')">
     <div class="av ${isGroupAv ? 'av-group' : ''}"><img src="${avatar}" alt="${escapeHtml(name)}" ${avatarErrAttr()}>${dot}${hasDisappearing ? '<span class="disap-badge"><i class="ri-time-line"></i></span>' : ''}</div>
     <div class="conv-info">
       <div class="conv-name">${pinIcon}<span class="conv-display-name">${escapeHtml(name)}</span>${badge}${lockIcon}${muteIcon}</div>
@@ -1830,18 +1843,12 @@
         if (sendBtn) { sendBtn.disabled = true; sendBtn.classList.remove('visible'); }
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
-        // Incoming requests are read-only until the recipient accepts them.
-        if (incomingRequest(conv) || ignoredRequest(conv) || outgoingPendingRequest(conv)) {
-            canSendMessages = false;
-            if (messageInput) messageInput.disabled = true;
-            if (sendBtn) sendBtn.disabled = true;
-            if (incomingRequest(conv)) {
-                messagesArea.innerHTML = '<div class="no-messages"><p>Accept this message request before replying.</p></div>';
-            } else if (outgoingPendingRequest(conv)) {
-                messagesArea.innerHTML = '<div class="no-messages"><p>Your message request has been sent. You can send another message after it is accepted.</p></div>';
-            }
-            return;
-        }
+        const pendingIncoming = incomingRequest(conv);
+        const pendingOutgoing = outgoingPendingRequest(conv);
+        const pendingRequest = pendingIncoming || pendingOutgoing;
+        if (ignoredRequest(conv)) return;
+        renderPendingRequestBanner(conv);
+        messageInputArea.style.display = pendingRequest ? 'none' : '';
 
         if (!conv.is_group) {
             selectedPartnerId = conv.otherUserId;
@@ -1917,7 +1924,8 @@
 
         const allowed = await canSendInConversation(conv);
         if (selection !== activitySession || selectedConversationId !== convId) return;
-        canSendMessages = allowed;
+        // Pending requests are readable by both participants but remain send-locked.
+        canSendMessages = pendingRequest ? false : allowed;
 
         if (!canSendMessages) {
             if (!messageInputArea.dataset.defaultHtml) {
