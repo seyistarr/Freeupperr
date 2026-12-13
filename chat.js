@@ -1862,7 +1862,7 @@
                 requestBanner.innerHTML = '';
             }
         }
-        messageInputArea.style.display = pendingRequest ? 'none' : '';
+        if (messageInputArea.style) messageInputArea.style.display = pendingRequest ? 'none' : '';
 
         if (!conv.is_group) {
             selectedPartnerId = conv.otherUserId;
@@ -1943,7 +1943,7 @@
 
         if (pendingRequest) {
             // Keep the composer hidden, not replaced with the group-admin restriction.
-            messageInputArea.style.display = 'none';
+            if (messageInputArea.style) messageInputArea.style.display = 'none';
         } else if (!canSendMessages) {
             if (!messageInputArea.dataset.defaultHtml) {
                 messageInputArea.dataset.defaultHtml = messageInputArea.innerHTML;
