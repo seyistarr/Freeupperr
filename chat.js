@@ -1849,7 +1849,19 @@
         const pendingOutgoing = outgoingPendingRequest(conv);
         const pendingRequest = pendingIncoming || pendingOutgoing;
         if (ignoredRequest(conv)) return;
-        renderPendingRequestBanner(conv);
+        // Render request actions locally so isolated chat entrypoints do not depend on
+        // tab-module lexical helpers. Opening the room never changes request_status.
+        const requestBanner = document.getElementById('pendingRequestBanner');
+        if (requestBanner) {
+            requestBanner.classList.toggle('hidden', !pendingRequest);
+            if (pendingIncoming) {
+                requestBanner.innerHTML = `<div class="pending-request-copy"><strong>Message request</strong><span>You can read this message before deciding whether to accept.</span></div><div class="pending-request-actions"><button type="button" class="req-btn ignore" onclick="ignoreRequest('${conv.id}')">Ignore</button><button type="button" class="req-btn accept" onclick="acceptRequest('${conv.id}')">Accept</button></div>`;
+            } else if (pendingOutgoing) {
+                requestBanner.innerHTML = '<div class="pending-request-copy"><strong>Request sent</strong><span>You can read your message here. You can send another message after it is accepted.</span></div>';
+            } else {
+                requestBanner.innerHTML = '';
+            }
+        }
         messageInputArea.style.display = pendingRequest ? 'none' : '';
 
         if (!conv.is_group) {
@@ -1929,7 +1941,10 @@
         // Pending requests are readable by both participants but remain send-locked.
         canSendMessages = pendingRequest ? false : allowed;
 
-        if (!canSendMessages) {
+        if (pendingRequest) {
+            // Keep the composer hidden, not replaced with the group-admin restriction.
+            messageInputArea.style.display = 'none';
+        } else if (!canSendMessages) {
             if (!messageInputArea.dataset.defaultHtml) {
                 messageInputArea.dataset.defaultHtml = messageInputArea.innerHTML;
             }
