@@ -84,3 +84,17 @@ test('ignored chats have a dedicated list reusing the conversation card UI', () 
   assert.ok(chat.includes("modal.id = 'fuIgnoredModal'"));
   assert.ok(chat.includes('Ignored Chats'));
 });
+
+
+test('pulling down on Requests opens Ignored Chats immediately', () => {
+  assert.ok(chat.includes("if (chatTab === 'requests') openIgnoredChatsScreen();"));
+  assert.ok(!chat.includes('insertIgnoredRow()'));
+});
+
+test('ignored conversations can only be restored with Accept', () => {
+  assert.ok(chat.includes("isIgnoredRequest(conv) && action === 'accepted'"));
+  assert.ok(chat.includes('<strong>Ignored chat</strong>'));
+  assert.ok(chat.includes("onclick=\"acceptRequest('${conv.id}')\""));
+  assert.ok(chat.includes('Accept this chat to restore the conversation and start messaging.'));
+  assert.ok(chat.includes("request_status === 'ignored'"));
+});
