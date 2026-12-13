@@ -21,7 +21,7 @@ test('incoming requests are shown only after the initiator sends a first message
 });
 
 test('pending requests can be opened and read by both participants without enabling replies', () => {
-  assert.ok(chat.includes('onclick="handleConvTap(\''));
+  assert.ok(chat.includes('onclick="handleConvTap('));
   assert.ok(chat.includes('function renderPendingRequestBanner(conv)'));
   assert.ok(chat.includes('const pendingRequest = pendingIncoming || pendingOutgoing'));
   assert.ok(chat.includes('canSendMessages = (pendingRequest || isIgnoredConversation) ? false : allowed'));
@@ -70,12 +70,14 @@ test('existing conversations are preserved as accepted and groups and notes are 
   assert.ok(migration.includes("IF coalesce(NEW.is_group, false) OR coalesce(NEW.is_note, false)"));
 });
 
-test('pulling down on Requests opens the ignored-chat shortcut, not Archived', () => {
-  const touchEnd = chat.slice(chat.indexOf("convList.addEventListener('touchend'"), chat.indexOf('function insertIgnoredRow')) + chat.slice(chat.indexOf('function insertIgnoredRow'), chat.indexOf('async function insertArchivedRow'));
-  assert.ok(touchEnd.includes("chatTab === 'requests'"));
-  assert.ok(touchEnd.includes('insertIgnoredRow()'));
-  assert.ok(touchEnd.includes('insertArchivedRow()'));
-  assert.ok(chat.includes('Release for Ignored Chats'));
+test('pulling down on Requests opens Ignored Chats immediately', () => {
+  const touchStart = chat.indexOf("convList.addEventListener('touchstart'");
+  const touchEnd = chat.indexOf("convList.addEventListener('touchend'");
+  const handler = chat.slice(touchEnd, chat.indexOf('window.openIgnoredChatsScreen = function', touchEnd));
+  assert.ok(touchStart >= 0 && touchEnd > touchStart, 'touch handlers should exist');
+  assert.ok(handler.includes("if (chatTab === 'requests') openIgnoredChatsScreen();"));
+  assert.ok(handler.includes('else insertArchivedRow();'));
+  assert.ok(!chat.includes('insertIgnoredRow()'));
 });
 
 test('ignored chats have a dedicated list reusing the conversation card UI', () => {
@@ -83,4 +85,13 @@ test('ignored chats have a dedicated list reusing the conversation card UI', () 
   assert.ok(chat.includes('conversations.filter(isIgnoredRequest)'));
   assert.ok(chat.includes("modal.id = 'fuIgnoredModal'"));
   assert.ok(chat.includes('Ignored Chats'));
+});
+
+test('ignored conversations can only be restored with Accept', () => {
+  assert.ok(chat.includes("isIgnoredRequest(conv) && action === 'accepted'"));
+  assert.ok(chat.includes('<strong>Ignored chat</strong>'));
+  assert.ok(chat.includes('onclick="acceptRequest('));
+  assert.ok(chat.includes("${conv.id}"));
+  assert.ok(chat.includes('Accept this chat to restore the conversation and start messaging.'));
+  assert.ok(chat.includes("request_status === 'ignored'"));
 });

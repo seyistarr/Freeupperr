@@ -1559,7 +1559,7 @@
     // RPCs are deployed; direct UPDATE would inherit overly broad legacy RLS.
     async function respondToChatRequest(convId, action) {
         const conv = conversations.find(c => c.id === convId);
-        if (!conv || !isIncomingRequest(conv)) return;
+        if (!conv || (!isIncomingRequest(conv) && !(isIgnoredRequest(conv) && action === 'accepted'))) return;
         try {
             const { data, error } = await sb.rpc('chat_respond_to_request', {
                 p_conversation_id: convId,
@@ -1570,6 +1570,7 @@
             conv.request_status = action;
             await loadConversations();
             if (action === 'accepted') {
+                returnToIgnoredAfterChat = false;
                 window.setChatTab('all');
                 await window.selectConversation(convId);
             } else {
@@ -1590,8 +1591,13 @@
         if (!banner) return;
         const incoming = isIncomingRequest(conv);
         const outgoing = isOutgoingPendingRequest(conv);
+        const ignored = isIgnoredRequest(conv);
         const pending = incoming || outgoing;
-        banner.classList.toggle('hidden', !pending);
+        banner.classList.toggle('hidden', !pending && !ignored);
+        if (ignored) {
+            banner.innerHTML = `<div class="pending-request-copy"><strong>Ignored chat</strong><span>Accept this chat to restore the conversation and start messaging.</span></div><div class="pending-request-actions"><button type="button" class="req-btn accept" onclick="acceptRequest('${conv.id}')">Accept</button></div>`;
+            return;
+        }
         if (!pending) { banner.innerHTML = ''; return; }
         banner.innerHTML = incoming
             ? `<div class="pending-request-copy"><strong>Message request</strong><span>You can read this message before deciding whether to accept.</span></div><div class="pending-request-actions"><button type="button" class="req-btn ignore" onclick="ignoreRequest('${conv.id}')">Ignore</button><button type="button" class="req-btn accept" onclick="acceptRequest('${conv.id}')">Accept</button></div>`
@@ -1856,8 +1862,10 @@
         // tab-module lexical helpers. Opening the room never changes request_status.
         const requestBanner = document.getElementById('pendingRequestBanner');
         if (requestBanner) {
-            requestBanner.classList.toggle('hidden', !pendingRequest);
-            if (pendingIncoming) {
+            requestBanner.classList.toggle('hidden', !pendingRequest && !isIgnoredConversation);
+            if (isIgnoredConversation) {
+                requestBanner.innerHTML = `<div class="pending-request-copy"><strong>Ignored chat</strong><span>Accept this chat to restore the conversation and start messaging.</span></div><div class="pending-request-actions"><button type="button" class="req-btn accept" onclick="acceptRequest('${conv.id}')">Accept</button></div>`;
+            } else if (pendingIncoming) {
                 requestBanner.innerHTML = `<div class="pending-request-copy"><strong>Message request</strong><span>You can read this message before deciding whether to accept.</span></div><div class="pending-request-actions"><button type="button" class="req-btn ignore" onclick="ignoreRequest('${conv.id}')">Ignore</button><button type="button" class="req-btn accept" onclick="acceptRequest('${conv.id}')">Accept</button></div>`;
             } else if (pendingOutgoing) {
                 requestBanner.innerHTML = '<div class="pending-request-copy"><strong>Request sent</strong><span>You can read your message here. You can send another message after it is accepted.</span></div>';
@@ -3355,7 +3363,7 @@
         const indicator = document.getElementById('archivePullIndicator');
         if (clPullActive && indicator && indicator.classList.contains('ready')) {
             if (navigator.vibrate) navigator.vibrate(10);
-            if (chatTab === 'requests') insertIgnoredRow();
+            if (chatTab === 'requests') openIgnoredChatsScreen();
             else insertArchivedRow();
         }
         if (indicator) { indicator.style.height = '0px';
@@ -3363,17 +3371,6 @@
         clPullStartY = null;
         clPullActive = false;
     });
-
-    function insertIgnoredRow() {
-        if (ignoredRowShown) { openIgnoredChatsScreen(); return; }
-        ignoredRowShown = true;
-        const ignoredCount = conversations.filter(isIgnoredRequest).length;
-        const row = document.createElement('div');
-        row.className = 'archived-inline-row ignored-inline-row';
-        row.onclick = openIgnoredChatsScreen;
-        row.innerHTML = '<div class="archived-inline-ico"><i class="ri-forbid-2-line"></i></div><span>Ignored chats</span><span class="archived-inline-count">' + ignoredCount + '</span>';
-        convList.prepend(row);
-    }
 
     window.openIgnoredChatsScreen = function() {
         const ignored = conversations.filter(isIgnoredRequest);
