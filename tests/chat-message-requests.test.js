@@ -24,8 +24,8 @@ test('pending requests can be opened and read by both participants without enabl
   assert.ok(chat.includes('onclick="handleConvTap(\''));
   assert.ok(chat.includes('function renderPendingRequestBanner(conv)'));
   assert.ok(chat.includes('const pendingRequest = pendingIncoming || pendingOutgoing'));
-  assert.ok(chat.includes('canSendMessages = pendingRequest ? false : allowed'));
-  assert.ok(chat.includes("messageInputArea.style.display = pendingRequest ? 'none' : ''"));
+  assert.ok(chat.includes('canSendMessages = (pendingRequest || isIgnoredConversation) ? false : allowed'));
+  assert.ok(chat.includes("messageInputArea.style.display = (pendingRequest || isIgnoredConversation) ? 'none' : ''"));
   assert.ok(chat.includes('await loadMessages(convId)'));
   assert.ok(chat.includes("window.acceptRequest = convId => respondToChatRequest(convId, 'accepted')"));
   assert.ok(chat.includes("window.ignoreRequest = convId => respondToChatRequest(convId, 'ignored')"));
@@ -68,4 +68,19 @@ test('database rejects replies from a recipient until the request is accepted', 
 test('existing conversations are preserved as accepted and groups and notes are excluded', () => {
   assert.ok(migration.includes("ADD COLUMN IF NOT EXISTS request_status text NOT NULL DEFAULT 'accepted'"));
   assert.ok(migration.includes("IF coalesce(NEW.is_group, false) OR coalesce(NEW.is_note, false)"));
+});
+
+test('pulling down on Requests opens the ignored-chat shortcut, not Archived', () => {
+  const touchEnd = chat.slice(chat.indexOf("convList.addEventListener('touchend'"), chat.indexOf('function insertIgnoredRow')) + chat.slice(chat.indexOf('function insertIgnoredRow'), chat.indexOf('async function insertArchivedRow'));
+  assert.ok(touchEnd.includes("chatTab === 'requests'"));
+  assert.ok(touchEnd.includes('insertIgnoredRow()'));
+  assert.ok(touchEnd.includes('insertArchivedRow()'));
+  assert.ok(chat.includes('Release for Ignored Chats'));
+});
+
+test('ignored chats have a dedicated list reusing the conversation card UI', () => {
+  assert.ok(chat.includes('window.openIgnoredChatsScreen = function()'));
+  assert.ok(chat.includes('conversations.filter(isIgnoredRequest)'));
+  assert.ok(chat.includes("modal.id = 'fuIgnoredModal'"));
+  assert.ok(chat.includes('Ignored Chats'));
 });
