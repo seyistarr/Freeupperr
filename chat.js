@@ -404,6 +404,7 @@
     // ═══ end CHANGE B ═══
 
     let archivedRowShown = false;
+    let ignoredRowShown = false;
     let chatTab = 'all';
     let groupMemberCounts = {};
     // ═══ CHANGE 1a ═══
@@ -1529,6 +1530,8 @@
         });
         document.getElementById('sbTitle').textContent = TAB_META[tab].title;
         document.getElementById('sbSub').textContent = TAB_META[tab].sub;
+        const pullLabel = document.querySelector('#archivePullIndicator span');
+        if (pullLabel) pullLabel.textContent = tab === 'requests' ? 'Release for Ignored Chats' : 'Release for Archived';
         // ═══ CHANGE 1G ═══
         document.getElementById('hdrBack').classList.toggle('hidden', tab === 'all');
         document.getElementById('hdrSearch').classList.toggle('hidden', tab !== 'all');
@@ -3352,7 +3355,8 @@
         const indicator = document.getElementById('archivePullIndicator');
         if (clPullActive && indicator && indicator.classList.contains('ready')) {
             if (navigator.vibrate) navigator.vibrate(10);
-            insertArchivedRow();
+            if (chatTab === 'requests') insertIgnoredRow();
+            else insertArchivedRow();
         }
         if (indicator) { indicator.style.height = '0px';
             indicator.classList.remove('ready'); }
@@ -3360,6 +3364,40 @@
         clPullActive = false;
     });
 
+    function insertIgnoredRow() {
+        if (ignoredRowShown) { openIgnoredChatsScreen(); return; }
+        ignoredRowShown = true;
+        const ignoredCount = conversations.filter(isIgnoredRequest).length;
+        const row = document.createElement('div');
+        row.className = 'archived-inline-row ignored-inline-row';
+        row.onclick = openIgnoredChatsScreen;
+        row.innerHTML = '<div class="archived-inline-ico"><i class="ri-forbid-2-line"></i></div><span>Ignored chats</span><span class="archived-inline-count">' + ignoredCount + '</span>';
+        convList.prepend(row);
+    }
+
+    window.openIgnoredChatsScreen = function() {
+        const ignored = conversations.filter(isIgnoredRequest);
+        let modal = document.getElementById('fuIgnoredModal');
+        if (!modal) { modal = document.createElement('div'); modal.id = 'fuIgnoredModal'; modal.className = 'fu-screen'; document.body.appendChild(modal); }
+        const listHtml = ignored.map(c => {
+            const other = c.otherUser || {};
+            const name = c.is_group ? (c.group_name || 'Group') : (other.display_name || other.username || 'User');
+            const avatar = c.is_group ? (c.group_avatar || DEFAULT_GROUP_AVATAR) : getAvatar(other);
+            const last = c.lastMessage;
+            const preview = last ? (last.sender_id === currentUserId ? 'You: ' : '') + (last.text || mediaLabel(last.message_type)) : 'No messages yet';
+            const time = c.lastMessageTime ? formatDate(c.lastMessageTime) : '';
+            return '<div class="conv-swipe-wrap"><div class="conv-item"><div class="av ' + (c.is_group ? 'av-group' : '') + '"><img src="' + avatar + '" alt="' + escapeHtml(name) + '" ' + avatarErrAttr() + '></div><div class="conv-info"><div class="conv-name">' + escapeHtml(name) + '</div><div class="conv-last-msg">' + escapeHtml(preview) + '</div></div><div class="conv-time-row"><div class="conv-time">' + escapeHtml(time) + '</div><span class="conv-more-btn" title="Ignored"><i class="ri-forbid-2-line"></i></span></div></div></div>';
+        }).join('');
+        modal.innerHTML = '<div class="fu-screen-header"><button onclick="closeIgnoredModal()"><i class="ri-arrow-left-line"></i></button><h3>Ignored Chats</h3></div><div class="fu-body">' + (listHtml || '<div class="fu-empty-tab">No ignored chats.</div>') + '</div>';
+        document.body.classList.add('modal-lock');
+        requestAnimationFrame(() => modal.classList.add('open'));
+    };
+
+    window.closeIgnoredModal = function() {
+        const modal = document.getElementById('fuIgnoredModal');
+        if (modal) modal.classList.remove('open');
+        document.body.classList.remove('modal-lock');
+    };
     async function insertArchivedRow() {
         if (archivedRowShown) { openArchivedChatsScreen(); return; }
         archivedRowShown = true;
