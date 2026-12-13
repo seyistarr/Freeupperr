@@ -27,6 +27,7 @@ AS $function$
         FROM public.conversations AS c
         WHERE c.id = m.conversation_id
           AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
+          AND coalesce(c.is_note, false) = false
           AND NOT (auth.uid() = ANY(coalesce(c.hidden_by, ARRAY[]::uuid[])))
       )
       OR EXISTS (
