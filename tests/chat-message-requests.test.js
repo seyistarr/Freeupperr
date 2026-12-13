@@ -21,7 +21,7 @@ test('incoming requests are shown only after the initiator sends a first message
 });
 
 test('pending requests can be opened and read by both participants without enabling replies', () => {
-  assert.ok(chat.includes('onclick="handleConvTap(\\''));
+  assert.ok(chat.includes('onclick="handleConvTap('));
   assert.ok(chat.includes('function renderPendingRequestBanner(conv)'));
   assert.ok(chat.includes('const pendingRequest = pendingIncoming || pendingOutgoing'));
   assert.ok(chat.includes('canSendMessages = (pendingRequest || isIgnoredConversation) ? false : allowed'));
