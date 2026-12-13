@@ -24,8 +24,8 @@ test('pending requests can be opened and read by both participants without enabl
   assert.ok(chat.includes('onclick="handleConvTap(\''));
   assert.ok(chat.includes('function renderPendingRequestBanner(conv)'));
   assert.ok(chat.includes('const pendingRequest = pendingIncoming || pendingOutgoing'));
-  assert.ok(chat.includes('canSendMessages = pendingRequest ? false : allowed'));
-  assert.ok(chat.includes("messageInputArea.style.display = pendingRequest ? 'none' : ''"));
+  assert.ok(chat.includes('canSendMessages = (pendingRequest || isIgnoredConversation) ? false : allowed'));
+  assert.ok(chat.includes("messageInputArea.style.display = (pendingRequest || isIgnoredConversation) ? 'none' : ''"));
   assert.ok(chat.includes('await loadMessages(convId)'));
   assert.ok(chat.includes("window.acceptRequest = convId => respondToChatRequest(convId, 'accepted')"));
   assert.ok(chat.includes("window.ignoreRequest = convId => respondToChatRequest(convId, 'ignored')"));
