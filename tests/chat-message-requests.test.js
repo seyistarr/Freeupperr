@@ -20,8 +20,15 @@ test('incoming requests are shown only after the initiator sends a first message
   assert.ok(chat.includes("!isIgnoredRequest(c) && !isUnstartedIncomingRequest(c)"));
 });
 
-test('client refuses replies to pending incoming, outgoing pending, and ignored requests', () => {
-  assert.ok(chat.includes("isIncomingRequest(targetConversation) || isIgnoredRequest(targetConversation) || isOutgoingPendingRequest(targetConversation)"));
+test('pending requests can be opened and read by both participants without enabling replies', () => {
+  assert.ok(chat.includes('onclick="handleConvTap(\''));
+  assert.ok(chat.includes('function renderPendingRequestBanner(conv)'));
+  assert.ok(chat.includes('const pendingRequest = pendingIncoming || pendingOutgoing'));
+  assert.ok(chat.includes('canSendMessages = pendingRequest ? false : allowed'));
+  assert.ok(chat.includes("messageInputArea.style.display = pendingRequest ? 'none' : ''"));
+  assert.ok(chat.includes('await loadMessages(convId)'));
+  assert.ok(chat.includes("window.acceptRequest = convId => respondToChatRequest(convId, 'accepted')"));
+  assert.ok(chat.includes("window.ignoreRequest = convId => respondToChatRequest(convId, 'ignored')"));
 });
 
 test('direct conversation creation does not trust client-supplied request state', () => {
