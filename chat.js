@@ -1801,6 +1801,13 @@
     window.openMyProfile = function() { if (currentUserId && window.Router && window.Router.openProfile) window.Router.openProfile(currentUserId); };
 
     window.selectConversation = async function(convId) {
+        // Keep request checks local: isolated browser harnesses may evaluate
+        // this entrypoint without the surrounding IIFE helper declarations.
+        const incomingRequest = c => !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by && c.initiated_by !== currentUserId && c.hasInitiatorMessage;
+        const ignoredRequest = c => !c.is_group && !c.is_note && c.request_status === 'ignored';
+        const outgoingPendingRequest = c => !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by === currentUserId && c.hasInitiatorMessage;
         window.cancelVoiceRecording?.();
         stopActivity();
         stopTypingBroadcast();
@@ -1824,13 +1831,13 @@
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
         // Incoming requests are read-only until the recipient accepts them.
-        if (isIncomingRequest(conv) || isIgnoredRequest(conv) || isOutgoingPendingRequest(conv)) {
+        if (incomingRequest(conv) || ignoredRequest(conv) || outgoingPendingRequest(conv)) {
             canSendMessages = false;
             if (messageInput) messageInput.disabled = true;
             if (sendBtn) sendBtn.disabled = true;
-            if (isIncomingRequest(conv)) {
+            if (incomingRequest(conv)) {
                 messagesArea.innerHTML = '<div class="no-messages"><p>Accept this message request before replying.</p></div>';
-            } else if (isOutgoingPendingRequest(conv)) {
+            } else if (outgoingPendingRequest(conv)) {
                 messagesArea.innerHTML = '<div class="no-messages"><p>Your message request has been sent. You can send another message after it is accepted.</p></div>';
             }
             return;
