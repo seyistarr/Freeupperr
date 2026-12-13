@@ -6588,10 +6588,42 @@
                 container.innerHTML = ''; container.appendChild(pre);
                 return true;
             }
-        } catch (err) { console.warn('doc render failed:', err); }
-        container.innerHTML = `<div class="doc-msg"><div style="font-size:3.5rem">📄</div>
-            <div style="margin-top:10px;font-weight:700;color:#fff">Preview not available</div>
-            ${url ? `<button class="doc-dl" onclick="downloadMedia('${url}')">Download</button>` : ''}</div>`;
+        } catch (err) {
+            console.warn('doc render failed:', {
+                extension: ext,
+                sourceType: src instanceof Blob ? 'blob' : 'url',
+                error: err?.message || String(err)
+            });
+            container.dataset.previewError = err?.message || 'Document preview failed';
+        }
+        const unsupported = !['pdf', 'docx', 'xlsx', 'xls', 'csv', 'txt'].includes(ext);
+        const detail = container.dataset.previewError ||
+            (unsupported ? 'This file type cannot be previewed here.' : 'The file could not be loaded for preview.');
+        container.replaceChildren();
+        const fallback = document.createElement('div');
+        fallback.className = 'doc-msg';
+        const icon = document.createElement('div');
+        icon.style.fontSize = '3.5rem';
+        icon.textContent = '📄';
+        const heading = document.createElement('div');
+        heading.style.marginTop = '10px';
+        heading.style.fontWeight = '700';
+        heading.style.color = '#fff';
+        heading.textContent = 'Preview not available';
+        const reason = document.createElement('div');
+        reason.style.marginTop = '6px';
+        reason.style.color = 'var(--muted, #aaa)';
+        reason.textContent = detail;
+        fallback.append(icon, heading, reason);
+        if (url) {
+            const button = document.createElement('button');
+            button.className = 'doc-dl';
+            button.type = 'button';
+            button.textContent = 'Download';
+            button.addEventListener('click', () => window.downloadMedia(url));
+            fallback.appendChild(button);
+        }
+        container.appendChild(fallback);
         return false;
     }
 
