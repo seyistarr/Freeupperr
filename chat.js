@@ -1570,6 +1570,7 @@
             conv.request_status = action;
             await loadConversations();
             if (action === 'accepted') {
+                returnToIgnoredAfterChat = false;
                 window.setChatTab('all');
                 await window.selectConversation(convId);
             } else {
