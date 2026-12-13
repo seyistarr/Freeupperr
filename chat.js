@@ -1503,6 +1503,10 @@
         return !c.is_group && !c.is_note && c.request_status === 'pending' &&
             c.initiated_by && c.initiated_by !== currentUserId && !c.hasInitiatorMessage;
     }
+    function isOutgoingPendingRequest(c) {
+        return !c.is_group && !c.is_note && c.request_status === 'pending' &&
+            c.initiated_by === currentUserId && c.hasInitiatorMessage;
+    }
     async function loadGroupMemberCounts() {
         const ids = conversations.filter(c => c.is_group && !c.is_note).map(c => c.id);
         if (!ids.length) { groupMemberCounts = {}; return; }
@@ -1820,12 +1824,14 @@
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
         // Incoming requests are read-only until the recipient accepts them.
-        if (isIncomingRequest(conv) || isIgnoredRequest(conv)) {
+        if (isIncomingRequest(conv) || isIgnoredRequest(conv) || isOutgoingPendingRequest(conv)) {
             canSendMessages = false;
             if (messageInput) messageInput.disabled = true;
             if (sendBtn) sendBtn.disabled = true;
             if (isIncomingRequest(conv)) {
                 messagesArea.innerHTML = '<div class="no-messages"><p>Accept this message request before replying.</p></div>';
+            } else if (isOutgoingPendingRequest(conv)) {
+                messagesArea.innerHTML = '<div class="no-messages"><p>Your message request has been sent. You can send another message after it is accepted.</p></div>';
             }
             return;
         }
@@ -3527,8 +3533,8 @@
         mediaUrls = null, voiceDurationSecs = null, mediaMeta = null, convId = selectedConversationId) {
         if (!convId) return;
         const targetConversation = conversations.find(c => c.id === convId);
-        if (targetConversation && (isIncomingRequest(targetConversation) || isIgnoredRequest(targetConversation))) {
-            showToast(window.fuT('Accept the message request before replying'), 'o');
+        if (targetConversation && (isIncomingRequest(targetConversation) || isIgnoredRequest(targetConversation) || isOutgoingPendingRequest(targetConversation))) {
+            showToast(window.fuT('Wait until the message request is accepted before sending another message'), 'o');
             return;
         }
         if (convId === selectedConversationId && (isBlockedConversation || !canSendMessages)) return;
