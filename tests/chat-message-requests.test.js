@@ -69,3 +69,18 @@ test('existing conversations are preserved as accepted and groups and notes are 
   assert.ok(migration.includes("ADD COLUMN IF NOT EXISTS request_status text NOT NULL DEFAULT 'accepted'"));
   assert.ok(migration.includes("IF coalesce(NEW.is_group, false) OR coalesce(NEW.is_note, false)"));
 });
+
+test('pulling down on Requests opens the ignored-chat shortcut, not Archived', () => {
+  const touchEnd = chat.slice(chat.indexOf("convList.addEventListener('touchend'"), chat.indexOf('function insertIgnoredRow')) + chat.slice(chat.indexOf('function insertIgnoredRow'), chat.indexOf('async function insertArchivedRow'));
+  assert.ok(touchEnd.includes("chatTab === 'requests'"));
+  assert.ok(touchEnd.includes('insertIgnoredRow()'));
+  assert.ok(touchEnd.includes('insertArchivedRow()'));
+  assert.ok(chat.includes('Release for Ignored Chats'));
+});
+
+test('ignored chats have a dedicated list reusing the conversation card UI', () => {
+  assert.ok(chat.includes('window.openIgnoredChatsScreen = function()'));
+  assert.ok(chat.includes('conversations.filter(isIgnoredRequest)'));
+  assert.ok(chat.includes('id = \'fuIgnoredModal\''));
+  assert.ok(chat.includes('Ignored Chats'));
+});
