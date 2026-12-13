@@ -6564,16 +6564,35 @@
         const url = typeof src === 'string' ? src : '';
         try {
             if (ext === 'pdf') {
-                const pdf = await pdfjsLib.getDocument({ data: await loadDocBuffer(src) }).promise;
+                if (!window.pdfjsLib || typeof window.pdfjsLib.getDocument !== 'function') {
+                    throw new Error('PDF preview engine did not load');
+                }
+                // Set the worker explicitly. The previous named-global check can be false
+                // even when the UMD build exposes window.pdfjsLib.
+                if (window.pdfjsLib.GlobalWorkerOptions) {
+                    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+                        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                }
+                const pdf = await window.pdfjsLib.getDocument({
+                    data: await loadDocBuffer(src),
+                    useWorkerFetch: false,
+                    isEvalSupported: false
+                }).promise;
                 container.innerHTML = '';
-                const cw = (container.clientWidth || window.innerWidth) - 16;
-                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                const cw = Math.max(240, (container.clientWidth || window.innerWidth) - 16);
+                const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
                 for (let i = 1; i <= Math.min(pdf.numPages, 40); i++) {
                     const page = await pdf.getPage(i);
                     const base = page.getViewport({ scale: 1 });
-                    const vp = page.getViewport({ scale: (cw / base.width) * dpr });
+                    const scale = Math.min((cw / base.width) * dpr, 2);
+                    const vp = page.getViewport({ scale });
                     const c = document.createElement('canvas');
-                    c.className = 'doc-canvas'; c.width = vp.width; c.height = vp.height; c.style.width = cw + 'px';
+                    c.className = 'doc-canvas';
+                    c.width = Math.ceil(vp.width);
+                    c.height = Math.ceil(vp.height);
+                    c.style.width = Math.round(vp.width / dpr) + 'px';
+                    c.style.maxWidth = '100%';
+                    c.style.height = 'auto';
                     container.appendChild(c);
                     await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
                 }
@@ -6631,6 +6650,17 @@
         reason.textContent = detail;
         fallback.append(icon, heading, reason);
         if (url) {
+            if (ext === 'pdf') {
+                const openButton = document.createElement('button');
+                openButton.className = 'doc-dl';
+                openButton.type = 'button';
+                openButton.textContent = 'Open PDF';
+                openButton.addEventListener('click', () => {
+                    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+                    if (!opened) window.location.href = url;
+                });
+                fallback.appendChild(openButton);
+            }
             const button = document.createElement('button');
             button.className = 'doc-dl';
             button.type = 'button';

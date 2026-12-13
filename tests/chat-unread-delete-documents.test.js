@@ -39,3 +39,17 @@ test('document preview fallback explains failures and keeps a safe download acti
   assert.match(chat, /This file type cannot be previewed here\./);
   assert.match(chat, /button\.addEventListener\('click', \(\) => window\.downloadMedia\(url\)\)/);
 });
+
+
+test('PDF.js worker is configured through the UMD global used by chat.html', () => {
+  const html = readFileSync(new URL('../chat.html', import.meta.url), 'utf8');
+  assert.match(html, /window\.pdfjsLib && window\.pdfjsLib\.GlobalWorkerOptions/);
+  assert.match(html, /pdf\.worker\.min\.js/);
+});
+
+test('PDF preview uses the configured PDF.js global and offers a direct-open fallback', () => {
+  assert.match(chat, /window\.pdfjsLib\.getDocument/);
+  assert.match(chat, /window\.pdfjsLib\.GlobalWorkerOptions/);
+  assert.match(chat, /textContent = 'Open PDF'/);
+  assert.match(chat, /window\.open\(url, '_blank', 'noopener,noreferrer'\)/);
+});
