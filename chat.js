@@ -1495,8 +1495,8 @@
             c.initiated_by && c.initiated_by !== currentUserId;
     }
     function isIgnoredRequest(c) {
-        return !c.is_group && !c.is_note && c.request_status === 'ignored' &&
-            c.initiated_by !== currentUserId;
+        // Ignored requests stay out of both participants' normal chat lists.
+        return !c.is_group && !c.is_note && c.request_status === 'ignored';
     }
     async function loadGroupMemberCounts() {
         const ids = conversations.filter(c => c.is_group && !c.is_note).map(c => c.id);
@@ -1814,6 +1814,16 @@
         if (sendBtn) { sendBtn.disabled = true; sendBtn.classList.remove('visible'); }
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
+        // Incoming requests are read-only until the recipient accepts them.
+        if (isIncomingRequest(conv) || isIgnoredRequest(conv)) {
+            canSendMessages = false;
+            if (messageInput) messageInput.disabled = true;
+            if (sendBtn) sendBtn.disabled = true;
+            if (isIncomingRequest(conv)) {
+                messagesArea.innerHTML = '<div class="no-messages"><p>Accept this message request before replying.</p></div>';
+            }
+            return;
+        }
 
         if (!conv.is_group) {
             selectedPartnerId = conv.otherUserId;
@@ -3511,6 +3521,11 @@
     async function sendMessageToConv(text, type = 'text', mediaUrl = null, replyTo = null, pollData = null,
         mediaUrls = null, voiceDurationSecs = null, mediaMeta = null, convId = selectedConversationId) {
         if (!convId) return;
+        const targetConversation = conversations.find(c => c.id === convId);
+        if (targetConversation && (isIncomingRequest(targetConversation) || isIgnoredRequest(targetConversation))) {
+            showToast(window.fuT('Accept the message request before replying'), 'o');
+            return;
+        }
         if (convId === selectedConversationId && (isBlockedConversation || !canSendMessages)) return;
         const payload = {
             conversation_id: convId,
@@ -4230,6 +4245,14 @@
             c.user1_id === id1 && c.user2_id === id2
         );
         if (cachedConversation) {
+            if (isIncomingRequest(cachedConversation)) {
+                window.setChatTab('requests');
+                return;
+            }
+            if (isIgnoredRequest(cachedConversation)) {
+                showToast(window.fuT('This message request was ignored'), 'o');
+                return;
+            }
             try {
                 await restoreAndOpenConversation(cachedConversation);
             } catch (err) {
@@ -4252,6 +4275,15 @@
                 .maybeSingle();
             if (lookupError) throw lookupError;
             if (existingConv) {
+                if (isIncomingRequest(existingConv)) {
+                    await loadConversations();
+                    window.setChatTab('requests');
+                    return;
+                }
+                if (isIgnoredRequest(existingConv)) {
+                    showToast(window.fuT('This message request was ignored'), 'o');
+                    return;
+                }
                 await restoreAndOpenConversation(existingConv);
                 return;
             }
@@ -4282,6 +4314,15 @@
                         .maybeSingle();
                     if (fetchError) throw fetchError;
                     if (!racedConversation) throw new Error('Conversation already exists but could not be loaded');
+                    if (isIncomingRequest(racedConversation)) {
+                        await loadConversations();
+                        window.setChatTab('requests');
+                        return;
+                    }
+                    if (isIgnoredRequest(racedConversation)) {
+                        showToast(window.fuT('This message request was ignored'), 'o');
+                        return;
+                    }
                     await restoreAndOpenConversation(racedConversation);
                     return;
                 }
