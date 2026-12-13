@@ -3839,27 +3839,46 @@
             }
 
             xhr.onload = () => {
-                if (xhr.status === 200) {
+                const status = Number(xhr.status) || 0;
+                if (status >= 200 && status < 300) {
+                    let data;
                     try {
-                        const data = JSON.parse(xhr.responseText);
-                        resolve({ url: data.secure_url, type: resourceType });
-                    } catch (e) { reject(new Error('Invalid response from Cloudinary')); }
-                } else {
-                    let details = '';
-                    try {
-                        const response = JSON.parse(xhr.responseText);
-                        details = response?.error?.message || xhr.responseText;
+                        data = JSON.parse(xhr.responseText || '{}');
                     } catch (e) {
-                        details = xhr.responseText || xhr.statusText || 'No response details';
+                        console.error('Cloudinary returned an unreadable success response:', {
+                            status, resourceType, preset, response: xhr.responseText
+                        });
+                        reject(new Error('Cloudinary returned an invalid success response'));
+                        return;
                     }
-                    console.error('Cloudinary upload rejected:', {
-                        status: xhr.status,
-                        resourceType,
-                        preset,
-                        response: details
-                    });
-                    reject(new Error(`Upload failed (HTTP ${xhr.status}): ${details}`));
+                    if (!data.secure_url || typeof data.secure_url !== 'string') {
+                        console.error('Cloudinary success response did not include secure_url:', {
+                            status, resourceType, preset, response: data
+                        });
+                        reject(new Error('Cloudinary upload response did not include a secure file URL'));
+                        return;
+                    }
+                    resolve({ url: data.secure_url, type: resourceType, assetId: data.asset_id || null });
+                    return;
                 }
+
+                let response = null;
+                let details = '';
+                try {
+                    response = JSON.parse(xhr.responseText);
+                    details = response?.error?.message || xhr.responseText;
+                } catch (e) {
+                    details = xhr.responseText || xhr.statusText || 'No response details';
+                }
+                console.error('Cloudinary upload rejected:', {
+                    status, resourceType, preset, response, responseText: xhr.responseText
+                });
+                const error = new Error(`Upload failed (HTTP ${status}): ${details}`);
+                error.status = status;
+                error.resourceType = resourceType;
+                error.uploadPreset = preset;
+                error.providerResponse = response;
+                reject(error);
             };
             xhr.onerror = () => reject(new Error('Network error during upload'));
             xhr.ontimeout = () => reject(new Error('Upload timed out'));
