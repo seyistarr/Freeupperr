@@ -50,13 +50,12 @@ AS $function$
     );
 $function$;
 REVOKE ALL ON FUNCTION chat_requests_private.are_mutual_friends(uuid, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION chat_requests_private.are_mutual_friends(uuid, uuid) TO authenticated;
 
 -- The actor is derived from the JWT. Clients cannot choose initiator or pre-accept a request.
 CREATE OR REPLACE FUNCTION chat_requests_private.initialize_direct_request()
 RETURNS trigger
 LANGUAGE plpgsql
-SECURITY INVOKER
+SECURITY DEFINER
 SET search_path = ''
 AS $function$
 BEGIN
