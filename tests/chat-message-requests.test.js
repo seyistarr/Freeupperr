@@ -87,6 +87,15 @@ test('ignored chats have a dedicated list reusing the conversation card UI', () 
   assert.ok(chat.includes('Ignored Chats'));
 });
 
+test('ignored chat rows open from any nested tap and support keyboard activation', () => {
+  assert.ok(chat.includes('data-ignored-conversation-id'));
+  assert.ok(chat.includes("modal.addEventListener('click'"));
+  assert.ok(chat.includes("modal.addEventListener('keydown'"));
+  assert.ok(chat.includes("e.target.closest('[data-ignored-conversation-id]')"));
+  assert.ok(chat.includes('window.openIgnoredConversation(row.dataset.ignoredConversationId)'));
+  assert.ok(chat.includes('await window.selectConversation(conv.id)'));
+});
+
 test('ignored conversations can only be restored with Accept', () => {
   assert.ok(chat.includes("isIgnoredRequest(conv) && action === 'accepted'"));
   assert.ok(chat.includes('<strong>Ignored chat</strong>'));
