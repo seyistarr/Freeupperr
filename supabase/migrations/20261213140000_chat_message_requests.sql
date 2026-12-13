@@ -165,8 +165,42 @@ $function$;
 REVOKE ALL ON FUNCTION public.chat_respond_to_request(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.chat_respond_to_request(uuid, text) TO authenticated;
 
+-- SECURITY DEFINER is confined to this non-exposed schema and validates the
+-- JWT actor. It avoids querying messages from a policy on messages (RLS recursion).
+CREATE OR REPLACE FUNCTION chat_requests_private.can_send_initial_pending_message(
+  p_conversation_id uuid
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+  SELECT auth.uid() IS NOT NULL AND EXISTS (
+    SELECT 1
+    FROM public.conversations c
+    WHERE c.id = p_conversation_id
+      AND NOT coalesce(c.is_group, false)
+      AND NOT coalesce(c.is_note, false)
+      AND c.request_status = 'pending'
+      AND c.initiated_by = auth.uid()
+      AND (auth.uid() = c.user1_id OR auth.uid() = c.user2_id)
+      AND NOT public.is_blocked_between(c.user1_id, c.user2_id)
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.messages prior
+        WHERE prior.conversation_id = c.id
+      )
+  );
+$function$;
+REVOKE ALL ON FUNCTION chat_requests_private.can_send_initial_pending_message(uuid)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION chat_requests_private.can_send_initial_pending_message(uuid)
+  TO authenticated;
+
 -- Restrictive policy composes with the existing message INSERT policy, preventing
--- direct REST inserts from bypassing the pending-request handshake.
+-- direct REST inserts from bypassing the pending-request handshake. The helper
+-- checks history without recursively invoking messages RLS.
 DROP POLICY IF EXISTS chat_message_request_send_guard ON public.messages;
 CREATE POLICY chat_message_request_send_guard
   ON public.messages
@@ -182,14 +216,7 @@ CREATE POLICY chat_message_request_send_guard
           coalesce(c.is_group, false)
           OR coalesce(c.is_note, false)
           OR c.request_status = 'accepted'
-          OR (
-            c.request_status = 'pending'
-            AND c.initiated_by = auth.uid()
-            AND NOT EXISTS (
-              SELECT 1 FROM public.messages prior
-              WHERE prior.conversation_id = messages.conversation_id
-            )
-          )
+          OR chat_requests_private.can_send_initial_pending_message(c.id)
         )
     )
   );
