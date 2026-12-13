@@ -81,6 +81,6 @@ test('pulling down on Requests opens the ignored-chat shortcut, not Archived', (
 test('ignored chats have a dedicated list reusing the conversation card UI', () => {
   assert.ok(chat.includes('window.openIgnoredChatsScreen = function()'));
   assert.ok(chat.includes('conversations.filter(isIgnoredRequest)'));
-  assert.ok(chat.includes('id = \'fuIgnoredModal\''));
+  assert.ok(chat.includes("modal.id = 'fuIgnoredModal'"));
   assert.ok(chat.includes('Ignored Chats'));
 });
