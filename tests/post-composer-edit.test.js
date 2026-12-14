@@ -24,13 +24,20 @@ test('edit composer loads the original post and restores text and media', () => 
   assert.ok(create.includes("'Save Changes'"));
 });
 
-test('composer edit saves existing post rather than inserting a duplicate', () => {
+test('invalid edit URLs cannot fall through to creating a new post', () => {
+  assert.ok(create.includes("invalidEditButton.disabled = true"));
+  assert.ok(create.includes("btn.querySelector('.btn-text').textContent = window.fuT('Edit unavailable')"));
+});
+
+test('composer edit saves the existing post and does not publish a duplicate', () => {
   assert.ok(create.includes('PostsAPI.editPost(state.editPostId, editFields)'));
   assert.ok(create.includes('PostsAPI.createPost({'));
-  assert.ok(create.includes('if (state.editPostId) {'));
-  const editBranch = create.slice(create.indexOf('if (state.editPostId) {'), create.indexOf('const publishedQuote', create.indexOf('if (state.editPostId) {')));
+  const start = create.indexOf('if (state.editPostId) {');
+  const end = create.indexOf('const publishedQuote', start);
+  const editBranch = create.slice(start, end);
   assert.ok(editBranch.includes('location.href'));
   assert.ok(!editBranch.includes('createPost'));
+  assert.ok(!editBranch.includes('notifyMentionedUsers'));
 });
 
 test('PostsAPI retains legacy text editing and adds structured composer editing', () => {
@@ -52,7 +59,7 @@ test('database edit is authenticated, owner-scoped, and limited to live public p
   assert.ok(migration.includes('verification_posts'));
 });
 
-test('database edit preserves the original post identity and interaction counters', () => {
+test('database edit preserves post identity, quote relationship, and interaction counters', () => {
   assert.ok(migration.includes('UPDATE public.posts AS p'));
   assert.ok(migration.includes('RETURNING p.* INTO v_post'));
   assert.ok(!/SET[\s\S]*?created_at\s*=/.test(migration));
@@ -70,16 +77,17 @@ test('database edit synchronizes hashtag and mention indexes atomically', () => 
   assert.ok(migration.includes('version = p.version + 1'));
 });
 
-test('database edit rejects protected or unsafe media and limits payload size', () => {
+test('database edit rejects protected and unsafe media and validates limits', () => {
   assert.ok(migration.includes("coalesce(media_item.value->>'url', '') !~ '^https?://'"));
   assert.ok(migration.includes("coalesce(media_item.value->>'protected', 'false') = 'true'"));
   assert.ok(migration.includes("coalesce(media_item.value->>'asset_id', '') <> ''"));
   assert.ok(migration.includes('jsonb_array_length(v_media) > 20'));
+  assert.ok(migration.includes('length(v_title) > 100'));
   assert.ok(migration.includes('length(v_content) > 10000'));
 });
 
-test('composer edit does not create quote records or send duplicate mention notifications', () => {
-  const editBranch = create.slice(create.indexOf('if (state.editPostId) {'), create.indexOf('const publishedQuote', create.indexOf('if (state.editPostId) {')));
-  assert.ok(!editBranch.includes('quotedPostId'));
-  assert.ok(!editBranch.includes('notifyMentionedUsers'));
+test('edit mode restores existing mention metadata without creating new notifications', () => {
+  assert.ok(create.includes('restoreFieldMentions'));
+  assert.ok(create.includes('const storedMentions = Array.isArray(post.mentions) ? post.mentions : []'));
+  assert.ok(create.includes('element._mentions.push({'));
 });
