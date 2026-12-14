@@ -45,7 +45,7 @@ BEGIN
   v_media_type := nullif(v_first_media->>'type', '');
   v_thumbnail_url := nullif(coalesce(v_first_media->>'thumbnailUrl', v_first_media->>'thumbnail_url'), '');
 
-  IF length(v_title) > 300 OR length(v_content) > 10000 THEN
+  IF length(v_title) > 100 OR length(v_content) > 10000 THEN
     RAISE EXCEPTION 'Post content exceeds the allowed length' USING ERRCODE = '22023';
   END IF;
   IF length(v_title) = 0 AND length(v_content) = 0 AND jsonb_array_length(v_media) = 0 THEN
@@ -59,6 +59,8 @@ BEGIN
     WHERE jsonb_typeof(media_item.value) <> 'object'
        OR coalesce(media_item.value->>'url', '') !~ '^https?://'
        OR length(media_item.value->>'url') > 2048
+       OR (coalesce(media_item.value->>'thumbnailUrl', '') <> '' AND
+           (media_item.value->>'thumbnailUrl' !~ '^https?://' OR length(media_item.value->>'thumbnailUrl') > 2048))
        OR coalesce(media_item.value->>'type', '') NOT IN ('image', 'video')
        OR coalesce(media_item.value->>'protected', 'false') = 'true'
        OR coalesce(media_item.value->>'assetId', '') <> ''
