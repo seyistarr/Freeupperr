@@ -4472,6 +4472,9 @@ async function initEditPostFromUrl() {
     if (!postId) return;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(postId)) {
         showToast(window.fuT('This post cannot be edited'), 'r');
+        const invalidEditButton = document.getElementById('postSubmitBtn');
+        invalidEditButton.disabled = true;
+        invalidEditButton.querySelector('.btn-text').textContent = window.fuT('Edit unavailable');
         return;
     }
     const btn = document.getElementById('postSubmitBtn');
@@ -4543,7 +4546,7 @@ async function initEditPostFromUrl() {
     } catch (error) {
         state.editPostId = null;
         showToast(error.message || window.fuT('Could not load this post'), 'r');
-        btn.querySelector('.btn-text').textContent = window.fuT('Publish Post');
+        btn.querySelector('.btn-text').textContent = window.fuT('Edit unavailable');
     } finally {
         btn.disabled = !state.editPostId;
     }
