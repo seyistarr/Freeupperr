@@ -4506,7 +4506,7 @@ async function initEditPostFromUrl() {
                 const username = String(mention.username || '').replace(/^@/, '');
                 const userId = mention.userId || mention.user_id || mention.mentioned_user_id;
                 if (!username || !userId) continue;
-                const matcher = new RegExp('@' + username.replace(/[.*+?^${}()|[\]\\]/g, '\\        state.postMedia = (post.media || []).map(item => ({
+                const matcher = new RegExp('@' + username + '(?![A-Za-z0-9_])', 'ig');
             url: item.url,
             type: item.type || 'image',
             public_id: item.public_id || '',
