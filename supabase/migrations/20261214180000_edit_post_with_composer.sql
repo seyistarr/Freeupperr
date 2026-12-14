@@ -57,7 +57,8 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM jsonb_array_elements(v_media) AS media_item(value)
     WHERE jsonb_typeof(media_item.value) <> 'object'
-       OR coalesce(media_item.value->>'url', '') = ''
+       OR coalesce(media_item.value->>'url', '') !~ '^https?://'
+       OR length(media_item.value->>'url') > 2048
        OR coalesce(media_item.value->>'type', '') NOT IN ('image', 'video')
        OR coalesce(media_item.value->>'protected', 'false') = 'true'
        OR coalesce(media_item.value->>'assetId', '') <> ''
