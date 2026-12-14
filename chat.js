@@ -409,6 +409,7 @@
     let groupMemberCounts = {};
     // ═══ CHANGE 1a ═══
     let returnToArchivedAfterChat = false;
+    let returnToIgnoredAfterChat = false;
     const CL_PULL_THRESHOLD = 170;
     let clPullStartY = null;
     let clPullActive = false;
