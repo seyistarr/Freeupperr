@@ -66,9 +66,9 @@ BEGIN
     RAISE EXCEPTION 'Unsupported or protected media cannot be edited here' USING ERRCODE = '22023';
   END IF;
 
-  -- The owner predicate is checked in the UPDATE itself; RLS remains active.
-  -- SECURITY DEFINER is necessary for the atomic hashtag/mention relation updates;
-  -- ownership is enforced explicitly in the UPDATE predicate below.
+  -- SECURITY DEFINER is needed to synchronize relational hashtag/mention rows
+  -- atomically. The UPDATE predicate below is the authorization boundary; the
+  -- function never accepts a caller-supplied owner or changes post identity.
   UPDATE public.posts AS p
   SET title = v_title,
       content = v_content,
@@ -77,6 +77,7 @@ BEGIN
       media_url = v_media_url,
       media_type = v_media_type,
       thumbnail_url = v_thumbnail_url,
+      image_embedding = CASE WHEN p.media IS DISTINCT FROM v_media THEN NULL ELSE p.image_embedding END,
       mentions = p_fields->'mentions',
       comments_hidden = coalesce((p_fields->>'commentsHidden')::boolean, false),
       edited_at = pg_catalog.now(),
