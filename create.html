@@ -4497,6 +4497,38 @@ async function initEditPostFromUrl() {
             thumbnailUrl: item.thumbnailUrl || item.thumbnail_url || '',
             uploading: false
         }));
+        // Mention metadata is stored per post; re-anchor it to each editable
+        // field so the composer retains verified mention rendering after load.
+        const storedMentions = Array.isArray(post.mentions) ? post.mentions : [];
+        const restoreFieldMentions = element => {
+            element._mentions = [];
+            for (const mention of storedMentions) {
+                const username = String(mention.username || '').replace(/^@/, '');
+                const userId = mention.userId || mention.user_id || mention.mentioned_user_id;
+                if (!username || !userId) continue;
+                const matcher = new RegExp('@' + username.replace(/[.*+?^${}()|[\]\\]/g, '\\        state.postMedia = (post.media || []).map(item => ({
+            url: item.url,
+            type: item.type || 'image',
+            public_id: item.public_id || '',
+            thumbnailUrl: item.thumbnailUrl || item.thumbnail_url || '',
+            uploading: false
+        }));
+        state.postEmbeddings = state.postMedia.map(() => null);') + '(?![A-Za-z0-9_])', 'ig');
+                let match;
+                while ((match = matcher.exec(element.value || ''))) {
+                    element._mentions.push({
+                        ...mention,
+                        userId,
+                        username,
+                        start: match.index,
+                        end: match.index + match[0].length,
+                        type: 'user'
+                    });
+                }
+            }
+        };
+        restoreFieldMentions(document.getElementById('postTitle'));
+        restoreFieldMentions(document.getElementById('postContent'));
         state.postEmbeddings = state.postMedia.map(() => null);
         renderPostImageGrid();
         document.getElementById('postAudience').value = 'public';
