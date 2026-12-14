@@ -1475,20 +1475,58 @@
       .sort((a, b) => b.similarityScore - a.similarityScore);
   }
 
-  // Edit a post through the owner-checked Supabase RPC. Never change visibility here.
-  async function editPost(postId, content) {
+  // Edit the existing post through one owner-checked atomic RPC. The RPC updates
+  // composer fields and relational hashtag/mention indexes without replacing the
+  // post row, so reactions, comments, reposts, bookmarks, quote identity and
+  // creation time remain attached to the same post.
+  async function editPost(postId, fields = {}) {
     const user = await requireUser();
-    const text = String(content ?? '').trim();
-    if (!postId || !text) throw new Error('Post text cannot be empty');
-    const { data: original, error: readError } = await sb.from('posts')
-      .select('id,user_id,visibility,is_deleted').eq('id',postId).single();
-    if (readError) throw readError;
-    if (!original || original.user_id !== user.id || original.is_deleted) throw new Error('You can only edit your own posts');
-    if (original.visibility !== 'public') throw new Error('Restricted posts cannot be edited here');
-    const { data, error } = await sb.rpc('edit_post', { p_post_id: postId, p_content: text, p_visibility: 'public' });
+    if (!postId) throw new Error('Post not found');
+
+    // Keep the old text-only call shape working for any legacy caller.
+    if (typeof fields === 'string') {
+      const text = fields.trim();
+      if (!text) throw new Error('Post text cannot be empty');
+      const { data, error } = await sb.rpc('edit_post', {
+        p_post_id: postId, p_content: text, p_visibility: 'public'
+      });
+      if (error) throw error;
+      clearFeedContext();
+      return data;
+    }
+
+    const title = String(fields.title ?? '').trim();
+    const content = String(fields.content ?? '').trim();
+    const media = safeArray(fields.media);
+    const tags = safeArray(fields.tags).map(tag => String(tag || '').trim()).filter(Boolean);
+    const mentions = safeArray(fields.mentions);
+    if (title.length > 300 || content.length > 10000) throw new Error('Post content exceeds the allowed length');
+    if (!title && !content && !media.length) throw new Error('Please add a title, content or media');
+    if (media.length > 20) throw new Error('Too many media items');
+    if (media.some(item => !item || item.protected || item.protectedFile || item.assetId || item.asset_id ||
+      !item.url || !['image', 'video'].includes(item.type) || item.uploading)) {
+      throw new Error('Remove unsupported or unfinished media before saving');
+    }
+
+    const { data, error } = await sb.rpc('edit_post_with_composer', {
+      p_post_id: postId,
+      p_fields: {
+        title,
+        content,
+        tags,
+        media: media.map(item => ({
+          url: item.url,
+          type: item.type,
+          public_id: item.public_id || '',
+          thumbnailUrl: item.thumbnailUrl || item.thumbnail_url || ''
+        })),
+        mentions,
+        commentsHidden: !!fields.commentsHidden
+      }
+    });
     if (error) throw error;
     clearFeedContext();
-    return data;
+    return mapPost(data);
   }
 
   // ===================================================================
