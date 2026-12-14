@@ -2349,6 +2349,7 @@
             // Post
             postMedia: [],
             postEmbeddings: [],
+            editPostId: null,
             postFullscreenImages: [],
 
             // Market
@@ -3878,7 +3879,7 @@ function closeCommentsModal(){document.getElementById('commentsModal').classList
                     showToast(window.fuT('Quote publishing is not available yet'), 'o'); return;
                 }
             }
-            if (!window.PostsAPI || typeof window.PostsAPI.createPost !== 'function') {
+            if (!window.PostsAPI || (state.editPostId ? typeof window.PostsAPI.editPost !== 'function' : typeof window.PostsAPI.createPost !== 'function')) {
                 showToast(window.fuT('System not ready. Please refresh.'), 'r');
                 return;
             }
@@ -3985,23 +3986,36 @@ function closeCommentsModal(){document.getElementById('commentsModal').classList
                 null;
 
             try {
-                const result = await PostsAPI.createPost({
+                const editFields = {
                     title,
                     content: content || '',
                     tags: hashtags,
                     hashtags: hashtags,
-                    media: media,
+                    media,
                     mediaUrl: firstItem.url || '',
                     mediaType: firstItem.type || '',
-                    // Explicit top-level thumbnail so posts.js can write
-                    // posts.thumbnail_url directly, without inspecting media[].
                     thumbnailUrl: firstItem.thumbnailUrl || null,
-                    mentions: mentions,
+                    mentions,
                     commentsHidden: hideComments,
                     source: 'composer',
-                    ...(state.quotedPost ? { quotedPostId: state.quotedPost.id, quotePostId: state.quoteRequestId } : {}),
-                    imageEmbedding: imageEmbedding
-                });
+                    imageEmbedding
+                };
+                const result = state.editPostId
+                    ? await PostsAPI.editPost(state.editPostId, editFields)
+                    : await PostsAPI.createPost({
+                        ...editFields,
+                        ...(state.quotedPost ? { quotedPostId: state.quotedPost.id, quotePostId: state.quoteRequestId } : {})
+                    });
+
+                if (state.editPostId) {
+                    window.markComposerPublished?.();
+                    showToast(window.fuT('Post updated successfully'), 'g');
+                    setTimeout(() => {
+                        (window.FreeUpperScreen?.navigationWindow || window).location.href =
+                            '/home?post=' + encodeURIComponent(state.editPostId) + '&refresh=' + Date.now();
+                    }, 500);
+                    return;
+                }
 
                 const publishedQuote = !!state.quotedPost;
                 if (publishedQuote) state.quoteSubmitted = true;
@@ -4452,9 +4466,65 @@ async function initQuoteFromUrl() {
         if (ready) document.getElementById('composerQuoteHelp').textContent = 'Your quote will be a separate post.';
     } catch (_) { if (composerQuoteMode) status.textContent = 'This post is unavailable or cannot be quoted'; }
 }
+async function initEditPostFromUrl() {
+    const params = new URLSearchParams(location.search);
+    const postId = params.get('edit');
+    if (!postId) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(postId)) {
+        showToast(window.fuT('This post cannot be edited'), 'r');
+        return;
+    }
+    const btn = document.getElementById('postSubmitBtn');
+    btn.disabled = true;
+    btn.querySelector('.btn-text').textContent = window.fuT('Loading post…');
+    try {
+        const user = requireAuth(true);
+        if (!user) throw new Error('Please sign in to edit this post');
+        const post = await window.PostsAPI?.loadPostById(postId, { requireLive: true });
+        if (!post || post.user_id !== user.id || post.visibility !== 'public' || post.protectedMedia ||
+            post.is_hidden || post.is_deleted || (post.media || []).some(item => item.protected || item.assetId)) {
+            throw new Error('This post is unavailable or cannot be edited');
+        }
+        state.editPostId = post.id;
+        document.getElementById('postTitle').value = post.title || '';
+        document.getElementById('postContent').value = post.content || '';
+        document.getElementById('postTitle').dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('postContent').dispatchEvent(new Event('input', { bubbles: true }));
+        state.postMedia = (post.media || []).map(item => ({
+            url: item.url,
+            type: item.type || 'image',
+            public_id: item.public_id || '',
+            thumbnailUrl: item.thumbnailUrl || item.thumbnail_url || '',
+            uploading: false
+        }));
+        state.postEmbeddings = state.postMedia.map(() => null);
+        renderPostImageGrid();
+        document.getElementById('postAudience').value = 'public';
+        syncAudienceLabel();
+        document.getElementById('postHideCommentsControl').checked = !!post.commentsHidden;
+        syncCommentsLabel();
+        document.getElementById('postSubmitBtn').querySelector('.btn-text').textContent = window.fuT('Save Changes');
+        document.getElementById('postContent').placeholder = window.fuT('Edit your post…');
+        document.getElementById('composerQuoteCard').replaceChildren();
+        window.renderComposerLinkCard?.();
+        syncComposerExitGuard();
+    } catch (error) {
+        state.editPostId = null;
+        showToast(error.message || window.fuT('Could not load this post'), 'r');
+        btn.querySelector('.btn-text').textContent = window.fuT('Publish Post');
+    } finally {
+        btn.disabled = !state.editPostId;
+    }
+}
+
 // PostsAPI is a deferred dependency; wait for DOMContentLoaded before loading.
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initQuoteFromUrl, { once: true });
-else initQuoteFromUrl();
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initQuoteFromUrl, { once: true });
+    document.addEventListener('DOMContentLoaded', initEditPostFromUrl, { once: true });
+} else {
+    initQuoteFromUrl();
+    initEditPostFromUrl();
+}
 
 </script>
 </body>
