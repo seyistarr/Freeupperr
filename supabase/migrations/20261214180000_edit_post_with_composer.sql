@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.edit_post_with_composer(
 )
 RETURNS public.posts
 LANGUAGE plpgsql
-SECURITY INVOKER
+SECURITY DEFINER
 SET search_path = ''
 AS $function$
 DECLARE
@@ -22,6 +22,7 @@ DECLARE
   v_thumbnail_url text;
   v_title text;
   v_content text;
+  v_mention_text text;
 BEGIN
   IF v_user_id IS NULL OR coalesce((auth.jwt()->>'is_anonymous')::boolean, false) THEN
     RAISE EXCEPTION 'Authentication required' USING ERRCODE = '42501';
@@ -54,17 +55,20 @@ BEGIN
     RAISE EXCEPTION 'Too many media items' USING ERRCODE = '22023';
   END IF;
   IF EXISTS (
-    SELECT 1 FROM jsonb_array_elements(v_media) AS m
-    WHERE jsonb_typeof(m) <> 'object'
-       OR coalesce(m->>'url', '') = ''
-       OR coalesce(m->>'type', '') NOT IN ('image', 'video')
-       OR coalesce(m->>'protected', 'false') = 'true'
-       OR coalesce(m->>'assetId', '') <> ''
+    SELECT 1 FROM jsonb_array_elements(v_media) AS media_item(value)
+    WHERE jsonb_typeof(media_item.value) <> 'object'
+       OR coalesce(media_item.value->>'url', '') = ''
+       OR coalesce(media_item.value->>'type', '') NOT IN ('image', 'video')
+       OR coalesce(media_item.value->>'protected', 'false') = 'true'
+       OR coalesce(media_item.value->>'assetId', '') <> ''
+       OR coalesce(media_item.value->>'asset_id', '') <> ''
   ) THEN
     RAISE EXCEPTION 'Unsupported or protected media cannot be edited here' USING ERRCODE = '22023';
   END IF;
 
   -- The owner predicate is checked in the UPDATE itself; RLS remains active.
+  -- SECURITY DEFINER is necessary for the atomic hashtag/mention relation updates;
+  -- ownership is enforced explicitly in the UPDATE predicate below.
   UPDATE public.posts AS p
   SET title = v_title,
       content = v_content,
@@ -111,7 +115,8 @@ BEGIN
   ON CONFLICT (post_id, hashtag_id) DO NOTHING;
 
   -- Keep the normalized mention relation synchronized with edited title + body.
-  PERFORM public.parse_mentions(p_post_id, concat_ws(E'\n', v_title, v_content));
+  v_mention_text := concat_ws(E'\n', v_title, v_content);
+  PERFORM public.parse_mentions(p_post_id, v_mention_text);
 
   RETURN v_post;
 END;
