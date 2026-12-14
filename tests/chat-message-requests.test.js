@@ -81,7 +81,7 @@ test('pulling down on Requests opens Ignored Chats immediately', () => {
 });
 
 test('ignored chat return state is declared before ignored conversation navigation uses it', () => {
-  assert.match(chat, /let returnToArchivedAfterChat = false;\\s*let returnToIgnoredAfterChat = false;/);
+  assert.match(chat, /let returnToArchivedAfterChat = false;\s*let returnToIgnoredAfterChat = false;/);
   assert.ok(chat.includes('returnToIgnoredAfterChat = true;'));
   assert.ok(chat.includes('const shouldReturnToIgnored = returnToIgnoredAfterChat;'));
 });
