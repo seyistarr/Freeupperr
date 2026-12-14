@@ -80,6 +80,12 @@ test('pulling down on Requests opens Ignored Chats immediately', () => {
   assert.ok(!chat.includes('insertIgnoredRow()'));
 });
 
+test('ignored chat return state is declared before ignored conversation navigation uses it', () => {
+  assert.match(chat, /let returnToArchivedAfterChat = false;\\s*let returnToIgnoredAfterChat = false;/);
+  assert.ok(chat.includes('returnToIgnoredAfterChat = true;'));
+  assert.ok(chat.includes('const shouldReturnToIgnored = returnToIgnoredAfterChat;'));
+});
+
 test('ignored chats have a dedicated list reusing the conversation card UI', () => {
   assert.ok(chat.includes('window.openIgnoredChatsScreen = function()'));
   assert.ok(chat.includes('conversations.filter(isIgnoredRequest)'));
