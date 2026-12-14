@@ -4509,14 +4509,8 @@ async function initEditPostFromUrl() {
                 const username = String(mention.username || '').replace(/^@/, '');
                 const userId = mention.userId || mention.user_id || mention.mentioned_user_id;
                 if (!username || !userId) continue;
-                const matcher = new RegExp('@' + username + '(?![A-Za-z0-9_])', 'ig');
-            url: item.url,
-            type: item.type || 'image',
-            public_id: item.public_id || '',
-            thumbnailUrl: item.thumbnailUrl || item.thumbnail_url || '',
-            uploading: false
-        }));
-        state.postEmbeddings = state.postMedia.map(() => null);') + '(?![A-Za-z0-9_])', 'ig');
+                const escapedUsername = username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const matcher = new RegExp('@' + escapedUsername + '(?![A-Za-z0-9_])', 'ig');
                 let match;
                 while ((match = matcher.exec(element.value || ''))) {
                     element._mentions.push({
