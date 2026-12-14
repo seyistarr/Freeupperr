@@ -7375,48 +7375,17 @@
 
             // ─── EDIT POST ──────────────────────────────────────────────────
             function editPostFromShare(postId) {
-                const post = allPosts.find(p => p.id === postId);
-                if (post) prepareShareUrl(post);
+                const post = allPosts.find(p => p.id === postId) || appData.posts.find(p => p.id === postId);
                 const cu = getCurrentUser();
                 if (!post || !cu?.isLoggedIn || post.user_id !== cu.id) {
                     showToast(window.fuT('You can only edit your own post'), 'r'); return;
                 }
-                if (!window.PostsAPI?.editPost) { showToast(window.fuT('Editing unavailable'), 'r'); return; }
+                if (post.visibility !== 'public' || post.protectedMedia || post.is_hidden || post.is_deleted) {
+                    showToast(window.fuT('This post cannot be edited here'), 'r'); return;
+                }
                 closeShareModal();
-                const overlay = document.createElement('div');
-                overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:16px';
-                const panel = document.createElement('div');
-                panel.style.cssText = 'background:var(--card-bg,#fff);color:var(--text-color,#111);border-radius:16px;padding:20px;width:min(100%,480px);box-shadow:0 12px 35px #0003';
-                const heading = document.createElement('h3'); heading.textContent = window.fuT('Edit post');
-                const field = document.createElement('textarea');
-                field.value = post.content || '';
-                field.rows = 6; field.maxLength = 10000;
-                field.setAttribute('aria-label','Post text');
-                field.style.cssText = 'width:100%;box-sizing:border-box;padding:12px;border:1px solid #999;border-radius:10px;background:transparent;color:inherit;font:inherit;resize:vertical';
-                const actions = document.createElement('div');
-                actions.style.cssText = 'display:flex;justify-content:flex-end;gap:12px;margin-top:16px';
-                const cancel = document.createElement('button'); cancel.type='button'; cancel.textContent=window.fuT('Cancel');
-                const save = document.createElement('button'); save.type='button'; save.textContent=window.fuT('Save changes');
-                for (const btn of [cancel,save]) btn.style.cssText='padding:10px 16px;border-radius:9px;cursor:pointer';
-                const close = () => overlay.remove();
-                cancel.addEventListener('click',close);
-                overlay.addEventListener('click',ev => { if(ev.target===overlay) close(); });
-                save.addEventListener('click',async () => {
-                    const text=field.value.trim();
-                    if (!text) { showToast(window.fuT('Post text cannot be empty'),'r'); return; }
-                    save.disabled=true; save.textContent=window.fuT('Saving…');
-                    try {
-                        const updated=await window.PostsAPI.editPost(postId,text);
-                        post.content=updated?.content || text;
-                        const cached=appData.posts.find(p=>p.id===postId);
-                        if(cached) cached.content=post.content;
-                        close(); showToast(window.fuT('Post updated'));
-                        if (typeof reloadData==='function') await reloadData();
-                    } catch(err) { showToast(err.message || 'Could not edit post','r'); }
-                    finally { save.disabled=false; save.textContent=window.fuT('Save changes'); }
-                });
-                actions.append(cancel,save); panel.append(heading,field,actions); overlay.append(panel);
-                document.body.append(overlay); field.focus();
+                const navWindow = window.FreeUpperScreen?.navigationWindow || window;
+                navWindow.location.href = '/create?edit=' + encodeURIComponent(postId);
             }
 
             // ─── DELETE ───────────────────────────────────────────────────────
@@ -7670,7 +7639,7 @@
                 const commentsBtn = document.getElementById('share-comments-btn');
                 const commentsLbl = document.getElementById('share-comments-lbl');
 
-                if (editBtn) editBtn.style.display = isOwner && typeof post.content === 'string' && post.content.trim() ? 'flex' : 'none';
+                if (editBtn) editBtn.style.display = isOwner && post.visibility === 'public' && !post.protectedMedia && !post.is_hidden && !post.is_deleted ? 'flex' : 'none';
                 if (deleteBtn) deleteBtn.style.display = isOwner ? 'flex' : 'none';
                 if (reportBtn) reportBtn.style.display = isOwner ? 'none' : 'flex';
                 if (lockBtn) {
