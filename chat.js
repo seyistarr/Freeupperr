@@ -986,16 +986,19 @@
             });
             if (error) throw error;
             if (openSession !== activitySession || openConversationId !== selectedConversationId) return;
-            if (!data || data.status === 'already_viewed') {
+            if (!data || data.status !== 'opened') {
                 markViewOnceConsumed(messageId, index);
                 showToast(window.fuT('This media has already been opened'), 'o');
                 return;
             }
             markViewOnceConsumed(messageId, index);
+            const serverExpiry = Date.parse(data.expires_at || '');
+            const expiresAt = Number.isFinite(serverExpiry) && serverExpiry > Date.now()
+                ? new Date(serverExpiry).toISOString()
+                : new Date(Date.now() + (msg.metadata.view_seconds ? msg.metadata.view_seconds * 1000 : 300000)).toISOString();
             openMediaLightbox([{ url: item.url, type: item.type }], 0, messageId,
                 resolveMsgSenderName(msg.sender_id), msg.created_at,
-                { viewOnce: true, expiresAt: new Date(Date.now() +
-                    (msg.metadata.view_seconds ? msg.metadata.view_seconds * 1000 : 300000)).toISOString() });
+                { viewOnce: true, expiresAt });
         } catch (err) {
             console.warn('Legacy view-once open failed:', err);
             showToast(window.fuT('Unable to open media'), 'r');
@@ -7115,6 +7118,7 @@
         m.className = 'fu-timer-menu';
         m.style.bottom = (window.innerHeight - r.top + 10) + 'px';
         m.style.right = Math.max(12, window.innerWidth - r.right) + 'px';
+        m.style.pointerEvents = 'auto';
         m.innerHTML = '<div class="ftm-title">Choose how long the media will be kept after opening.</div>' +
             TIMER_OPTIONS.map(o => {
                 const on = composerViewOnce ? composerTimer === o.v : o.v === null;
@@ -7171,18 +7175,9 @@
         const convId = selectedConversationId;
         try {
             const { data, error } = await sb.rpc('claim_view_once', { p_message_id: msgId, p_media_index: 0 });
-            if (error) {
-                const ins = await sb.from('view_once_consumptions')
-                    .insert({ message_id: msgId, viewer_id: currentUserId, media_index: 0 });
-                if (ins.error) {
-                    if (ins.error.code === '23505') {
-                        markViewOnceConsumed(msgId, 0);
-                        showToast('This message has already been opened', 'o');
-                        return;
-                    }
-                    throw error;
-                }
-            } else if (!data || data.status === 'already_viewed') {
+            if (error) throw error;
+            if (convId !== selectedConversationId) return;
+            if (!data || data.status !== 'opened') {
                 markViewOnceConsumed(msgId, 0);
                 showToast('This message has already been opened', 'o');
                 return;
@@ -7273,6 +7268,12 @@
 .fu-vo-text{color:var(--text)!important;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;max-height:50vh;overflow:auto;font-size:1rem!important}`;
         document.head.appendChild(s);
     })();
+    // The timer is a body-level fixed menu. Keep it interactive while the
+    // composer screen is modal-locked (the generic lock disables other body children).
+    const timerMenuPointerStyle = document.createElement('style');
+    timerMenuPointerStyle.textContent = 'body.modal-lock > .fu-timer-menu{pointer-events:auto!important;z-index:1200}';
+    document.head.appendChild(timerMenuPointerStyle);
+
     // ═══ end TIMED MEDIA + VIEW-ONCE TEXT ═══
 
     window.sendComposer = async function() {
