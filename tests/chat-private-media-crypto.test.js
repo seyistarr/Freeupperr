@@ -6,6 +6,19 @@ import { generateDeviceKeyPair, encryptViewOnceMedia, decryptViewOnceMedia } fro
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 const assetId = '7a4c7e92-7b2a-4d81-9e12-5e7d8a9b0c1d';
 
+test('device private key is non-extractable and public JWK contains no private scalar', async () => {
+  const pair = await generateDeviceKeyPair();
+  assert.equal(pair.privateKey.type, 'private');
+  assert.equal(pair.privateKey.extractable, false);
+  assert.equal(pair.privateKey.algorithm.name, 'ECDH');
+  assert.equal(pair.privateKey.algorithm.namedCurve, 'P-256');
+  assert.equal(Object.hasOwn(pair.publicKeyJwk, 'd'), false);
+  await assert.rejects(
+    webcrypto.subtle.exportKey('jwk', pair.privateKey),
+    error => error?.name === 'InvalidAccessException' || error?.name === 'InvalidAccessError'
+  );
+});
+
 test('view-once image/video bytes are encrypted and only a recipient device can decrypt', async () => {
   const recipient = await generateDeviceKeyPair();
   const source = new Blob([new Uint8Array(180000).map((_, i) => i % 251)], { type: 'image/png' });
