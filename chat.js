@@ -7135,7 +7135,7 @@
             syncTimerLabel();
             window.closeComposerTimerMenu();
         });
-        byId('fuComposer')?.appendChild(m);
+        document.body.appendChild(m);
         setTimeout(() => document.addEventListener('click', window.closeComposerTimerMenu, { once: true }), 0);
     };
 
