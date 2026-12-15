@@ -844,7 +844,8 @@
         const chips = items.map((item, index) => {
             const opened = consumed.has(index);
             const kind = item.type === 'video' ? 'Video' : 'Photo';
-            const label = msg.uploading ? 'Sending…' : opened && !sentByMe ? 'Opened' : kind;
+            const label = msg.uploading ? 'Sending…' : opened && !sentByMe ? 'Opened'
+                : kind + (msg.metadata?.view_seconds ? ' · ' + msg.metadata.view_seconds + 's' : '');
             const inert = privatePending || msg.uploading || opened && !sentByMe;
             const action = inert ? ''
                 : sentByMe
@@ -993,7 +994,8 @@
             markViewOnceConsumed(messageId, index);
             openMediaLightbox([{ url: item.url, type: item.type }], 0, messageId,
                 resolveMsgSenderName(msg.sender_id), msg.created_at,
-                { viewOnce: true, expiresAt: data.expires_at || null });
+                { viewOnce: true, expiresAt: new Date(Date.now() +
+                    (msg.metadata.view_seconds ? msg.metadata.view_seconds * 1000 : 300000)).toISOString() });
         } catch (err) {
             console.warn('Legacy view-once open failed:', err);
             showToast(window.fuT('Unable to open media'), 'r');
@@ -1748,7 +1750,7 @@
                     const mine = c.lastMessage.sender_id === currentUserId;
                     const prefix = mine ? 'You: ' : '';
                     const vo = (c.lastMessage.metadata && c.lastMessage.metadata.view_once) ? '🔒 ' : '';
-                    if (chatTab !== 'requests') lastMsg = prefix + vo + (c.lastMessage.text || mediaLabel(c.lastMessage.message_type));
+                    if (chatTab !== 'requests') lastMsg = prefix + vo + ((c.lastMessage.metadata && c.lastMessage.metadata.view_once_text) ? 'View once message' : (c.lastMessage.text || mediaLabel(c.lastMessage.message_type)));
                     if (mine) {
                         const seen = (c.lastMessage.message_reads || []).some(r => r.user_id !== currentUserId);
                         readTick = seen
@@ -2415,7 +2417,7 @@
             const msgClass = isSent ? 'sent' : 'received';
 
             let contentHtml = '';
-            let textContent = msg.text || '';
+            let textContent = (msg.metadata && msg.metadata.view_once_text) ? '' : (msg.text || '');
             const isMediaOnly = (msg.message_type === 'image' || msg.message_type === 'video') && !textContent;
             const urls = extractUrls(textContent);
             let linkPreviewHtml = '';
@@ -2442,7 +2444,9 @@
 
             const isViewOnceMsg = !!(msg.metadata && msg.metadata.view_once);
 
-            if (msg.message_type === 'media' && isViewOnceMsg && msg.metadata && msg.metadata.media_items && msg.metadata.media_items.length) {
+            if (isViewOnceMsg && msg.metadata.view_once_text) {
+                contentHtml = renderViewOnceTextChip(msg);
+            } else if (msg.message_type === 'media' && isViewOnceMsg && msg.metadata && msg.metadata.media_items && msg.metadata.media_items.length) {
                 contentHtml = renderViewOnceChip(msg);
             } else if (msg.message_type === 'media' && msg.metadata && msg.metadata.media_items && msg.metadata.media_items.length) {
                 contentHtml = renderMixedMediaGallery(msg) + (textContent ? captionHtml(textContent) : '');
@@ -3763,7 +3767,7 @@
             }
         }
 
-        const preview = msg.text ? (msg.text.length > 40 ? msg.text.slice(0, 40) + '…' : msg.text) :
+        const preview = (msg.metadata && msg.metadata.view_once_text) ? '🔒 View once message' : msg.text ? (msg.text.length > 40 ? msg.text.slice(0, 40) + '…' : msg.text) :
             msg.message_type === 'image' ? '📷 Photo' :
             msg.message_type === 'video' ? '🎬 Video' :
             msg.message_type === 'media' ? '🖼️ Media' :
@@ -5913,6 +5917,7 @@
             await prepSenderNames(data || []);
             const out = [];
             (data || []).forEach(m => {
+                if (m.metadata && m.metadata.view_once) return;
                 const who = resolveMsgSenderName(m.sender_id);
                 if (m.message_type === 'media') {
                     const vo = !!(m.metadata && m.metadata.view_once);
@@ -7018,6 +7023,7 @@
         renderComposer();
     }
     function renderComposer() {
+        syncTimerLabel();
         const it = composerItems[composerIdx];
         if (!it) return;
         const stage = byId('cmpStage');
@@ -7077,6 +7083,198 @@
         }
     });
 
+    // ═══ TIMED MEDIA + VIEW-ONCE TEXT ═══
+    let composerTimer = null; // null = Do Not Delete, 'once', or seconds
+    const TIMER_OPTIONS = [
+        { v: 'once', label: 'View Once' },
+        { v: 3, label: '3 Seconds' },
+        { v: 10, label: '10 Seconds' },
+        { v: 30, label: '30 Seconds' },
+        { v: null, label: 'Do Not Delete' }
+    ];
+    function viewOnceMeta(timer) {
+        if (timer === null || timer === undefined) return {};
+        return timer === 'once' ? { view_once: true } : { view_once: true, view_seconds: timer };
+    }
+    function syncTimerLabel() {
+        const b = byId('cmpVoToggle'), l = byId('cmpTimerLabel');
+        if (!b || !l) return;
+        if (!composerViewOnce) composerTimer = null;
+        l.textContent = composerTimer === 'once' ? '1' : composerTimer ? composerTimer + 's' : 'Keep';
+        b.classList.toggle('active', composerViewOnce);
+    }
+    window.closeComposerTimerMenu = function() { byId('fuTimerMenu')?.remove(); };
+    window.openComposerTimerMenu = function(e) {
+        if (e) e.stopPropagation();
+        if (byId('fuTimerMenu')) { window.closeComposerTimerMenu(); return; }
+        const toggle = byId('cmpVoToggle');
+        if (!toggle) return;
+        const r = toggle.getBoundingClientRect();
+        const m = document.createElement('div');
+        m.id = 'fuTimerMenu';
+        m.className = 'fu-timer-menu';
+        m.style.bottom = (window.innerHeight - r.top + 10) + 'px';
+        m.style.right = Math.max(12, window.innerWidth - r.right) + 'px';
+        m.innerHTML = '<div class="ftm-title">Choose how long the media will be kept after opening.</div>' +
+            TIMER_OPTIONS.map(o => {
+                const on = composerViewOnce ? composerTimer === o.v : o.v === null;
+                return '<button type="button" class="ftm-item" data-v="' + (o.v === null ? 'keep' : o.v) +
+                    '"><span class="ftm-check">' + (on ? '✓' : '') + '</span>' + o.label + '</button>';
+            }).join('');
+        m.addEventListener('click', ev => {
+            const it = ev.target.closest('.ftm-item');
+            if (!it) return;
+            const raw = it.dataset.v;
+            composerTimer = raw === 'keep' ? null : raw === 'once' ? 'once' : Number(raw);
+            composerViewOnce = composerTimer !== null;
+            byId('cmpViewOnceCheck').checked = composerViewOnce;
+            syncTimerLabel();
+            window.closeComposerTimerMenu();
+        });
+        document.body.appendChild(m);
+        setTimeout(() => document.addEventListener('click', window.closeComposerTimerMenu, { once: true }), 0);
+    };
+
+    function renderViewOnceTextChip(msg) {
+        const mine = msg.sender_id === currentUserId;
+        const sending = String(msg.id).startsWith('temp-');
+        const opened = getConsumedIndicesForMsg(msg.id).has(0);
+        const label = sending ? 'Sending…' : (opened && !mine) ? 'Opened' : 'View once message';
+        const inert = sending || (opened && !mine);
+        const action = inert ? '' : mine
+            ? `onclick="event.stopPropagation();showToast('Sent as view once','o')"`
+            : `onclick="event.stopPropagation();openViewOnceText('${msg.id}')"`;
+        return `<div class="vo-chip ${opened && !mine ? 'opened' : ''}" ${action} role="button"><span class="vo-ring">1</span><span class="vo-label">${label}</span></div>`;
+    }
+
+    function showViewOnceTextModal(text) {
+        byId('fuVoTextModal')?.remove();
+        const m = document.createElement('div');
+        m.id = 'fuVoTextModal';
+        m.className = 'fu-confirm-modal open';
+        m.innerHTML = '<div class="fu-confirm-card"><h3>View once message</h3><p class="fu-vo-text"></p>' +
+            '<div class="fu-confirm-actions"><button class="fu-confirm-danger">Close</button></div></div>';
+        m.querySelector('.fu-vo-text').textContent = text;
+        m.querySelector('button').onclick = () => m.remove();
+        document.body.appendChild(m);
+    }
+
+    window.openViewOnceText = async function(msgId) {
+        const msg = messages.find(m => m.id === msgId);
+        if (!msg || msg.sender_id === currentUserId || getConsumedIndicesForMsg(msgId).has(0)) return;
+        const ok = await window.fuConfirm({
+            icon: 'info', title: 'Open view once message?',
+            message: 'You can read this message only once. After you close it, it will be gone.',
+            confirmText: 'Open'
+        });
+        if (!ok) return;
+        const convId = selectedConversationId;
+        try {
+            const { data, error } = await sb.rpc('claim_view_once', { p_message_id: msgId, p_media_index: 0 });
+            if (error) {
+                const ins = await sb.from('view_once_consumptions')
+                    .insert({ message_id: msgId, viewer_id: currentUserId, media_index: 0 });
+                if (ins.error) {
+                    if (ins.error.code === '23505') {
+                        markViewOnceConsumed(msgId, 0);
+                        showToast('This message has already been opened', 'o');
+                        return;
+                    }
+                    throw error;
+                }
+            } else if (!data || data.status === 'already_viewed') {
+                markViewOnceConsumed(msgId, 0);
+                showToast('This message has already been opened', 'o');
+                return;
+            }
+        } catch (err) {
+            console.warn('view-once text open failed:', err);
+            showToast('Unable to open message', 'r');
+            return;
+        }
+        if (convId !== selectedConversationId) return;
+        showViewOnceTextModal(msg.text || '');
+        markViewOnceConsumed(msgId, 0);
+    };
+
+    window.sendViewOnceText = function() {
+        const convId = selectedConversationId;
+        const conv = currentConv();
+        if (!convId || isBlockedConversation || !canSendMessages || editingMessageId) return;
+        if (conv && conv.is_note) { showToast('View once is not available in My Note', 'o'); return; }
+        const input = byId('messageInput');
+        const text = input ? input.value.trim() : '';
+        if (!text) return;
+        const replyTo = replyTargetMessage ? replyTargetMessage.id : null;
+        input.value = '';
+        input.style.height = 'auto';
+        collapseComposer();
+        byId('sendBtn')?.classList.remove('visible');
+        byId('micBtn')?.classList.add('visible');
+        cancelReplyPreview();
+        stopTypingBroadcast();
+        sendMessageToConv(text, 'text', null, replyTo, null, null, null,
+            { view_once: true, view_once_text: true }, convId).then(() => {
+            sb.from('conversations').update({ updated_at: new Date().toISOString() }).eq('id', convId);
+            loadConversations();
+        });
+    };
+
+    // long-press (or right-click) the send button → "Send view once"
+    let vtTimer = null, vtSuppress = false;
+    function closeSendOnceMenu() { byId('fuSendOnceMenu')?.remove(); }
+    function showSendOnceMenu() {
+        closeSendOnceMenu();
+        const btn = byId('sendBtn');
+        if (!btn) return;
+        const r = btn.getBoundingClientRect();
+        const m = document.createElement('div');
+        m.id = 'fuSendOnceMenu';
+        m.className = 'fu-timer-menu';
+        m.style.bottom = (window.innerHeight - r.top + 10) + 'px';
+        m.style.right = Math.max(12, window.innerWidth - r.right) + 'px';
+        m.innerHTML = '<button type="button" class="ftm-item"><span class="ftm-check">1</span>Send view once</button>';
+        m.firstChild.addEventListener('click', () => { closeSendOnceMenu(); window.sendViewOnceText(); });
+        document.body.appendChild(m);
+        setTimeout(() => document.addEventListener('click', closeSendOnceMenu, { once: true }), 0);
+    }
+    document.addEventListener('pointerdown', e => {
+        const b = e.target.closest && e.target.closest('#sendBtn');
+        if (!b || b.disabled || editingMessageId) return;
+        clearTimeout(vtTimer);
+        vtTimer = setTimeout(() => {
+            vtSuppress = true;
+            setTimeout(() => { vtSuppress = false; }, 700);
+            if (navigator.vibrate) navigator.vibrate(12);
+            showSendOnceMenu();
+        }, 450);
+    });
+    ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => clearTimeout(vtTimer)));
+    document.addEventListener('contextmenu', e => {
+        if (e.target.closest && e.target.closest('#sendBtn')) { e.preventDefault(); showSendOnceMenu(); }
+    });
+    document.addEventListener('click', e => {
+        if (vtSuppress && e.target.closest && e.target.closest('#sendBtn')) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+            vtSuppress = false;
+        }
+    }, true);
+
+    (function injectTimerStyles() {
+        const s = document.createElement('style');
+        s.textContent = `
+.cmp-vo-toggle{font-family:inherit}
+.fu-timer-menu{position:fixed;z-index:1200;width:min(300px,calc(100vw - 24px));padding:12px 6px 6px;border-radius:26px;background:rgba(44,44,46,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);color:#fff;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+.ftm-title{padding:4px 16px 8px;font-size:.95rem;line-height:1.35;color:#fff}
+.ftm-item{display:flex;align-items:center;gap:10px;width:100%;padding:13px 16px;background:none;border:0;color:#fff;font:inherit;font-size:1.05rem;font-weight:600;text-align:left;cursor:pointer;border-radius:16px}
+.ftm-item:active{background:rgba(255,255,255,.12)}
+.ftm-check{width:22px;text-align:center;font-weight:800;flex-shrink:0}
+.fu-vo-text{color:var(--text)!important;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;max-height:50vh;overflow:auto;font-size:1rem!important}`;
+        document.head.appendChild(s);
+    })();
+    // ═══ end TIMED MEDIA + VIEW-ONCE TEXT ═══
+
     window.sendComposer = async function() {
         if (!composerItems.length) return;
         const caption = byId('cmpCaption').value.trim();
@@ -7085,10 +7283,6 @@
         const viewOnce = composerViewOnce;
         const replyTo = replyTargetMessage?.id || null;
         if (!convId || isBlockedConversation || !canSendMessages) return;
-        if (viewOnce && !await verifyPrivateViewOnceCapability()) {
-            showToast(window.fuT('Private view once is temporarily unavailable'), 'o');
-            return;
-        }
         if (convId !== selectedConversationId) return;
         closeComposer();
         cancelReplyPreview();
@@ -7121,15 +7315,12 @@
     async function sendMixedMediaItems(items, caption, viewOnce, convId = selectedConversationId,
         replyTo = replyTargetMessage?.id || null) {
         if (!convId || !items.length) return;
-        if (viewOnce) {
-            if (!privateViewOnceEnabled()) {
-                showToast(window.fuT('Private view once is temporarily unavailable'), 'o');
-                return;
-            }
+        if (viewOnce && privateViewOnceEnabled()) {
             return sendPrivateViewOnceItem(items, caption, convId, replyTo);
         }
+        const voMeta = viewOnce ? viewOnceMeta(composerTimer) : {};
         const tempItems = items.map(item => ({ url: item.url, type: item.kind }));
-        const tempMeta = { media_items: tempItems };
+        const tempMeta = { media_items: tempItems, ...voMeta };
 
         const tempId = pushTemp({
             conversation_id: convId, reply_to: replyTo,
@@ -7163,7 +7354,7 @@
             if (controller.signal.aborted) return;
             dropTemp(tempId);
             const urls = uploaded.map(item => item.url);
-            const finalMeta = { media_items: uploaded };
+            const finalMeta = { media_items: uploaded, ...voMeta };
 
             await sendMessageToConv(caption, 'media', urls[0], replyTo, null, urls, null, finalMeta, convId);
         } catch (err) {
@@ -7310,7 +7501,7 @@
         const term = v.trim();
         const q = term.toLowerCase();
         chatSearch.term = term;
-        chatSearch.matchIds = q ? messages.filter(m => !m.is_system && (m.text || '').toLowerCase().includes(q)).map(m => m.id) : [];
+        chatSearch.matchIds = q ? messages.filter(m => !m.is_system && !(m.metadata && m.metadata.view_once) && (m.text || '').toLowerCase().includes(q)).map(m => m.id) : [];
         chatSearch.idx = chatSearch.matchIds.length - 1;
         renderMessages();
         focusSearchMatch();

@@ -332,20 +332,20 @@ test('revoked snapshot clears UI and terminates official subscription; outsider 
  });
 });
 
-test('new view-once sends fail closed without a verified backend and never use Cloudinary fallback',async()=>{
+test('legacy view-once media uses the requested Cloudinary fallback only when private upload is disabled',async()=>{
  await fixture({width:390,height:844},async page=>{
   const result=await page.evaluate(async()=>{
    window.uploads=0;window.invocations=0;window.inserts=0;
    __chat.setUpload(async()=>{uploads++;return {url:'https://not-private.test/plaintext'};});
    __chat.setClient({rpc:async()=>({data:null,error:{code:'PGRST202'}}),
-    from:()=>({insert:()=>{inserts++;throw new Error('must not insert');}}),functions:{invoke:async()=>{invocations++;}}});
+    from:()=>({insert:()=>{inserts++;throw new Error('fixture insert sentinel');}}),functions:{invoke:async()=>{invocations++;}}});
    const items=[{kind:'image',file:new Blob(['private']),url:'blob:fixture'}];
    await __chat.sendMixedMediaItems(items,'private',true,'a','reply');
    window.FREEUPPER_PRIVATE_VIEWONCE_ENABLED=true;
    await __chat.sendMixedMediaItems(items,'private',true,'a','reply');
    return {uploads,invocations,inserts,messages:__chat.getMessages().length};
   });
-  assert.deepEqual(result,{uploads:0,invocations:0,inserts:0,messages:0});
+  assert.deepEqual(result,{uploads:1,invocations:0,inserts:1,messages:1});
  });
 });
 
