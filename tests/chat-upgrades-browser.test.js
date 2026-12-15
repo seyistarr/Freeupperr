@@ -332,6 +332,41 @@ test('revoked snapshot clears UI and terminates official subscription; outsider 
  });
 });
 
+test('timer menu options remain clickable while composer modal lock is active',async()=>{
+ await fixture({width:390,height:844},async page=>{
+  await page.evaluate(()=>{
+   document.getElementById('fuComposer').classList.add('open');
+   document.body.classList.add('modal-lock');
+   openComposerTimerMenu({stopPropagation(){}});
+  });
+  await page.locator('#fuComposer #fuTimerMenu [data-v="10"]').click();
+  assert.equal(await page.locator('#cmpTimerLabel').textContent(),'10s');
+  assert.equal(await page.locator('#cmpViewOnceCheck').isChecked(),true);
+  assert.equal(await page.locator('#fuTimerMenu').count(),0);
+  await page.evaluate(()=>openComposerTimerMenu({stopPropagation(){}}));
+  await page.locator('#fuComposer #fuTimerMenu [data-v="keep"]').click();
+  assert.equal(await page.locator('#cmpTimerLabel').textContent(),'Keep');
+  assert.equal(await page.locator('#cmpViewOnceCheck').isChecked(),false);
+ });
+});
+
+test('view-once text opens through the atomic claim RPC and displays only after success',async()=>{
+ await fixture({width:390,height:844},async page=>{
+  const result=await page.evaluate(async()=>{
+   const msg={id:'once-text',conversation_id:'a',sender_id:'peer',message_type:'text',
+    text:'one-time secret',metadata:{view_once:true,view_once_text:true}};
+   __chat.setMessages([msg]);
+   window.claims=[];
+   __chat.setClient({rpc:async(name,args)=>{claims.push({name,args});return {data:{status:'opened',expires_at:new Date(Date.now()+30000).toISOString()},error:null};}});
+   window.fuConfirm=async()=>true;
+   await openViewOnceText('once-text');
+   return {claims,modal:document.querySelector('#fuVoTextModal .fu-vo-text')?.textContent};
+  });
+  assert.deepEqual(result.claims,[{name:'claim_view_once',args:{p_message_id:'once-text',p_media_index:0}}]);
+  assert.equal(result.modal,'one-time secret');
+ });
+});
+
 test('legacy view-once media uses the requested Cloudinary fallback only when private upload is disabled',async()=>{
  await fixture({width:390,height:844},async page=>{
   const result=await page.evaluate(async()=>{
