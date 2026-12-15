@@ -1,6 +1,22 @@
 (function() {
     'use strict';
 
+    // iOS keyboard fix: size the app to the visible area and pin it
+    (function fixIosKeyboard() {
+        const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const vv = window.visualViewport;
+        if (!isIos || !vv) return;
+        const fit = () => {
+            document.documentElement.style.setProperty('--app-h', vv.height + 'px');
+            document.body.style.transform = vv.offsetTop ? 'translateY(' + vv.offsetTop + 'px)' : '';
+            window.scrollTo(0, 0);
+        };
+        vv.addEventListener('resize', fit);
+        vv.addEventListener('scroll', fit);
+        fit();
+    })();
+
     // ============================================================
     // CONFIG
     // ============================================================
