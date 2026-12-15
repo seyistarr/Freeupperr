@@ -5,6 +5,7 @@ const sha=value=>createHash('sha256').update(value).digest('hex');
 test('approved authentication, identity, Chat, publishing and backend fingerprints remain intact',async()=>{
  // Only reviewed chat assets and CI compatibility updates supersede Gallery's original pins.
  assert.deepEqual(Object.keys(approved.chatUpgrade.files).sort(),['.github/workflows/chat-ui-release-checks.yml','.github/workflows/cloudflare-tests.yml','chat.html','chat.js']);
+ assert.match(approved.chatUpgrade.files['chat.js'],/^[a-f0-9]{64}$/,'reviewed chat.js fingerprint must be a full SHA-256');
  for(const [file,expected] of Object.entries(approved.files))assert.equal(sha(await readFile(file)),approved.chatUpgrade.files[file] || expected,file);
 });
 test('shared Home renderer is extracted exactly from current main',async()=>{
