@@ -339,12 +339,12 @@ test('timer menu options remain clickable while composer modal lock is active',a
    document.body.classList.add('modal-lock');
    openComposerTimerMenu({stopPropagation(){}});
   });
-  await page.locator('#fuComposer #fuTimerMenu [data-v="10"]').click();
+  await page.locator('body #fuTimerMenu [data-v="10"]').click();
   assert.equal(await page.locator('#cmpTimerLabel').textContent(),'10s');
   assert.equal(await page.locator('#cmpViewOnceCheck').isChecked(),true);
   assert.equal(await page.locator('#fuTimerMenu').count(),0);
   await page.evaluate(()=>openComposerTimerMenu({stopPropagation(){}}));
-  await page.locator('#fuComposer #fuTimerMenu [data-v="keep"]').click();
+  await page.locator('body #fuTimerMenu [data-v="keep"]').click();
   assert.equal(await page.locator('#cmpTimerLabel').textContent(),'Keep');
   assert.equal(await page.locator('#cmpViewOnceCheck').isChecked(),false);
  });
