@@ -1,0 +1,177 @@
+import { createE2EEDevicesHandler } from "../handler.ts";
+import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from "../../../chat-private-media-device-proof.js";
+
+const ACCOUNT_A = "11111111-1111-4111-8111-111111111111";
+const ACCOUNT_B = "22222222-2222-4222-8222-222222222222";
+const DEVICE_A = "device_identifier_00000001";
+const DEVICE_B = "device_identifier_00000002";
+const now = () => Math.floor(Date.now() / 1000);
+const b64url = (value: string) => btoa(value).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const token = (authTime = now()) => "header." + b64url(JSON.stringify({ auth_time: authTime, nonce: crypto.randomUUID() })) + ".signature";
+const verifiedUser = (id = ACCOUNT_A) => ({ id, is_anonymous: false, email_confirmed_at: new Date().toISOString() });
+const assert = (condition: unknown, message = "assertion failed") => { if (!condition) throw new Error(message); };
+const equal = (actual: unknown, expected: unknown, message = "values differ") => {
+  if (actual !== expected) throw new Error(message + ": expected " + String(expected) + ", got " + String(actual));
+};
+async function json(response: Response) { return await response.json(); }
+
+function harness(users: Record<string, any>) {
+  const state: any = { users, challenges: [], consumed: new Set<string>(), devices: [], rpcCalls: [], sequence: 1 };
+  const env = new Map([["SUPABASE_URL", "https://unit.test"], ["SUPABASE_ANON_KEY", "anon-key"], ["SUPABASE_SERVICE_ROLE_KEY", "service-key"]]);
+  const db = {
+    from(_table: string) {
+      const filters: Record<string, unknown> = {};
+      const query: any = {
+        select() { return query; },
+        eq(key: string, value: unknown) { filters[key] = value; return query; },
+        maybeSingle() {
+          const row = state.devices.find((item: any) => Object.entries(filters).every(([k,v]) => item[k] === v)) || null;
+          return Promise.resolve({ data: row, error: null });
+        },
+        order() { return query; },
+        limit() { return query; },
+        then(resolve: any, reject: any) { return Promise.resolve({ data: [], error: null }).then(resolve, reject); }
+      };
+      return query;
+    },
+    async rpc(name: string, args: any) {
+      state.rpcCalls.push({ name, args });
+      if (name === "e2ee_create_device_challenge") {
+        const row = { id: "00000000-0000-4000-8000-" + String(state.sequence++).padStart(12, "0"),
+          account_id: args.p_account_id, device_id: args.p_device_id, action: args.p_action,
+          target_device_id: args.p_target_device_id, nonce: args.p_nonce,
+          server_private_jwk: args.p_server_private_jwk, server_public_jwk: args.p_server_public_jwk,
+          candidate_public_jwk: args.p_candidate_public_jwk, candidate_fingerprint: args.p_candidate_fingerprint,
+          expires_at: args.p_expires_at };
+        state.challenges.push(row);
+        return { data: [row], error: null };
+      }
+      if (name === "e2ee_consume_device_challenges") {
+        const rows = args.p_challenge_ids.map((id: string) => state.challenges.find((row: any) =>
+          row.id === id && row.account_id === args.p_account_id && !state.consumed.has(id) &&
+          new Date(row.expires_at).getTime() > Date.now()));
+        if (rows.some((row: any) => !row)) return { data: null, error: new Error("challenge unavailable") };
+        // Atomic mock: mark synchronously before yielding to concurrent requests.
+        for (const row of rows) state.consumed.add(row.id);
+        return { data: rows, error: null };
+      }
+      if (name === "e2ee_register_device") { state.registered = (state.registered || 0) + 1; return { data: "trusted", error: null }; }
+      if (name === "e2ee_approve_device" || name === "e2ee_revoke_device") {
+        state.trustChanges = (state.trustChanges || 0) + 1; return { data: true, error: null };
+      }
+      if (name === "e2ee_rotate_device_key") return { data: 2, error: null };
+      throw new Error("Unexpected RPC " + name);
+    }
+  };
+  const createClient = (_url: string, key: string) => key === "anon-key"
+    ? { auth: { getUser: async (accessToken: string) => state.users[accessToken]
+        ? { data: { user: state.users[accessToken] }, error: null }
+        : { data: { user: null }, error: new Error("invalid token") } } }
+    : db;
+  const handler = createE2EEDevicesHandler({ createClient, env: { get: (key: string) => env.get(key) }, logger: { error() {} } });
+  const request = (accessToken: string | null, body: unknown, method = "POST") => new Request("https://unit.test/functions/v1/e2ee-devices", {
+    method, headers: { ...(accessToken ? { Authorization: "Bearer " + accessToken } : {}), "Content-Type": "application/json" },
+    ...(method === "POST" ? { body: JSON.stringify(body) } : {})
+  });
+  return { state, handler, request };
+}
+
+async function makeDevice() {
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const privateKey = await crypto.subtle.importKey("jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+  const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  return { privateKey, publicKeyJwk, fingerprint: await fingerprintDevicePublicKey(publicKeyJwk) };
+}
+async function registerChallenge(h: any, accessToken: string, device?: any) {
+  device ??= await makeDevice();
+  const response = await h.handler(h.request(accessToken, { action: "challenge", operation: "register",
+    deviceId: DEVICE_A, publicKeyJwk: device.publicKeyJwk, fingerprint: device.fingerprint }));
+  return { response, body: await json(response), device };
+}
+async function proofFor(device: any, challenge: any) {
+  return await createDeviceProofOfPossession({ privateKey: device.privateKey, challenge });
+}
+
+Deno.test("unauthenticated, invalid, anonymous, unverified and stale sessions are rejected before database access", async () => {
+  const valid = token(), invalid = "invalid-token", anonymous = token(), unverified = token();
+  const stale = token(now() - 601), future = token(now() + 31);
+  const h = harness({ [valid]: verifiedUser(), [anonymous]: { ...verifiedUser(), is_anonymous: true },
+    [unverified]: { id: ACCOUNT_A, is_anonymous: false }, [stale]: verifiedUser(), [future]: verifiedUser() });
+  equal((await h.handler(h.request(null, { action: "list" }))).status, 401);
+  equal((await h.handler(h.request(invalid, { action: "list" }))).status, 401);
+  equal((await h.handler(h.request(anonymous, { action: "list" }))).status, 401);
+  equal((await h.handler(h.request(unverified, { action: "list" }))).status, 403);
+  equal((await h.handler(h.request(stale, { action: "list" }))).status, 401);
+  equal((await h.handler(h.request(future, { action: "list" }))).status, 401);
+  equal(h.state.rpcCalls.length, 0);
+});
+
+Deno.test("registration challenge is scoped to the verified account and validates public-key fingerprint", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
+  const result = await registerChallenge(h, accessToken);
+  equal(result.response.status, 200);
+  equal(result.body.challenge.accountId, ACCOUNT_A);
+  equal(h.state.rpcCalls[0].args.p_account_id, ACCOUNT_A);
+  const bad = await h.handler(h.request(accessToken, { action: "challenge", operation: "register",
+    deviceId: DEVICE_B, publicKeyJwk: result.device.publicKeyJwk, fingerprint: "0".repeat(64) }));
+  equal(bad.status, 400);
+  equal(h.state.challenges.length, 1);
+});
+
+Deno.test("invalid proof burns its one-use challenge and replay is rejected", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser() });
+  const { body } = await registerChallenge(h, accessToken);
+  const proof = { challengeId: body.challenge.challengeId, proof: "A".repeat(43) };
+  equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [proof] }))).status, 403);
+  equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [proof] }))).status, 400);
+  equal(h.state.registered || 0, 0);
+  equal(h.state.consumed.size, 1);
+});
+
+Deno.test("two simultaneous requests cannot register the same device from one challenge", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser() });
+  const { body, device } = await registerChallenge(h, accessToken);
+  const proof = await proofFor(device, body.challenge);
+  const payload = { action: "verify", proofs: [proof] };
+  const responses = await Promise.all([h.handler(h.request(accessToken, payload)), h.handler(h.request(accessToken, payload))]);
+  const statuses = responses.map((response: Response) => response.status).sort();
+  equal(statuses[0], 200);
+  equal(statuses[1], 400);
+  equal(h.state.registered, 1);
+});
+
+Deno.test("a challenge created for one account cannot be verified by another account", async () => {
+  const tokenA = token(), tokenB = token();
+  const h = harness({ [tokenA]: verifiedUser(ACCOUNT_A), [tokenB]: verifiedUser(ACCOUNT_B) });
+  const { body } = await registerChallenge(h, tokenA);
+  const response = await h.handler(h.request(tokenB, { action: "verify",
+    proofs: [{ challengeId: body.challenge.challengeId, proof: "A".repeat(43) }] }));
+  equal(response.status, 400);
+  equal(h.state.registered || 0, 0);
+  equal(h.state.rpcCalls.find((call: any) => call.name === "e2ee_consume_device_challenges").args.p_account_id, ACCOUNT_B);
+});
+
+Deno.test("trusted-device approval requires a trusted actor and is account-scoped", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
+  const actor = await makeDevice();
+  h.state.devices.push({ account_id: ACCOUNT_A, device_id: DEVICE_A, status: "trusted",
+    public_key_jwk: actor.publicKeyJwk, fingerprint: actor.fingerprint });
+  h.state.devices.push({ account_id: ACCOUNT_A, device_id: DEVICE_B, status: "pending" });
+  const challengeResponse = await h.handler(h.request(accessToken, { action: "challenge", operation: "approve",
+    deviceId: DEVICE_A, targetDeviceId: DEVICE_B }));
+  equal(challengeResponse.status, 200);
+  const challengeBody = await json(challengeResponse);
+  const proof = await proofFor(actor, challengeBody.challenge);
+  equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [proof] }))).status, 200);
+  equal(h.state.trustChanges, 1);
+  equal(h.state.rpcCalls.find((call: any) => call.name === "e2ee_approve_device").args.p_account_id, ACCOUNT_A);
+});
+
+Deno.test("untrusted device cannot mint approval challenges", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser() });
+  const response = await h.handler(h.request(accessToken, { action: "challenge", operation: "approve",
+    deviceId: DEVICE_A, targetDeviceId: DEVICE_B }));
+  equal(response.status, 403);
+  equal(h.state.challenges.length, 0);
+});
