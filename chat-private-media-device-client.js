@@ -85,6 +85,17 @@ export async function registerE2EEDevice({ accessToken, deviceId, label = 'This 
 export async function listE2EEDevices({ accessToken }) {
   return request(accessToken, { action: 'list' });
 }
+/** Resolve every trusted sender and recipient device from the server-authorized
+ * private 1:1 conversation. The server derives the peer from the conversation
+ * row; callers cannot select an arbitrary account ID. */
+export async function listConversationE2EEDevices({ accessToken, conversationId }) {
+  assertSession(accessToken);
+  if (typeof conversationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId))
+    throw new TypeError('A valid private conversation ID is required');
+  return request(accessToken, { action: 'conversation-devices', conversationId });
+}
+
 export async function listE2EEDeviceAudit({ accessToken }) {
   return request(accessToken, { action: 'audit' });
 }
