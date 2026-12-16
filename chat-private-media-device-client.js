@@ -89,6 +89,28 @@ export async function registerE2EEDevice({ accessToken, deviceId, label = 'This 
   }
 }
 
+/** Bind a legacy trusted ECDH identity once, using its persisted ECDH key
+ * and a newly persisted non-extractable ECDSA signing key. */
+export async function bindE2EEDeviceSigningKey({ accessToken, deviceId }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  const ecdhPrivateKey = await trustedPrivateKey(deviceId);
+  const signing = await ensureDeviceSigningIdentity(deviceId);
+  const { devices } = await listE2EEDevices({ accessToken });
+  const current = devices?.find(item => item.device_id === deviceId && item.status === 'trusted');
+  if (!current) throw new Error('A trusted device is required for one-time signing binding');
+  if (current.signing_fingerprint) {
+    if (current.signing_fingerprint !== signing.fingerprint)
+      throw new Error('Server and browser signing identities differ; refusing key replacement');
+    return { deviceId, status: 'already_bound' };
+  }
+  const { challenge } = await request(accessToken, { action: 'challenge', operation: 'bind-signing',
+    deviceId, signingPublicKeyJwk: signing.publicKeyJwk });
+  const proof = await createDeviceProofOfPossession({ privateKey: ecdhPrivateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: signing.privateKey,
+    publicKeyJwk: signing.publicKeyJwk, challenge });
+  return request(accessToken, { action: 'verify', proofs: [proof] });
+}
+
 export async function listE2EEDevices({ accessToken }) {
   return request(accessToken, { action: 'list' });
 }
