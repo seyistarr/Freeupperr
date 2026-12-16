@@ -253,11 +253,14 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
          conversation.user1_id===conversation.user2_id)
         return json(404,{error:"Private conversation unavailable"},cors);
       const peerId=conversation.user1_id===accountId?conversation.user2_id:conversation.user1_id;
-      const {data:blocked,error:blockError}=await db.rpc("is_blocked_between",{
-        p_user_a:accountId,p_user_b:peerId
-      });
-      if(blockError)return json(503,{error:"Recipient device directory unavailable"},cors);
-      if(blocked===true)return json(403,{error:"Private conversation unavailable"},cors);
+      const [blockedByCaller,blockedByPeer]=await Promise.all([
+        db.from("blocks").select("id").eq("blocker_id",accountId).eq("blocked_id",peerId).maybeSingle(),
+        db.from("blocks").select("id").eq("blocker_id",peerId).eq("blocked_id",accountId).maybeSingle()
+      ]);
+      if(blockedByCaller.error||blockedByPeer.error)
+        return json(503,{error:"Recipient device directory unavailable"},cors);
+      if(blockedByCaller.data||blockedByPeer.data)
+        return json(403,{error:"Private conversation unavailable"},cors);
       const readTrustedDevices=async userId=>db.from("e2ee_devices")
         .select("device_id,public_key_jwk,fingerprint,key_version,status")
         .eq("account_id",userId).eq("status","trusted").order("created_at",{ascending:true});
