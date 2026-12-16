@@ -227,6 +227,16 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       }
       return json(400,{error:"Challenge operation mismatch"},cors);
     }
+    if(body.action==="consent-conversation") {
+      const conversationId=body.conversationId;
+      if(typeof conversationId!=="string"||!UUID.test(conversationId))
+        return json(400,{error:"Invalid conversation"},cors);
+      const {data,error}=await db.rpc("consent_to_private_conversation_e2ee",{
+        p_conversation_id:conversationId
+      });
+      if(error)return json(409,{error:"Private conversation encryption consent could not be recorded"},cors);
+      return json(200,{enabled:data===true},cors);
+    }
     if(body.action==="conversation-devices") {
       const conversationId=body.conversationId;
       if(typeof conversationId!=="string"||!UUID.test(conversationId))
