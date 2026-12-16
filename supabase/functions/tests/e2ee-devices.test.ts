@@ -1,5 +1,6 @@
 import { createE2EEDevicesHandler } from "../e2ee-devices/handler.js";
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from "../../../chat-private-media-device-proof.js";
+import { generateDeviceSigningKeyPair, createDeviceSigningProof } from "../../../chat-private-device-signing.js";
 
 const ACCOUNT_A = "11111111-1111-4111-8111-111111111111";
 const ACCOUNT_B = "22222222-2222-4222-8222-222222222222";
@@ -47,12 +48,16 @@ function harness(users: Record<string, any>) {
     async rpc(name: string, args: any) {
       state.rpcCalls.push({ name, args });
       if (name === "is_blocked_between") return { data: false, error: null };
-      if (name === "e2ee_create_device_challenge") {
+      if (name === "e2ee_create_device_signing_challenge") {
         const row = { id: "00000000-0000-4000-8000-" + String(state.sequence++).padStart(12, "0"),
           account_id: args.p_account_id, device_id: args.p_device_id, action: args.p_action,
           target_device_id: args.p_target_device_id, nonce: args.p_nonce,
           server_private_jwk: args.p_server_private_jwk, server_public_jwk: args.p_server_public_jwk,
-          candidate_public_jwk: args.p_candidate_public_jwk, candidate_fingerprint: args.p_candidate_fingerprint,
+          candidate_public_jwk: args.p_candidate_public_key_jwk, candidate_fingerprint: args.p_candidate_fingerprint,
+          candidate_signing_public_key_jwk: args.p_candidate_signing_public_key_jwk,
+          candidate_signing_fingerprint: args.p_candidate_signing_fingerprint,
+          signing_public_key_jwk: args.p_candidate_signing_public_key_jwk,
+          signing_fingerprint: args.p_candidate_signing_fingerprint,
           expires_at: args.p_expires_at, consumed_at: null };
         state.challenges.push(row);
         return { data: [row], error: null };
@@ -66,8 +71,8 @@ function harness(users: Record<string, any>) {
         for (const row of rows) state.consumed.add(row.id);
         return { data: rows, error: null };
       }
-      if (name === "e2ee_register_device") { state.registered = (state.registered || 0) + 1; return { data: "trusted", error: null }; }
-      if (name === "e2ee_approve_device" || name === "e2ee_revoke_device") {
+      if (name === "e2ee_register_device_bound") { state.registered = (state.registered || 0) + 1; return { data: "trusted", error: null }; }
+      if (name === "e2ee_approve_device_bound" || name === "e2ee_revoke_device_bound" || name === "e2ee_bind_device_signing_key") {
         state.trustChanges = (state.trustChanges || 0) + 1; return { data: true, error: null };
       }
       if (name === "e2ee_rotate_device_key") return { data: 2, error: null };
@@ -92,16 +97,21 @@ async function makeDevice() {
   const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
   const privateKey = await crypto.subtle.importKey("jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  return { privateKey, publicKeyJwk, fingerprint: await fingerprintDevicePublicKey(publicKeyJwk) };
+  const signing = await generateDeviceSigningKeyPair();
+  return { privateKey, publicKeyJwk, fingerprint: await fingerprintDevicePublicKey(publicKeyJwk), signing };
 }
 async function registerChallenge(h: any, accessToken: string, device?: any) {
   device ??= await makeDevice();
   const response = await h.handler(h.request(accessToken, { action: "challenge", operation: "register",
-    deviceId: DEVICE_A, publicKeyJwk: device.publicKeyJwk, fingerprint: device.fingerprint }));
+    deviceId: DEVICE_A, publicKeyJwk: device.publicKeyJwk, fingerprint: device.fingerprint,
+    signingPublicKeyJwk: device.signing.publicKeyJwk }));
   return { response, body: await json(response), device };
 }
 async function proofFor(device: any, challenge: any) {
-  return await createDeviceProofOfPossession({ privateKey: device.privateKey, challenge });
+  const proof = await createDeviceProofOfPossession({ privateKey: device.privateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: device.signing.privateKey,
+    publicKeyJwk: device.signing.publicKeyJwk, challenge });
+  return proof;
 }
 
 Deno.test("unauthenticated, invalid, anonymous, unverified and stale sessions are rejected before database access", async () => {
@@ -171,7 +181,8 @@ Deno.test("trusted-device approval requires a trusted actor and is account-scope
   const accessToken = token(), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
   const actor = await makeDevice();
   h.state.devices.push({ account_id: ACCOUNT_A, device_id: DEVICE_A, status: "trusted",
-    public_key_jwk: actor.publicKeyJwk, fingerprint: actor.fingerprint });
+    public_key_jwk: actor.publicKeyJwk, fingerprint: actor.fingerprint,
+    signing_public_key_jwk: actor.signing.publicKeyJwk, signing_fingerprint: actor.signing.fingerprint });
   h.state.devices.push({ account_id: ACCOUNT_A, device_id: DEVICE_B, status: "pending" });
   const challengeResponse = await h.handler(h.request(accessToken, { action: "challenge", operation: "approve",
     deviceId: DEVICE_A, targetDeviceId: DEVICE_B }));
@@ -198,11 +209,13 @@ Deno.test("conversation device lookup returns only both participants' trusted de
   const a = await makeDevice(), b = await makeDevice();
   h.state.devices.push(
     { account_id: ACCOUNT_A, device_id: DEVICE_A, public_key_jwk: a.publicKeyJwk,
-      fingerprint: a.fingerprint, key_version: 1, status: "trusted" },
+      fingerprint: a.fingerprint, signing_public_key_jwk: a.signing.publicKeyJwk,
+      signing_fingerprint: a.signing.fingerprint, key_version: 1, status: "trusted" },
     { account_id: ACCOUNT_A, device_id: "device_identifier_00000003",
       public_key_jwk: a.publicKeyJwk, fingerprint: a.fingerprint, key_version: 1, status: "pending" },
     { account_id: ACCOUNT_B, device_id: DEVICE_B, public_key_jwk: b.publicKeyJwk,
-      fingerprint: b.fingerprint, key_version: 2, status: "trusted" }
+      fingerprint: b.fingerprint, signing_public_key_jwk: b.signing.publicKeyJwk,
+      signing_fingerprint: b.signing.fingerprint, key_version: 2, status: "trusted" }
   );
   const response = await h.handler(h.request(accessToken, { action: "conversation-devices",
     conversationId: "33333333-3333-4333-8333-333333333333" }));
