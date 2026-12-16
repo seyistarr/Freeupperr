@@ -64,6 +64,15 @@ LANGUAGE plpgsql
 SET search_path = ''
 AS $function$
 BEGIN
+  IF OLD.e2ee_enabled IS TRUE AND (
+    NEW.user1_id IS DISTINCT FROM OLD.user1_id OR
+    NEW.user2_id IS DISTINCT FROM OLD.user2_id OR
+    NEW.is_group IS DISTINCT FROM OLD.is_group OR
+    NEW.is_note IS DISTINCT FROM OLD.is_note
+  ) THEN
+    RAISE EXCEPTION 'An encrypted conversation cannot change participants or type'
+      USING ERRCODE='42501';
+  END IF;
   IF OLD.e2ee_enabled IS TRUE AND NEW.e2ee_enabled IS NOT TRUE THEN
     RAISE EXCEPTION 'Private messaging encryption cannot be disabled after activation'
       USING ERRCODE='42501';
@@ -97,7 +106,7 @@ $function$;
 
 DROP TRIGGER IF EXISTS guard_private_e2ee_conversation ON public.conversations;
 CREATE TRIGGER guard_private_e2ee_conversation
-BEFORE UPDATE OF e2ee_enabled ON public.conversations
+BEFORE UPDATE OF e2ee_enabled,user1_id,user2_id,is_group,is_note ON public.conversations
 FOR EACH ROW EXECUTE FUNCTION public.guard_private_e2ee_conversation();
 
 CREATE OR REPLACE FUNCTION public.consent_to_private_conversation_e2ee(p_conversation_id uuid)
