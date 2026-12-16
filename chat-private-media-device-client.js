@@ -1,5 +1,5 @@
 import { generateDeviceKeyPair } from './chat-private-media-crypto.js';
-import { ensureDeviceIdentity, saveDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js';
+import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js';
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
@@ -123,7 +123,7 @@ export async function rotateE2EEDeviceKey({ accessToken, deviceId }) {
     verificationAttempted = true;
     const result = await request(accessToken, { action: 'verify', proofs: [oldProof, newProof] });
     try {
-      await saveDevicePrivateKey(deviceId, replacement.privateKey);
+      await replaceDevicePrivateKey(deviceId, replacement.privateKey);
       await deleteDevicePrivateKey(temporaryId);
     } catch {
       // The server has rotated the public key. Preserve the new private key in
@@ -152,7 +152,7 @@ export async function recoverE2EEDeviceKeyRotation({ accessToken, deviceId, expe
     throw new Error('The server has not confirmed this replacement key');
   const replacement = await loadDevicePrivateKey(temporaryId);
   if (!replacement) throw new Error('Temporary replacement key is unavailable');
-  await saveDevicePrivateKey(deviceId, replacement);
+  await replaceDevicePrivateKey(deviceId, replacement);
   await deleteDevicePrivateKey(temporaryId);
   return { deviceId, fingerprint: expectedFingerprint, recovered: true };
 }
