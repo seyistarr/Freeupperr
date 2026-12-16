@@ -1,4 +1,4 @@
-import { createE2EEDevicesHandler } from "../handler.ts";
+import { createE2EEDevicesHandler } from "../e2ee-devices/handler.ts";
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from "../../../chat-private-media-device-proof.js";
 
 const ACCOUNT_A = "11111111-1111-4111-8111-111111111111";
