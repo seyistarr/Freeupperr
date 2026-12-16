@@ -326,6 +326,9 @@ export async function loadDeviceSigningIdentity(deviceId, indexedDBImpl) {
       record.signingPrivateKey.algorithm?.namedCurve !== 'P-256' ||
       !record.signingPrivateKey.usages?.includes('sign'))
     throw new Error('Stored signing key is not a non-extractable P-256 ECDSA key');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js');
+  if (await fingerprintSigningPublicKey(record.signingPublicKeyJwk) !== record.signingFingerprint)
+    throw new Error('Stored signing-key fingerprint mismatch');
   return { privateKey: record.signingPrivateKey, publicKeyJwk: record.signingPublicKeyJwk,
     fingerprint: record.signingFingerprint, keyVersion: record.signingKeyVersion || 1 };
 }
@@ -351,8 +354,12 @@ export async function replaceDeviceSigningIdentity(deviceId, identity, indexedDB
   if (!identity?.privateKey || identity.privateKey.type !== 'private' ||
       identity.privateKey.extractable !== false || identity.privateKey.algorithm?.name !== 'ECDSA' ||
       identity.privateKey.algorithm?.namedCurve !== 'P-256' ||
-      !identity.privateKey.usages?.includes('sign'))
+      !identity.privateKey.usages?.includes('sign') || !identity.publicKeyJwk ||
+      !/^[a-f0-9]{64}$/.test(identity.fingerprint || ''))
     throw new TypeError('Invalid replacement signing key');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js');
+  if (await fingerprintSigningPublicKey(identity.publicKeyJwk) !== identity.fingerprint)
+    throw new Error('Replacement signing-key fingerprint mismatch');
   const existing = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
   if (!existing) throw new Error('Cannot rotate a signing identity without its device record');
   await withStore('readwrite', store => store.put({ ...existing,
@@ -366,6 +373,15 @@ export async function loadTemporaryDeviceSigningIdentity(deviceId, indexedDBImpl
   const key = deviceId + '_sign_next';
   const record = await withStore('readonly', store => store.get(key), indexedDBImpl);
   if (!record) return null;
+  if (!record.privateKey || record.privateKey.type !== 'private' ||
+      record.privateKey.extractable !== false || record.privateKey.algorithm?.name !== 'ECDSA' ||
+      record.privateKey.algorithm?.namedCurve !== 'P-256' ||
+      !record.privateKey.usages?.includes('sign') || !record.publicKeyJwk ||
+      !/^[a-f0-9]{64}$/.test(record.fingerprint || ''))
+    throw new Error('Temporary signing identity is invalid');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js');
+  if (await fingerprintSigningPublicKey(record.publicKeyJwk) !== record.fingerprint)
+    throw new Error('Temporary signing-key fingerprint mismatch');
   return { privateKey: record.privateKey, publicKeyJwk: record.publicKeyJwk,
     fingerprint: record.fingerprint };
 }
