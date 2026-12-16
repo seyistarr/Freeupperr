@@ -1,5 +1,5 @@
 import { generateDeviceKeyPair } from './chat-private-media-crypto.js';
-import { saveDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js';
+import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js';
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
@@ -38,18 +38,48 @@ async function trustedPrivateKey(deviceId) {
 
 /** Register this browser. The first account device becomes the trust anchor;
  * later devices remain pending until an already trusted device approves them. */
+async function reconcileRegisteredDevice({ accessToken, deviceId, fingerprint }) {
+  const { devices } = await listE2EEDevices({ accessToken });
+  const existing = devices?.find(item => item.device_id === deviceId);
+  if (!existing) return null;
+  if (existing.fingerprint !== fingerprint)
+    throw new Error('This device ID is already registered with a different key. Refusing to replace its identity.');
+  if (!['pending', 'trusted'].includes(existing.status))
+    throw new Error('This device identity is revoked or unavailable. It cannot be reactivated by registration retry.');
+  return existing;
+}
+
+/** Register or resume this browser using its one persisted device identity. */
 export async function registerE2EEDevice({ accessToken, deviceId, label = 'This device' }) {
   assertSession(accessToken); assertDeviceId(deviceId);
-  const pair = await generateDeviceKeyPair();
-  const fingerprint = await fingerprintDevicePublicKey(pair.publicKeyJwk);
-  await saveDevicePrivateKey(deviceId, pair.privateKey);
-  // Keep the private key after any network error: the server may have committed
-  // registration even if the response was lost. Never create an orphaned identity
-  // by deleting its only private key on an ambiguous failure.
-  const { challenge } = await request(accessToken, { action: 'challenge', operation: 'register',
-    deviceId, publicKeyJwk: pair.publicKeyJwk, fingerprint });
-  const result = await prove(accessToken, challenge, pair.privateKey);
-  return { ...result, deviceId, fingerprint };
+  const identity = await ensureDeviceIdentity(deviceId, { label });
+  let challenge;
+  try {
+    ({ challenge } = await request(accessToken, { action: 'challenge', operation: 'register',
+      deviceId, publicKeyJwk: identity.publicKeyJwk, fingerprint: identity.fingerprint }));
+  } catch (error) {
+    // A 409 means the server may already have committed a previous attempt.
+    // A transport error may also mean the response was lost after commit.
+    const existing = await reconcileRegisteredDevice({
+      accessToken, deviceId, fingerprint: identity.fingerprint
+    });
+    if (existing) return { deviceId, fingerprint: identity.fingerprint,
+      status: existing.status, alreadyRegistered: true };
+    throw error;
+  }
+  const proof = await createDeviceProofOfPossession({ privateKey: identity.privateKey, challenge });
+  try {
+    const result = await request(accessToken, { action: 'verify', proofs: [proof], label: identity.label });
+    return { ...result, deviceId, fingerprint: identity.fingerprint };
+  } catch (error) {
+    // Verify may have committed server-side even when the browser lost its response.
+    const existing = await reconcileRegisteredDevice({
+      accessToken, deviceId, fingerprint: identity.fingerprint
+    });
+    if (existing) return { deviceId, fingerprint: identity.fingerprint,
+      status: existing.status, alreadyRegistered: true };
+    throw error;
+  }
 }
 
 export async function listE2EEDevices({ accessToken }) {
@@ -95,7 +125,7 @@ export async function rotateE2EEDeviceKey({ accessToken, deviceId }) {
     verificationAttempted = true;
     const result = await request(accessToken, { action: 'verify', proofs: [oldProof, newProof] });
     try {
-      await saveDevicePrivateKey(deviceId, replacement.privateKey);
+      await replaceDevicePrivateKey(deviceId, replacement.privateKey);
       await deleteDevicePrivateKey(temporaryId);
     } catch {
       // The server has rotated the public key. Preserve the new private key in
@@ -124,7 +154,7 @@ export async function recoverE2EEDeviceKeyRotation({ accessToken, deviceId, expe
     throw new Error('The server has not confirmed this replacement key');
   const replacement = await loadDevicePrivateKey(temporaryId);
   if (!replacement) throw new Error('Temporary replacement key is unavailable');
-  await saveDevicePrivateKey(deviceId, replacement);
+  await replaceDevicePrivateKey(deviceId, replacement);
   await deleteDevicePrivateKey(temporaryId);
   return { deviceId, fingerprint: expectedFingerprint, recovered: true };
 }

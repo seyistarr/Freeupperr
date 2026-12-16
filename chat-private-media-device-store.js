@@ -1,104 +1,267 @@
 /*
- * FreeUpper E2EE device-key persistence.
+ * FreeUpper E2EE device identity persistence and resumable registration.
  *
- * Stores only non-extractable WebCrypto private CryptoKeys in IndexedDB.
- * Never serializes keys to JSON, localStorage, sessionStorage, or the network.
- * Registration/trust and server authorization are deliberately separate.
+ * Private keys are non-extractable WebCrypto CryptoKeys stored by structured
+ * clone in IndexedDB. Public metadata is stored beside the key so a retry can
+ * prove possession of exactly the same identity. Never overwrite an identity.
  */
 const DB_NAME = 'freeupper-e2ee-device-keys';
 const DB_VERSION = 1;
 const STORE_NAME = 'device-keys';
+const encoder = new TextEncoder();
 
 function assertDeviceKey(privateKey) {
   if (!privateKey || privateKey.type !== 'private' || privateKey.extractable !== false ||
-      privateKey.algorithm?.name !== 'ECDH' ||
-      privateKey.algorithm?.namedCurve !== 'P-256' ||
+      privateKey.algorithm?.name !== 'ECDH' || privateKey.algorithm?.namedCurve !== 'P-256' ||
       !privateKey.usages?.includes('deriveBits')) {
     throw new TypeError('A non-extractable P-256 ECDH private CryptoKey is required');
   }
 }
-
 function assertDeviceId(deviceId) {
   if (typeof deviceId !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) {
     throw new TypeError('Invalid device ID');
   }
 }
-
+function assertPublicJwk(jwk) {
+  if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' ||
+      typeof jwk.x !== 'string' || typeof jwk.y !== 'string' || 'd' in jwk) {
+    throw new TypeError('A public P-256 JWK without private material is required');
+  }
+}
 function openDatabase(indexedDBImpl = globalThis.indexedDB) {
   if (!indexedDBImpl?.open) throw new Error('IndexedDB is unavailable on this device');
   return new Promise((resolve, reject) => {
     const request = indexedDBImpl.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'deviceId' });
-      }
+      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: 'deviceId' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('Unable to open device-key storage'));
     request.onblocked = () => reject(new Error('Device-key storage upgrade is blocked'));
   });
 }
-
 async function withStore(mode, operation, indexedDBImpl) {
   const db = await openDatabase(indexedDBImpl);
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, mode);
-      let request;
-      let requestResult;
+      let result;
       let operationError = null;
       try {
-        request = operation(tx.objectStore(STORE_NAME));
-        if (!request || typeof request !== 'object') {
-          throw new Error('Invalid IndexedDB request');
-        }
-        request.onsuccess = () => { requestResult = request.result; };
+        const request = operation(tx.objectStore(STORE_NAME));
+        if (!request || typeof request !== 'object') throw new Error('Invalid IndexedDB request');
+        request.onsuccess = () => { result = request.result; };
         request.onerror = () => { operationError = request.error; };
       } catch (error) {
         operationError = error;
         tx.abort();
       }
-      tx.oncomplete = () => resolve(requestResult);
+      tx.oncomplete = () => resolve(result);
       tx.onerror = () => reject(operationError || tx.error || new Error('Device-key transaction failed'));
       tx.onabort = () => reject(operationError || tx.error || new Error('Device-key transaction aborted'));
     });
-  } finally {
-    db.close();
+  } finally { db.close(); }
+}
+async function fingerprintDevicePublicKey(publicKeyJwk) {
+  assertPublicJwk(publicKeyJwk);
+  const canonical = JSON.stringify({ crv: publicKeyJwk.crv, kty: publicKeyJwk.kty, x: publicKeyJwk.x, y: publicKeyJwk.y });
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(canonical));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+function base64url(bytes) {
+  let binary = '';
+  for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+async function createProof(privateKey, challenge) {
+  assertDeviceKey(privateKey);
+  if (!challenge || !challenge.challengeId || !challenge.accountId || !challenge.deviceId ||
+      !challenge.nonce || !Number.isSafeInteger(challenge.expiresAt) || challenge.expiresAt <= Date.now()) {
+    throw new Error('Invalid or expired device verification challenge');
   }
+  assertPublicJwk(challenge.serverPublicKeyJwk);
+  const serverPublic = await crypto.subtle.importKey('jwk', challenge.serverPublicKeyJwk,
+    { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: serverPublic }, privateKey, 256);
+  const salt = await crypto.subtle.digest('SHA-256', encoder.encode(challenge.nonce));
+  const material = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({
+    name: 'HKDF', hash: 'SHA-256', salt,
+    info: encoder.encode('freeupper-device-possession-v1|' + challenge.accountId + '|' +
+      challenge.deviceId + '|' + challenge.challengeId)
+  }, material, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
+  const payload = encoder.encode(['freeupper-device-proof-v1', challenge.challengeId,
+    challenge.accountId, challenge.deviceId, challenge.nonce, String(challenge.expiresAt)].join('|'));
+  return { challengeId: challenge.challengeId, proof: base64url(await crypto.subtle.sign('HMAC', key, payload)) };
 }
 
-/**
- * Persist the browser-generated private CryptoKey as a structured-clone value.
- * CryptoKey must be non-extractable. Public JWK registration is a separate,
- * authenticated operation and is intentionally not performed by this module.
- */
+/** Legacy low-level API retained for existing callers. It never overwrites a key silently. */
 export async function saveDevicePrivateKey(deviceId, privateKey, indexedDBImpl) {
   assertDeviceId(deviceId);
   assertDeviceKey(privateKey);
-  await withStore('readwrite', store => store.put({
-    deviceId,
-    privateKey,
-    keyAlgorithm: 'ECDH-P256',
-    schemaVersion: 1,
-    savedAt: Date.now()
+  const existing = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
+  if (existing) throw new Error('Device identity already exists; refusing to replace its private key');
+  await withStore('readwrite', store => store.add({
+    deviceId, privateKey, keyAlgorithm: 'ECDH-P256', schemaVersion: 1, savedAt: Date.now()
   }), indexedDBImpl);
   return { deviceId, stored: true };
 }
-
 export async function loadDevicePrivateKey(deviceId, indexedDBImpl) {
   assertDeviceId(deviceId);
   const record = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
   if (!record) return null;
   assertDeviceKey(record.privateKey);
-  if (record.keyAlgorithm !== 'ECDH-P256' || record.schemaVersion !== 1) {
-    throw new Error('Unsupported device-key record');
-  }
+  if (record.keyAlgorithm !== 'ECDH-P256' || ![1, 2].includes(record.schemaVersion)) throw new Error('Unsupported device-key record');
   return record.privateKey;
 }
-
 export async function deleteDevicePrivateKey(deviceId, indexedDBImpl) {
   assertDeviceId(deviceId);
   await withStore('readwrite', store => store.delete(deviceId), indexedDBImpl);
   return { deviceId, deleted: true };
+}
+
+/** Explicit key replacement for the two-proof rotation protocol only. */
+export async function replaceDevicePrivateKey(deviceId, privateKey, indexedDBImpl) {
+  assertDeviceId(deviceId);
+  assertDeviceKey(privateKey);
+  const existing = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
+  if (!existing) throw new Error('Cannot rotate a device key that is not stored');
+  const replacement = {
+    ...existing, privateKey, keyAlgorithm: 'ECDH-P256',
+    schemaVersion: existing.schemaVersion === 2 ? 2 : 1,
+    rotatedAt: Date.now()
+  };
+  await withStore('readwrite', store => store.put(replacement), indexedDBImpl);
+  return { deviceId, replaced: true };
+}
+
+/**
+ * Get the existing device identity or create it exactly once. The read/add
+ * occurs in one readwrite transaction, so concurrent tabs converge on the
+ * same stored identity. Legacy key-only records are deliberately not replaced.
+ */
+export async function ensureDeviceIdentity(deviceId, { label = 'This device', indexedDBImpl } = {}) {
+  assertDeviceId(deviceId);
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  assertDeviceKey(pair.privateKey);
+  const publicKeyJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const fingerprint = await fingerprintDevicePublicKey(publicKeyJwk);
+  const db = await openDatabase(indexedDBImpl);
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      let identity;
+      let operationError;
+      const get = store.get(deviceId);
+      get.onsuccess = () => {
+        const existing = get.result;
+        if (existing) {
+          try {
+            assertDeviceKey(existing.privateKey);
+            if (!existing.publicKeyJwk || !existing.fingerprint) {
+              throw new Error('Legacy device key has no public identity metadata; refusing to replace it');
+            }
+            assertPublicJwk(existing.publicKeyJwk);
+            identity = existing;
+          } catch (error) { operationError = error; tx.abort(); }
+          return;
+        }
+        identity = {
+          deviceId, privateKey: pair.privateKey, publicKeyJwk, fingerprint,
+          label: String(label).trim().slice(0, 80) || 'This device',
+          keyAlgorithm: 'ECDH-P256', schemaVersion: 2,
+          registrationState: 'pending', savedAt: Date.now()
+        };
+        store.add(identity);
+      };
+      get.onerror = () => { operationError = get.error; tx.abort(); };
+      tx.oncomplete = () => resolve(identity);
+      tx.onerror = () => reject(operationError || tx.error || new Error('Unable to create device identity'));
+      tx.onabort = () => reject(operationError || tx.error || new Error('Unable to create device identity'));
+    });
+  } finally { db.close(); }
+}
+async function saveIdentityState(identity, registrationState, indexedDBImpl) {
+  const updated = { ...identity, registrationState, updatedAt: Date.now() };
+  await withStore('readwrite', store => store.put(updated), indexedDBImpl);
+  return updated;
+}
+
+/**
+ * Register or resume the exact locally persisted identity with e2ee-devices.
+ * If the server already has the device, its public-key fingerprint must match.
+ * Transport failures never delete or replace the local private key.
+ */
+export async function registerDeviceIdentity({
+  deviceId, accessToken, supabaseUrl, label = 'This device',
+  fetchImpl = globalThis.fetch, indexedDBImpl
+} = {}) {
+  assertDeviceId(deviceId);
+  if (!accessToken || !supabaseUrl || typeof fetchImpl !== 'function') throw new TypeError('Authenticated registration configuration is required');
+  const identity = await ensureDeviceIdentity(deviceId, { label, indexedDBImpl });
+  const endpoint = supabaseUrl.replace(/\/$/, '') + '/functions/v1/e2ee-devices';
+  const request = async body => {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), cache: 'no-store'
+    });
+    let payload = {};
+    try { payload = await response.json(); } catch {}
+    return { response, payload };
+  };
+  const existing = async () => {
+    const { response, payload } = await request({ action: 'list' });
+    if (!response.ok) throw new Error(payload.error || 'Unable to confirm device registration');
+    const match = (payload.devices || []).find(device => device.device_id === deviceId);
+    if (!match) return null;
+    if (match.fingerprint !== identity.fingerprint) {
+      throw new Error('Device identity conflict: server key does not match this browser key; refusing replacement');
+    }
+    return match;
+  };
+
+  let challengeResult;
+  try {
+    challengeResult = await request({
+      action: 'challenge', operation: 'register', deviceId,
+      publicKeyJwk: identity.publicKeyJwk, fingerprint: identity.fingerprint
+    });
+  } catch (error) {
+    await saveIdentityState(identity, 'pending', indexedDBImpl);
+    throw error;
+  }
+  if (challengeResult.response.status === 409) {
+    const match = await existing();
+    if (match) {
+      await saveIdentityState(identity, 'registered', indexedDBImpl);
+      return { deviceId, fingerprint: identity.fingerprint, status: 'already_registered' };
+    }
+  }
+  if (!challengeResult.response.ok || !challengeResult.payload.challenge) {
+    throw new Error(challengeResult.payload.error || 'Unable to start device registration');
+  }
+  const challenge = challengeResult.payload.challenge;
+  const proof = await createProof(identity.privateKey, challenge);
+  let verification;
+  try {
+    verification = await request({ action: 'verify', proofs: [proof], label: identity.label });
+  } catch (error) {
+    await saveIdentityState(identity, 'pending', indexedDBImpl);
+    throw error;
+  }
+  if (!verification.response.ok) {
+    // A response can be lost after the server commits registration. Reconcile
+    // with the authoritative directory before reporting failure or retrying.
+    const match = await existing();
+    if (match) {
+      await saveIdentityState(identity, 'registered', indexedDBImpl);
+      return { deviceId, fingerprint: identity.fingerprint, status: 'already_registered' };
+    }
+    throw new Error(verification.payload.error || 'Device registration was not confirmed');
+  }
+  await saveIdentityState(identity, 'registered', indexedDBImpl);
+  return { deviceId, fingerprint: identity.fingerprint, status: verification.payload.status || 'trusted' };
 }
