@@ -39,13 +39,20 @@ BEGIN
        AND jsonb_typeof(encrypted_payload->'nonce') = 'string'
        AND jsonb_typeof(encrypted_payload->'keyEnvelopes') = 'array'
        AND jsonb_array_length(encrypted_payload->'keyEnvelopes') BETWEEN 2 AND 100
+       AND message_type = 'text'
        AND text IS NULL
+       AND metadata = '{}'::jsonb
        AND media_url IS NULL
        AND thumbnail_url IS NULL
        AND media_urls IS NULL
        AND file_name IS NULL
        AND poll_data IS NULL
-       AND link_previews IS NULL)
+       AND link_previews IS NULL
+       AND voice_duration IS NULL
+       AND duration IS NULL
+       AND latitude IS NULL
+       AND longitude IS NULL
+       AND is_system IS FALSE)
     );
   END IF;
 END
@@ -155,9 +162,12 @@ BEGIN
   IF NEW.encryption_version IS NOT NULL THEN
     IF NEW.encryption_version <> 1 OR v_group OR v_note OR
        jsonb_typeof(NEW.encrypted_payload) <> 'object' OR
-       NEW.text IS NOT NULL OR NEW.media_url IS NOT NULL OR NEW.thumbnail_url IS NOT NULL OR
-       NEW.media_urls IS NOT NULL OR NEW.file_name IS NOT NULL OR NEW.poll_data IS NOT NULL OR
-       NEW.link_previews IS NOT NULL THEN
+       NEW.message_type IS DISTINCT FROM 'text' OR NEW.text IS NOT NULL OR
+       NEW.metadata IS DISTINCT FROM '{}'::jsonb OR NEW.media_url IS NOT NULL OR
+       NEW.thumbnail_url IS NOT NULL OR NEW.media_urls IS NOT NULL OR NEW.file_name IS NOT NULL OR
+       NEW.poll_data IS NOT NULL OR NEW.link_previews IS NOT NULL OR NEW.voice_duration IS NOT NULL OR
+       NEW.duration IS NOT NULL OR NEW.latitude IS NOT NULL OR NEW.longitude IS NOT NULL OR
+       NEW.is_system IS TRUE THEN
       RAISE EXCEPTION 'Invalid private encrypted message payload' USING ERRCODE='22023';
     END IF;
   END IF;
