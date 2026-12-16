@@ -14,6 +14,17 @@ ALTER TABLE public.messages
   ADD COLUMN IF NOT EXISTS encryption_version integer,
   ADD COLUMN IF NOT EXISTS encrypted_payload jsonb;
 
+-- E2EE activation is mutual: each participant must explicitly consent, and
+-- both accounts must have at least one trusted device before encryption starts.
+CREATE TABLE IF NOT EXISTS public.conversation_e2ee_consents (
+  conversation_id uuid NOT NULL REFERENCES public.conversations(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  consented_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (conversation_id,user_id)
+);
+ALTER TABLE public.conversation_e2ee_consents ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.conversation_e2ee_consents FROM PUBLIC,anon,authenticated;
+
 DO $constraint$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='messages_private_e2ee_payload_shape') THEN
@@ -58,6 +69,18 @@ BEGIN
       USING ERRCODE='22023';
   END IF;
   IF OLD.e2ee_enabled IS DISTINCT FROM NEW.e2ee_enabled AND NEW.e2ee_enabled IS TRUE THEN
+    IF NOT EXISTS (SELECT 1 FROM public.conversation_e2ee_consents x
+      WHERE x.conversation_id=NEW.id AND x.user_id=NEW.user1_id)
+       OR NOT EXISTS (SELECT 1 FROM public.conversation_e2ee_consents x
+      WHERE x.conversation_id=NEW.id AND x.user_id=NEW.user2_id)
+       OR NOT EXISTS (SELECT 1 FROM public.e2ee_devices d
+      WHERE d.account_id=NEW.user1_id AND d.status='trusted')
+       OR NOT EXISTS (SELECT 1 FROM public.e2ee_devices d
+      WHERE d.account_id=NEW.user2_id AND d.status='trusted')
+       OR public.is_blocked_between(NEW.user1_id,NEW.user2_id) THEN
+      RAISE EXCEPTION 'Both participants must consent and have trusted devices'
+        USING ERRCODE='42501';
+    END IF;
     NEW.e2ee_enabled_at := clock_timestamp();
     NEW.e2ee_enabled_by := auth.uid();
   END IF;
@@ -69,6 +92,52 @@ DROP TRIGGER IF EXISTS guard_private_e2ee_conversation ON public.conversations;
 CREATE TRIGGER guard_private_e2ee_conversation
 BEFORE UPDATE OF e2ee_enabled ON public.conversations
 FOR EACH ROW EXECUTE FUNCTION public.guard_private_e2ee_conversation();
+
+CREATE OR REPLACE FUNCTION public.consent_to_private_conversation_e2ee(p_conversation_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE v_user uuid := auth.uid(); v_user1 uuid; v_user2 uuid; v_enabled boolean;
+BEGIN
+  IF v_user IS NULL OR p_conversation_id IS NULL THEN
+    RAISE EXCEPTION 'Authenticated participant required' USING ERRCODE='42501';
+  END IF;
+  SELECT c.user1_id,c.user2_id,c.e2ee_enabled INTO v_user1,v_user2,v_enabled
+    FROM public.conversations c
+   WHERE c.id=p_conversation_id AND COALESCE(c.is_group,false)=false
+     AND COALESCE(c.is_note,false)=false
+   FOR UPDATE;
+  IF NOT FOUND OR v_user NOT IN (v_user1,v_user2) THEN
+    RAISE EXCEPTION 'Private conversation unavailable' USING ERRCODE='42501';
+  END IF;
+  IF public.is_blocked_between(v_user1,v_user2) THEN
+    RAISE EXCEPTION 'Private conversation unavailable' USING ERRCODE='42501';
+  END IF;
+  IF v_enabled THEN RETURN true; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.e2ee_devices d
+    WHERE d.account_id=v_user AND d.status='trusted') THEN
+    RAISE EXCEPTION 'Register and approve a trusted device first' USING ERRCODE='42501';
+  END IF;
+  INSERT INTO public.conversation_e2ee_consents(conversation_id,user_id)
+    VALUES(p_conversation_id,v_user) ON CONFLICT(conversation_id,user_id) DO NOTHING;
+  IF EXISTS (SELECT 1 FROM public.conversation_e2ee_consents x
+      WHERE x.conversation_id=p_conversation_id AND x.user_id=v_user1)
+     AND EXISTS (SELECT 1 FROM public.conversation_e2ee_consents x
+      WHERE x.conversation_id=p_conversation_id AND x.user_id=v_user2)
+     AND EXISTS (SELECT 1 FROM public.e2ee_devices d
+      WHERE d.account_id=v_user1 AND d.status='trusted')
+     AND EXISTS (SELECT 1 FROM public.e2ee_devices d
+      WHERE d.account_id=v_user2 AND d.status='trusted') THEN
+    UPDATE public.conversations SET e2ee_enabled=true WHERE id=p_conversation_id;
+  END IF;
+  SELECT c.e2ee_enabled INTO v_enabled FROM public.conversations c WHERE c.id=p_conversation_id;
+  RETURN COALESCE(v_enabled,false);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.consent_to_private_conversation_e2ee(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.consent_to_private_conversation_e2ee(uuid) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.guard_private_e2ee_message()
 RETURNS trigger
