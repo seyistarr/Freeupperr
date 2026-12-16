@@ -44,6 +44,7 @@ async function setup() {
       ('${uid(1)}','${device(1)}','trusted'),('${uid(2)}','${device(2)}','trusted');
   `);
   await db.exec(migration);
+  await db.exec("CREATE TRIGGER trg_notify_new_message AFTER INSERT ON public.messages FOR EACH ROW EXECUTE FUNCTION public.notify_new_message()");
   return db;
 }
 
@@ -81,6 +82,7 @@ test('encrypted messages cannot carry plaintext or auxiliary content and cannot 
     await db.query(`INSERT INTO messages(id,conversation_id,sender_id,message_type,text,encryption_version,encrypted_payload)
       VALUES($1,$2,$3,'text',NULL,1,$4)`,['44444444-4444-4444-8444-444444444444',conv,uid(1),
       {version:1,algorithm:'A256GCM',ciphertext:'opaque',nonce:'opaque',keyEnvelopes:[{},{}]}]);
+    await db.query("INSERT INTO conversation_e2ee_consents(conversation_id,user_id) VALUES($1,$2),($1,$3)",[conv,uid(1),uid(2)]);
     await db.query("UPDATE conversations SET e2ee_enabled=true WHERE id=$1",[conv]);
     await assert.rejects(db.query(`INSERT INTO messages(id,conversation_id,sender_id,text)
       VALUES($1,$2,$3,'plaintext')`,['55555555-5555-4555-8555-555555555555',conv,uid(1)]));
