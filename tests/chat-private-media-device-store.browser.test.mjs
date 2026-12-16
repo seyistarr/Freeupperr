@@ -143,6 +143,9 @@ test('device identity creation is stable and interrupted registration resumes wi
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     const result = await page.evaluate(async ({ source }) => {
+      function BufferlessEqual(a, b) {
+        return a.length === b.length && a.every((value, index) => value === b[index]);
+      }
       const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
       const store = await import(moduleUrl);
       URL.revokeObjectURL(moduleUrl);
@@ -152,10 +155,19 @@ test('device identity creation is stable and interrupted registration resumes wi
         store.ensureDeviceIdentity(deviceId, { label: 'Other tab' })
       ]);
       const stable = await store.ensureDeviceIdentity(deviceId);
+      const peer = await crypto.subtle.generateKey(
+        { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']
+      );
+      const firstSecret = await crypto.subtle.deriveBits(
+        { name: 'ECDH', public: peer.publicKey }, first.privateKey, 256
+      );
+      const stableSecret = await crypto.subtle.deriveBits(
+        { name: 'ECDH', public: peer.publicKey }, stable.privateKey, 256
+      );
       const sameIdentity = first.fingerprint === concurrent.fingerprint &&
         first.fingerprint === stable.fingerprint &&
         first.publicKeyJwk.x === stable.publicKeyJwk.x &&
-        first.privateKey === stable.privateKey;
+        BufferlessEqual(new Uint8Array(firstSecret), new Uint8Array(stableSecret));
 
       const serverPair = await crypto.subtle.generateKey(
         { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']
