@@ -108,7 +108,7 @@ async function registerChallenge(h: any, accessToken: string, device?: any) {
   return { response, body: await json(response), device };
 }
 async function proofFor(device: any, challenge: any) {
-  const proof = await createDeviceProofOfPossession({ privateKey: device.privateKey, challenge });
+  const proof: any = await createDeviceProofOfPossession({ privateKey: device.privateKey, challenge });
   proof.signingProof = await createDeviceSigningProof({ privateKey: device.signing.privateKey,
     publicKeyJwk: device.signing.publicKeyJwk, challenge });
   return proof;
