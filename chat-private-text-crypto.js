@@ -6,6 +6,8 @@
  * independently wrapped AES-256-GCM content key. This module does not decide
  * whether a conversation has been opted in; callers must fail closed.
  */
+import { fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
+
 const VERSION = 1;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -82,6 +84,9 @@ export async function encryptPrivateText(plaintext, context, trustedDevices) {
   const seen = new Set();
   for (const device of trustedDevices) {
     assertDevice(device);
+    const actualFingerprint = await fingerprintDevicePublicKey(device.public_key_jwk);
+    if (actualFingerprint !== device.fingerprint)
+      throw new Error('Trusted device public-key fingerprint mismatch');
     const key = device.account_id + ':' + device.device_id;
     if (seen.has(key)) throw new Error('Duplicate trusted device in recipient directory');
     seen.add(key);
