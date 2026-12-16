@@ -75,7 +75,7 @@ function harness(users: Record<string, any>) {
       if (name === "e2ee_approve_device_bound" || name === "e2ee_revoke_device_bound" || name === "e2ee_bind_device_signing_key") {
         state.trustChanges = (state.trustChanges || 0) + 1; return { data: true, error: null };
       }
-      if (name === "e2ee_rotate_device_key") return { data: 2, error: null };
+      if (name === "e2ee_rotate_device_keys_bound") return { data: 2, error: null };
       throw new Error("Unexpected RPC " + name);
     }
   };
