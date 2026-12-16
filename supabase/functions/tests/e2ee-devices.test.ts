@@ -143,7 +143,7 @@ Deno.test("registration challenge is scoped to the verified account and validate
 Deno.test("invalid proof does not consume its challenge; valid proof succeeds once and replay is rejected", async () => {
   const accessToken = token(), h = harness({ [accessToken]: verifiedUser() });
   const { body, device } = await registerChallenge(h, accessToken);
-  const invalid = { challengeId: body.challenge.challengeId, proof: "A".repeat(43) };
+  const invalid = { challengeId: body.challenge.challengeId, proof: "A".repeat(43), signingProof: { challengeId: body.challenge.challengeId, signingFingerprint: device.signing.fingerprint, signature: "A".repeat(86) } };
   equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [invalid] }))).status, 403);
   equal(h.state.consumed.size, 0);
   const valid = await proofFor(device, body.challenge);
@@ -170,7 +170,7 @@ Deno.test("a challenge created for one account cannot be verified by another acc
   const h = harness({ [tokenA]: verifiedUser(ACCOUNT_A), [tokenB]: verifiedUser(ACCOUNT_B) });
   const { body } = await registerChallenge(h, tokenA);
   const response = await h.handler(h.request(tokenB, { action: "verify",
-    proofs: [{ challengeId: body.challenge.challengeId, proof: "A".repeat(43) }] }));
+    proofs: [{ challengeId: body.challenge.challengeId, proof: "A".repeat(43), signingProof: { challengeId: body.challenge.challengeId, signingFingerprint: "0".repeat(64), signature: "A".repeat(86) } }] }));
   equal(response.status, 409);
   equal(h.state.registered || 0, 0);
   equal(h.state.rpcCalls.some((call: any) => call.name === "e2ee_consume_device_challenges"), false);
