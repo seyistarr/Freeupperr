@@ -106,7 +106,7 @@ BEGIN
     IF p_action='bind-signing' AND NOT EXISTS (
       SELECT 1 FROM public.e2ee_devices d
       WHERE d.account_id=p_account_id AND d.device_id=p_device_id
-        AND d.status='trusted' AND d.fingerprint=p_candidate_fingerprint
+        AND d.status IN ('trusted','pending') AND d.fingerprint=p_candidate_fingerprint
         AND d.signing_public_key_jwk IS NULL AND d.signing_fingerprint IS NULL
     ) THEN RAISE EXCEPTION 'Legacy device is not eligible for one-time binding' USING ERRCODE='42501'; END IF;
     IF p_action='rotate-new' AND NOT EXISTS (
