@@ -19,18 +19,26 @@ function harness(users: Record<string, any>) {
   const state: any = { users, challenges: [], consumed: new Set<string>(), devices: [], rpcCalls: [], sequence: 1 };
   const env = new Map([["SUPABASE_URL", "https://unit.test"], ["SUPABASE_ANON_KEY", "anon-key"], ["SUPABASE_SERVICE_ROLE_KEY", "service-key"]]);
   const db = {
-    from(_table: string) {
+    from(table: string) {
       const filters: Record<string, unknown> = {};
+      const inFilters: Record<string, unknown[]> = {};
       const query: any = {
         select() { return query; },
         eq(key: string, value: unknown) { filters[key] = value; return query; },
+        in(key: string, values: unknown[]) { inFilters[key] = values; return query; },
         maybeSingle() {
           const row = state.devices.find((item: any) => Object.entries(filters).every(([k,v]) => item[k] === v)) || null;
           return Promise.resolve({ data: row, error: null });
         },
         order() { return query; },
         limit() { return query; },
-        then(resolve: any, reject: any) { return Promise.resolve({ data: [], error: null }).then(resolve, reject); }
+        then(resolve: any, reject: any) {
+          const source = table === "e2ee_device_challenges" ? state.challenges : [];
+          const rows = source.filter((item: any) =>
+            Object.entries(filters).every(([k,v]) => item[k] === v) &&
+            Object.entries(inFilters).every(([k,values]) => values.includes(item[k])));
+          return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
+        }
       };
       return query;
     },
@@ -42,7 +50,7 @@ function harness(users: Record<string, any>) {
           target_device_id: args.p_target_device_id, nonce: args.p_nonce,
           server_private_jwk: args.p_server_private_jwk, server_public_jwk: args.p_server_public_jwk,
           candidate_public_jwk: args.p_candidate_public_jwk, candidate_fingerprint: args.p_candidate_fingerprint,
-          expires_at: args.p_expires_at };
+          expires_at: args.p_expires_at, consumed_at: null };
         state.challenges.push(row);
         return { data: [row], error: null };
       }
@@ -119,13 +127,16 @@ Deno.test("registration challenge is scoped to the verified account and validate
   equal(h.state.challenges.length, 1);
 });
 
-Deno.test("invalid proof burns its one-use challenge and replay is rejected", async () => {
+Deno.test("invalid proof does not consume its challenge; valid proof succeeds once and replay is rejected", async () => {
   const accessToken = token(), h = harness({ [accessToken]: verifiedUser() });
-  const { body } = await registerChallenge(h, accessToken);
-  const proof = { challengeId: body.challenge.challengeId, proof: "A".repeat(43) };
-  equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [proof] }))).status, 403);
-  equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [proof] }))).status, 400);
-  equal(h.state.registered || 0, 0);
+  const { body, device } = await registerChallenge(h, accessToken);
+  const invalid = { challengeId: body.challenge.challengeId, proof: "A".repeat(43) };
+  equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [invalid] }))).status, 403);
+  equal(h.state.consumed.size, 0);
+  const valid = await proofFor(device, body.challenge);
+  equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [valid] }))).status, 200);
+  equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [valid] }))).status, 400);
+  equal(h.state.registered, 1);
   equal(h.state.consumed.size, 1);
 });
 
@@ -147,9 +158,10 @@ Deno.test("a challenge created for one account cannot be verified by another acc
   const { body } = await registerChallenge(h, tokenA);
   const response = await h.handler(h.request(tokenB, { action: "verify",
     proofs: [{ challengeId: body.challenge.challengeId, proof: "A".repeat(43) }] }));
-  equal(response.status, 400);
+  equal(response.status, 409);
   equal(h.state.registered || 0, 0);
-  equal(h.state.rpcCalls.find((call: any) => call.name === "e2ee_consume_device_challenges").args.p_account_id, ACCOUNT_B);
+  equal(h.state.rpcCalls.some((call: any) => call.name === "e2ee_consume_device_challenges"), false);
+  equal(h.state.consumed.size, 0);
 });
 
 Deno.test("trusted-device approval requires a trusted actor and is account-scoped", async () => {
