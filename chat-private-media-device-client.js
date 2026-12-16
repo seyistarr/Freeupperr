@@ -176,12 +176,19 @@ export async function rotateE2EEDeviceKey({ accessToken, deviceId }) {
   const oldSigning = await loadDeviceSigningIdentity(deviceId);
   if (!oldSigning) throw new Error('This device has not completed its E2EE signing-key binding');
   const temporaryId = deviceId + '_next';
-  if (temporaryId.length > 128) throw new Error('Device ID is too long for safe key rotation');
+  if (temporaryId.length > 128 || (deviceId + '_sign_next').length > 128)
+    throw new Error('Device ID is too long for safe dual-key rotation');
   const replacement = await generateDeviceKeyPair();
   const replacementSigning = await generateDeviceSigningKeyPair();
   const newFingerprint = await fingerprintDevicePublicKey(replacement.publicKeyJwk);
-  await saveDevicePrivateKey(temporaryId, replacement.privateKey);
-  await saveTemporaryDeviceSigningIdentity(deviceId, replacementSigning);
+  try {
+    await saveDevicePrivateKey(temporaryId, replacement.privateKey);
+    await saveTemporaryDeviceSigningIdentity(deviceId, replacementSigning);
+  } catch (error) {
+    await deleteDevicePrivateKey(temporaryId).catch(() => {});
+    await deleteTemporaryDeviceSigningIdentity(deviceId).catch(() => {});
+    throw error;
+  }
   let verificationAttempted = false;
   try {
     const { challenges } = await request(accessToken, { action: 'challenge', operation: 'rotate',
