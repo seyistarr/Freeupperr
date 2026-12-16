@@ -237,6 +237,8 @@ export async function recoverE2EEDeviceKeyRotation({ accessToken, deviceId, expe
   const replacement = await loadDevicePrivateKey(temporaryId);
   const replacementSigning = await loadTemporaryDeviceSigningIdentity(deviceId);
   if (!replacement || !replacementSigning) throw new Error('Temporary replacement key pair is unavailable');
+  if (current.signing_fingerprint !== replacementSigning.fingerprint)
+    throw new Error('The server signing-key fingerprint does not match the temporary replacement key; refusing recovery');
   await replaceDevicePrivateKey(deviceId, replacement);
   await replaceDeviceSigningIdentity(deviceId, replacementSigning);
   await deleteDevicePrivateKey(temporaryId);
