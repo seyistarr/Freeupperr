@@ -77,10 +77,6 @@ test('legacy binding is one-time and anchored to the existing ECDH fingerprint',
   try {
     await db.query('SELECT e2ee_register_device($1,$2,$3,$4,$5)',
       [account,device(1),jwk(1),fp(1),'legacy']);
-    assert.equal((await db.query(
-      'SELECT e2ee_bind_device_signing_key($1,$2,$3,$4,$5) AS ok',
-      [account,device(1),fp(9),jwk(2),fp(2)]
-    )).rows.length,0);
     await assert.rejects(db.query(
       'SELECT e2ee_bind_device_signing_key($1,$2,$3,$4,$5)',
       [account,device(1),fp(9),jwk(2),fp(2)]
