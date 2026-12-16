@@ -6,7 +6,7 @@
  * prove possession of exactly the same identity. Never overwrite an identity.
  */
 const DB_NAME = 'freeupper-e2ee-device-keys';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'device-keys';
 const encoder = new TextEncoder();
 
@@ -264,4 +264,113 @@ export async function registerDeviceIdentity({
   }
   await saveIdentityState(identity, 'registered', indexedDBImpl);
   return { deviceId, fingerprint: identity.fingerprint, status: verification.payload.status || 'trusted' };
+}
+
+/** Ensure an independent non-extractable ECDSA signing identity exists beside
+ * the existing ECDH identity. Never regenerate or overwrite an existing key. */
+export async function ensureDeviceSigningIdentity(deviceId, indexedDBImpl) {
+  assertDeviceId(deviceId);
+  const record = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
+  if (!record) throw new Error('ECDH device identity must exist before signing-key binding');
+  if (record.signingPrivateKey && record.signingPublicKeyJwk && record.signingFingerprint) {
+    if (record.signingPrivateKey.type !== 'private' || record.signingPrivateKey.extractable !== false ||
+        record.signingPrivateKey.algorithm?.name !== 'ECDSA' ||
+        record.signingPrivateKey.algorithm?.namedCurve !== 'P-256' ||
+        !record.signingPrivateKey.usages?.includes('sign'))
+      throw new Error('Stored signing identity is invalid; refusing replacement');
+    const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js');
+    if (await fingerprintSigningPublicKey(record.signingPublicKeyJwk) !== record.signingFingerprint)
+      throw new Error('Stored signing-key fingerprint mismatch');
+    return { privateKey: record.signingPrivateKey, publicKeyJwk: record.signingPublicKeyJwk,
+      fingerprint: record.signingFingerprint };
+  }
+  const { generateDeviceSigningKeyPair } = await import('./chat-private-device-signing.js');
+  const pair = await generateDeviceSigningKeyPair();
+  const db = await openDatabase(indexedDBImpl);
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const get = store.get(deviceId);
+      let identity;
+      let failure;
+      get.onsuccess = () => {
+        const current = get.result;
+        if (!current || current.fingerprint !== record.fingerprint) {
+          failure = new Error('ECDH identity changed while binding signing key');
+          tx.abort(); return;
+        }
+        if (current.signingPrivateKey || current.signingPublicKeyJwk || current.signingFingerprint) {
+          failure = new Error('Signing identity changed concurrently; reload device state');
+          tx.abort(); return;
+        }
+        identity = { ...current, signingPrivateKey: pair.privateKey,
+          signingPublicKeyJwk: pair.publicKeyJwk, signingFingerprint: pair.fingerprint,
+          signingKeyVersion: 1, schemaVersion: 2, signingCreatedAt: Date.now() };
+        store.put(identity);
+      };
+      get.onerror = () => { failure = get.error; tx.abort(); };
+      tx.oncomplete = () => resolve({ privateKey: identity.signingPrivateKey,
+        publicKeyJwk: identity.signingPublicKeyJwk, fingerprint: identity.signingFingerprint });
+      tx.onerror = () => reject(failure || tx.error || new Error('Unable to save signing identity'));
+      tx.onabort = () => reject(failure || tx.error || new Error('Unable to save signing identity'));
+    });
+  } finally { db.close(); }
+}
+export async function loadDeviceSigningIdentity(deviceId, indexedDBImpl) {
+  assertDeviceId(deviceId);
+  const record = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
+  if (!record?.signingPrivateKey || !record?.signingPublicKeyJwk || !record?.signingFingerprint) return null;
+  if (record.signingPrivateKey.type !== 'private' || record.signingPrivateKey.extractable !== false ||
+      record.signingPrivateKey.algorithm?.name !== 'ECDSA' ||
+      record.signingPrivateKey.algorithm?.namedCurve !== 'P-256' ||
+      !record.signingPrivateKey.usages?.includes('sign'))
+    throw new Error('Stored signing key is not a non-extractable P-256 ECDSA key');
+  return { privateKey: record.signingPrivateKey, publicKeyJwk: record.signingPublicKeyJwk,
+    fingerprint: record.signingFingerprint, keyVersion: record.signingKeyVersion || 1 };
+}
+export async function saveTemporaryDeviceSigningIdentity(deviceId, identity, indexedDBImpl) {
+  assertDeviceId(deviceId);
+  if (!identity?.privateKey || identity.privateKey.type !== 'private' ||
+      identity.privateKey.extractable !== false || identity.privateKey.algorithm?.name !== 'ECDSA' ||
+      identity.privateKey.algorithm?.namedCurve !== 'P-256' ||
+      !identity.privateKey.usages?.includes('sign') || !identity.publicKeyJwk ||
+      !/^[a-f0-9]{64}$/.test(identity.fingerprint || ''))
+    throw new TypeError('Invalid temporary signing identity');
+  const key = deviceId + '_sign_next';
+  if (key.length > 128) throw new Error('Device ID is too long for signing-key rotation');
+  const existing = await withStore('readonly', store => store.get(key), indexedDBImpl);
+  if (existing) throw new Error('A signing rotation recovery key already exists');
+  await withStore('readwrite', store => store.add({ deviceId: key, privateKey: identity.privateKey,
+    publicKeyJwk: identity.publicKeyJwk, fingerprint: identity.fingerprint,
+    keyAlgorithm: 'ECDSA-P256', schemaVersion: 2, savedAt: Date.now() }), indexedDBImpl);
+  return { deviceId: key, stored: true };
+}
+export async function replaceDeviceSigningIdentity(deviceId, identity, indexedDBImpl) {
+  assertDeviceId(deviceId);
+  if (!identity?.privateKey || identity.privateKey.type !== 'private' ||
+      identity.privateKey.extractable !== false || identity.privateKey.algorithm?.name !== 'ECDSA' ||
+      identity.privateKey.algorithm?.namedCurve !== 'P-256' ||
+      !identity.privateKey.usages?.includes('sign'))
+    throw new TypeError('Invalid replacement signing key');
+  const existing = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
+  if (!existing) throw new Error('Cannot rotate a signing identity without its device record');
+  await withStore('readwrite', store => store.put({ ...existing,
+    signingPrivateKey: identity.privateKey, signingPublicKeyJwk: identity.publicKeyJwk,
+    signingFingerprint: identity.fingerprint,
+    signingKeyVersion: (existing.signingKeyVersion || 1) + 1, signingRotatedAt: Date.now() }), indexedDBImpl);
+  return { deviceId, replaced: true };
+}
+export async function loadTemporaryDeviceSigningIdentity(deviceId, indexedDBImpl) {
+  assertDeviceId(deviceId);
+  const key = deviceId + '_sign_next';
+  const record = await withStore('readonly', store => store.get(key), indexedDBImpl);
+  if (!record) return null;
+  return { privateKey: record.privateKey, publicKeyJwk: record.publicKeyJwk,
+    fingerprint: record.fingerprint };
+}
+export async function deleteTemporaryDeviceSigningIdentity(deviceId, indexedDBImpl) {
+  assertDeviceId(deviceId);
+  await withStore('readwrite', store => store.delete(deviceId + '_sign_next'), indexedDBImpl);
+  return { deviceId, deleted: true };
 }
