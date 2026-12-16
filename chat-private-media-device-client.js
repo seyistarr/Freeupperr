@@ -88,6 +88,17 @@ export async function listE2EEDevices({ accessToken }) {
 /** Resolve every trusted sender and recipient device from the server-authorized
  * private 1:1 conversation. The server derives the peer from the conversation
  * row; callers cannot select an arbitrary account ID. */
+/** Record the signed-in participant's explicit opt-in. Encryption activates
+ * only after both conversation participants have consented and each has a
+ * trusted device. A false result means the other participant has not opted in. */
+export async function consentToPrivateConversationE2EE({ accessToken, conversationId }) {
+  assertSession(accessToken);
+  if (typeof conversationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId))
+    throw new TypeError('A valid private conversation ID is required');
+  return request(accessToken, { action: 'consent-conversation', conversationId });
+}
+
 export async function listConversationE2EEDevices({ accessToken, conversationId }) {
   assertSession(accessToken);
   if (typeof conversationId !== 'string' ||
