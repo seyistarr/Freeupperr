@@ -29,6 +29,10 @@ jobs:
         env:
           FREEUPPER_TEST_BUNDLE: .wrangler/test-build
           FREEUPPER_CHROMIUM: /usr/bin/google-chrome
+      - name: Verify IndexedDB device-key persistence in Chromium
+        run: node --test tests/chat-private-media-device-store.browser.test.mjs
+        env:
+          FREEUPPER_CHROMIUM: /usr/bin/google-chrome
       - name: Verify static assets and disabled routes in workerd
         run: |
           npx wrangler dev --local --port 8787 > /tmp/freeupper-dev.log 2>&1 &
@@ -63,6 +67,10 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
           FREEUPPER_PROFILE_ENGINE: webkit
           FREEUPPER_CHAT_ENGINE: webkit
+      - name: Verify IndexedDB device-key persistence in WebKit
+        run: FREEUPPER_DEVICE_STORE_ENGINE=webkit node --test tests/chat-private-media-device-store.browser.test.mjs
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
 
   # Preserve the existing required status and production dependency. Both suites must pass.
   worker:
