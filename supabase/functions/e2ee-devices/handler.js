@@ -161,15 +161,45 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
     }
 
     if(body.action==="verify") {
-      if(!Array.isArray(body.proofs)||body.proofs.length<1||body.proofs.length>2)
+      if(!Array.isArray(body.proofs)||body.proofs.length<1||body.proofs.length>2||
+         body.proofs.some(item=>!item||typeof item!=="object"||
+           typeof item.proof!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(item.proof)))
         return json(400,{error:"Invalid proof set"},cors);
-      const challengeIds=body.proofs.map(item=>item?.challengeId);
-      if(challengeIds.some(id=>typeof id!=="string"||!UUID.test(id)))
+      const challengeIds=body.proofs.map(item=>item.challengeId);
+      if(challengeIds.some(id=>typeof id!=="string"||!UUID.test(id))||
+         new Set(challengeIds).size!==challengeIds.length)
         return json(400,{error:"Invalid proof"},cors);
-      const rows=await consumeChallenges(db,accountId,challengeIds);
+
+      // Read first, validate operation shape and cryptographic possession, then
+      // atomically consume. Invalid proofs must never burn a legitimate challenge.
+      const {data:preflight,error:preflightError}=await db.from("e2ee_device_challenges")
+        .select("*").eq("account_id",accountId).in("id",challengeIds);
+      if(preflightError||!Array.isArray(preflight)||preflight.length!==challengeIds.length)
+        return json(409,{error:"Challenge unavailable"},cors);
+      const byId=new Map(preflight.map(item=>[item.id,item]));
+      const rows=challengeIds.map(id=>byId.get(id));
+      if(rows.some(row=>!row||row.account_id!==accountId||
+         row.consumed_at!==null||new Date(row.expires_at).getTime()<=Date.now()))
+        return json(409,{error:"Challenge unavailable"},cors);
+      const first=rows[0];
+      const validShape=rows.length===1
+        ? ["register","approve","revoke"].includes(first.action)
+        : rows.length===2&&first.action==="rotate-old"&&rows[1].action==="rotate-new"&&
+          rows[0].device_id===rows[1].device_id&&
+          rows[0].target_device_id===null&&rows[1].target_device_id===null;
+      if(!validShape||rows.some(row=>row.device_id!==first.device_id))
+        return json(400,{error:"Challenge operation mismatch"},cors);
       for(let i=0;i<rows.length;i++)if(!await verifyProof(rows[i],body.proofs[i].proof))
         return json(403,{error:"Device proof rejected"},cors);
-      const row=rows[0];
+
+      const consumed=await consumeChallenges(db,accountId,challengeIds);
+      const immutable=["id","account_id","action","device_id","target_device_id","nonce",
+        "server_private_jwk","server_public_jwk","candidate_public_jwk",
+        "candidate_fingerprint","expires_at"];
+      const same=(a,b)=>immutable.every(key=>JSON.stringify(a[key])===JSON.stringify(b[key]));
+      if(consumed.some((row,index)=>!same(row,rows[index])))
+        return json(409,{error:"Challenge changed during verification"},cors);
+      const row=consumed[0];
       if(row.action==="register") {
         const label=typeof body.label==="string"?body.label.trim().slice(0,80):"This device";
         if(!label)return json(400,{error:"Invalid device label"},cors);
