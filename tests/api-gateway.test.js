@@ -136,3 +136,22 @@ test('gateway transports UTC event timestamps without local-time conversion', as
   });
   assert.equal(await response.text(), upstreamBody);
 });
+
+
+test('E2EE device endpoint is explicitly allowlisted and retains user JWT with no-store response', async () => {
+  const token = jwt('authenticated');
+  const response = await handle(req('/functions/v1/e2ee-devices', {
+    method: 'POST', headers: { Origin: 'https://freeupper.com',
+      Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'list' })
+  }), env, async (url, init) => {
+    assert.equal(url, env.SUPABASE_URL + '/functions/v1/e2ee-devices');
+    assert.equal(init.headers.get('Authorization'), 'Bearer ' + token);
+    assert.equal(init.headers.get('apikey'), env.SUPABASE_ANON_KEY);
+    assert.equal(JSON.parse(await new Response(init.body).text()).action, 'list');
+    return Response.json({ devices: [] }, { headers: { 'Cache-Control': 'public' } });
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://freeupper.com');
+});
