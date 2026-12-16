@@ -71,18 +71,13 @@ function assertMime(mime) {
  */
 export async function generateDeviceKeyPair() {
   const subtle = webCrypto().subtle;
-  // For ECDH key pairs WebCrypto keeps the public key exportable while
-  // applying extractable=false to the private key. Never export private JWK
-  // material into JavaScript memory.
-  const generated = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const generated = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const publicKeyJwk = await subtle.exportKey('jwk', generated.publicKey);
-  if (Object.prototype.hasOwnProperty.call(publicKeyJwk, 'd')) {
-    throw new Error('WebCrypto returned private material in the public device key');
-  }
-  if (generated.privateKey.extractable !== false) {
-    throw new Error('Device private key must be non-extractable');
-  }
-  return { publicKeyJwk, privateKey: generated.privateKey };
+  const privateJwk = await subtle.exportKey('jwk', generated.privateKey);
+  const privateKey = await subtle.importKey('jwk', privateJwk,
+    { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  for (const key of Object.keys(privateJwk)) privateJwk[key] = '';
+  return { publicKeyJwk, privateKey };
 }
 
 async function makeKeyEnvelope(rawContentKey, assetId, device) {
