@@ -68,8 +68,12 @@ export async function registerE2EEDevice({ accessToken, deviceId, label = 'This 
     const existing = await reconcileRegisteredDevice({
       accessToken, deviceId, fingerprint: identity.fingerprint
     });
-    if (existing) return { deviceId, fingerprint: identity.fingerprint,
-      status: existing.status, alreadyRegistered: true };
+    if (existing) {
+      if (existing.status === 'trusted' && !existing.signing_fingerprint)
+        await bindE2EEDeviceSigningKey({ accessToken, deviceId });
+      return { deviceId, fingerprint: identity.fingerprint,
+        status: existing.status, alreadyRegistered: true };
+    }
     throw error;
   }
   const proof = await createDeviceProofOfPossession({ privateKey: identity.privateKey, challenge });
@@ -83,8 +87,12 @@ export async function registerE2EEDevice({ accessToken, deviceId, label = 'This 
     const existing = await reconcileRegisteredDevice({
       accessToken, deviceId, fingerprint: identity.fingerprint
     });
-    if (existing) return { deviceId, fingerprint: identity.fingerprint,
-      status: existing.status, alreadyRegistered: true };
+    if (existing) {
+      if (existing.status === 'trusted' && !existing.signing_fingerprint)
+        await bindE2EEDeviceSigningKey({ accessToken, deviceId });
+      return { deviceId, fingerprint: identity.fingerprint,
+        status: existing.status, alreadyRegistered: true };
+    }
     throw error;
   }
 }
