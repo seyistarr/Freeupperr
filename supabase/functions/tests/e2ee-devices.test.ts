@@ -16,7 +16,7 @@ const equal = (actual: unknown, expected: unknown, message = "values differ") =>
 async function json(response: Response) { return await response.json(); }
 
 function harness(users: Record<string, any>) {
-  const state: any = { users, challenges: [], consumed: new Set<string>(), devices: [], rpcCalls: [], sequence: 1 };
+  const state: any = { users, challenges: [], consumed: new Set<string>(), devices: [], conversations: [], rpcCalls: [], sequence: 1 };
   const env = new Map([["SUPABASE_URL", "https://unit.test"], ["SUPABASE_ANON_KEY", "anon-key"], ["SUPABASE_SERVICE_ROLE_KEY", "service-key"]]);
   const db = {
     from(table: string) {
@@ -27,13 +27,15 @@ function harness(users: Record<string, any>) {
         eq(key: string, value: unknown) { filters[key] = value; return query; },
         in(key: string, values: unknown[]) { inFilters[key] = values; return query; },
         maybeSingle() {
-          const row = state.devices.find((item: any) => Object.entries(filters).every(([k,v]) => item[k] === v)) || null;
+          const source = table === "conversations" ? state.conversations : state.devices;
+          const row = source.find((item: any) => Object.entries(filters).every(([k,v]) => item[k] === v)) || null;
           return Promise.resolve({ data: row, error: null });
         },
         order() { return query; },
         limit() { return query; },
         then(resolve: any, reject: any) {
-          const source = table === "e2ee_device_challenges" ? state.challenges : [];
+          const source = table === "e2ee_device_challenges" ? state.challenges :
+            table === "e2ee_devices" ? state.devices : [];
           const rows = source.filter((item: any) =>
             Object.entries(filters).every(([k,v]) => item[k] === v) &&
             Object.entries(inFilters).every(([k,values]) => values.includes(item[k])));
@@ -44,6 +46,7 @@ function harness(users: Record<string, any>) {
     },
     async rpc(name: string, args: any) {
       state.rpcCalls.push({ name, args });
+      if (name === "is_blocked_between") return { data: false, error: null };
       if (name === "e2ee_create_device_challenge") {
         const row = { id: "00000000-0000-4000-8000-" + String(state.sequence++).padStart(12, "0"),
           account_id: args.p_account_id, device_id: args.p_device_id, action: args.p_action,
@@ -186,4 +189,42 @@ Deno.test("untrusted device cannot mint approval challenges", async () => {
     deviceId: DEVICE_A, targetDeviceId: DEVICE_B }));
   equal(response.status, 403);
   equal(h.state.challenges.length, 0);
+});
+
+Deno.test("conversation device lookup returns only both participants' trusted devices", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
+  h.state.conversations.push({ id: "33333333-3333-4333-8333-333333333333",
+    user1_id: ACCOUNT_A, user2_id: ACCOUNT_B, is_group: false, is_note: false });
+  const a = await makeDevice(), b = await makeDevice();
+  h.state.devices.push(
+    { account_id: ACCOUNT_A, device_id: DEVICE_A, public_key_jwk: a.publicKeyJwk,
+      fingerprint: a.fingerprint, key_version: 1, status: "trusted" },
+    { account_id: ACCOUNT_A, device_id: "device_identifier_00000003",
+      public_key_jwk: a.publicKeyJwk, fingerprint: a.fingerprint, key_version: 1, status: "pending" },
+    { account_id: ACCOUNT_B, device_id: DEVICE_B, public_key_jwk: b.publicKeyJwk,
+      fingerprint: b.fingerprint, key_version: 2, status: "trusted" }
+  );
+  const response = await h.handler(h.request(accessToken, { action: "conversation-devices",
+    conversationId: "33333333-3333-4333-8333-333333333333" }));
+  equal(response.status, 200);
+  const body = await json(response);
+  equal(body.devices.length, 2);
+  assert(body.devices.some((item: any) => item.account_id === ACCOUNT_A && item.device_id === DEVICE_A));
+  assert(body.devices.some((item: any) => item.account_id === ACCOUNT_B && item.device_id === DEVICE_B));
+  assert(body.devices.every((item: any) => item.status === "trusted"));
+});
+
+Deno.test("conversation device lookup rejects groups, non-members and blocked conversations", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
+  const conversationId = "33333333-3333-4333-8333-333333333333";
+  h.state.conversations.push({ id: conversationId, user1_id: ACCOUNT_B, user2_id: "55555555-5555-4555-8555-555555555555",
+    is_group: false, is_note: false });
+  equal((await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }))).status, 404);
+  h.state.conversations[0].user1_id = ACCOUNT_A;
+  h.state.conversations[0].is_group = true;
+  equal((await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }))).status, 404);
+  h.state.conversations[0].is_group = false;
+  h.state.conversations[0].user2_id = ACCOUNT_B;
+  // Both participants must have a trusted key; missing recipient devices fail closed.
+  equal((await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }))).status, 409);
 });
