@@ -44,7 +44,7 @@ test('ECDSA signature authenticates the complete encrypted payload and message c
 
 test('signature verification rejects malformed keys and payloads', async () => {
   const identity = await generatePrivateTextSigningKeyPair();
-  assert.throws(() => signPrivateTextPayload({}, context, identity.privateKey));
+  await assert.rejects(() => signPrivateTextPayload({}, context, identity.privateKey));
   assert.equal(await verifyPrivateTextPayload({}, context,
     { algorithm: 'ES256', signature: 'invalid' }, identity.publicKeyJwk), false);
   await assert.rejects(() => verifyPrivateTextPayload({
