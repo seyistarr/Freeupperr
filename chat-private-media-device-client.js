@@ -44,6 +44,8 @@ async function reconcileRegisteredDevice({ accessToken, deviceId, fingerprint })
   if (!existing) return null;
   if (existing.fingerprint !== fingerprint)
     throw new Error('This device ID is already registered with a different key. Refusing to replace its identity.');
+  if (!['pending', 'trusted'].includes(existing.status))
+    throw new Error('This device identity is revoked or unavailable. It cannot be reactivated by registration retry.');
   return existing;
 }
 
