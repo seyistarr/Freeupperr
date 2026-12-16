@@ -16,3 +16,19 @@ jobs:
           deno-version: v2.x
       - name: Test authenticated device trust Edge Function
         run: deno test --allow-env supabase/functions/tests/e2ee-devices.test.ts
+
+  private-text-crypto-and-database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Test private text encryption and trusted-device envelopes
+        run: node --test tests/chat-private-text-crypto.test.js
+      - name: Test private E2EE migration, mutual consent and notification privacy
+        run: node --test tests/private-text-e2ee-database.test.js
