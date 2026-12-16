@@ -1,0 +1,130 @@
+import { generateDeviceKeyPair } from './chat-private-media-crypto.js';
+import { saveDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js';
+import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
+
+const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
+const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
+
+function assertSession(accessToken) {
+  if (typeof accessToken !== 'string' || accessToken.length < 20 || /\s/.test(accessToken))
+    throw new TypeError('A current authenticated access token is required');
+}
+function assertDeviceId(deviceId) {
+  if (typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId))
+    throw new TypeError('Invalid device ID');
+}
+async function request(accessToken, body) {
+  assertSession(accessToken);
+  const response = await fetch(ENDPOINT, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    body: JSON.stringify(body)
+  });
+  let result;
+  try { result = await response.json(); } catch { throw new Error('Device service returned an invalid response'); }
+  if (!response.ok) throw new Error(result?.error || 'Device operation unavailable');
+  return result;
+}
+async function prove(accessToken, challenge, privateKey) {
+  const proof = await createDeviceProofOfPossession({ privateKey, challenge });
+  return request(accessToken, { action: 'verify', proofs: [proof] });
+}
+async function trustedPrivateKey(deviceId) {
+  const key = await loadDevicePrivateKey(deviceId);
+  if (!key) throw new Error('This device private key is unavailable; re-register this device');
+  return key;
+}
+
+/** Register this browser. The first account device becomes the trust anchor;
+ * later devices remain pending until an already trusted device approves them. */
+export async function registerE2EEDevice({ accessToken, deviceId, label = 'This device' }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  const pair = await generateDeviceKeyPair();
+  const fingerprint = await fingerprintDevicePublicKey(pair.publicKeyJwk);
+  await saveDevicePrivateKey(deviceId, pair.privateKey);
+  // Keep the private key after any network error: the server may have committed
+  // registration even if the response was lost. Never create an orphaned identity
+  // by deleting its only private key on an ambiguous failure.
+  const { challenge } = await request(accessToken, { action: 'challenge', operation: 'register',
+    deviceId, publicKeyJwk: pair.publicKeyJwk, fingerprint });
+  const result = await prove(accessToken, challenge, pair.privateKey);
+  return { ...result, deviceId, fingerprint };
+}
+
+export async function listE2EEDevices({ accessToken }) {
+  return request(accessToken, { action: 'list' });
+}
+export async function listE2EEDeviceAudit({ accessToken }) {
+  return request(accessToken, { action: 'audit' });
+}
+
+async function trustedAction({ accessToken, deviceId, targetDeviceId, operation }) {
+  assertSession(accessToken); assertDeviceId(deviceId); assertDeviceId(targetDeviceId);
+  const privateKey = await trustedPrivateKey(deviceId);
+  const { challenge } = await request(accessToken, { action: 'challenge', operation,
+    deviceId, targetDeviceId });
+  return prove(accessToken, challenge, privateKey);
+}
+export async function approveE2EEDevice(args) {
+  return trustedAction({ ...args, operation: 'approve' });
+}
+export async function revokeE2EEDevice(args) {
+  return trustedAction({ ...args, operation: 'revoke' });
+}
+
+/** Two proofs authorize rotation: old key proves continuity; replacement key
+ * proves possession. A temporary IndexedDB slot protects against losing the
+ * new key if the server commits rotation but local persistence then fails. */
+export async function rotateE2EEDeviceKey({ accessToken, deviceId }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  const oldPrivateKey = await trustedPrivateKey(deviceId);
+  const temporaryId = deviceId + '_next';
+  if (temporaryId.length > 128) throw new Error('Device ID is too long for safe key rotation');
+  const replacement = await generateDeviceKeyPair();
+  const newFingerprint = await fingerprintDevicePublicKey(replacement.publicKeyJwk);
+  await saveDevicePrivateKey(temporaryId, replacement.privateKey);
+  let verificationAttempted = false;
+  try {
+    const { challenges } = await request(accessToken, { action: 'challenge', operation: 'rotate',
+      deviceId, newPublicKeyJwk: replacement.publicKeyJwk, newFingerprint });
+    if (!Array.isArray(challenges) || challenges.length !== 2)
+      throw new Error('Device rotation challenge is incomplete');
+    const oldProof = await createDeviceProofOfPossession({ privateKey: oldPrivateKey, challenge: challenges[0] });
+    const newProof = await createDeviceProofOfPossession({ privateKey: replacement.privateKey, challenge: challenges[1] });
+    verificationAttempted = true;
+    const result = await request(accessToken, { action: 'verify', proofs: [oldProof, newProof] });
+    try {
+      await saveDevicePrivateKey(deviceId, replacement.privateKey);
+      await deleteDevicePrivateKey(temporaryId);
+    } catch {
+      // The server has rotated the public key. Preserve the new private key in
+      // its temporary slot so recovery is possible; never erase it on this path.
+      throw new Error('Key rotation succeeded on the server, but local storage needs recovery. Keep this device open and recover its temporary key before clearing browser data.');
+    }
+    return { ...result, deviceId, fingerprint: newFingerprint };
+  } catch (error) {
+    if (!verificationAttempted) await deleteDevicePrivateKey(temporaryId).catch(() => {});
+    throw error;
+  }
+}
+
+/** Recover a rotation whose server response or local final write was interrupted.
+ * Only copies the temporary CryptoKey after the authenticated directory confirms
+ * that the server now publishes the expected replacement fingerprint. */
+export async function recoverE2EEDeviceKeyRotation({ accessToken, deviceId, expectedFingerprint }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  if (typeof expectedFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(expectedFingerprint))
+    throw new TypeError('A valid replacement-key fingerprint is required');
+  const temporaryId = deviceId + '_next';
+  if (temporaryId.length > 128) throw new Error('Device ID is too long for safe key recovery');
+  const { devices } = await listE2EEDevices({ accessToken });
+  const current = devices?.find(item => item.device_id === deviceId && item.status === 'trusted');
+  if (!current || current.fingerprint !== expectedFingerprint)
+    throw new Error('The server has not confirmed this replacement key');
+  const replacement = await loadDevicePrivateKey(temporaryId);
+  if (!replacement) throw new Error('Temporary replacement key is unavailable');
+  await saveDevicePrivateKey(deviceId, replacement);
+  await deleteDevicePrivateKey(temporaryId);
+  return { deviceId, fingerprint: expectedFingerprint, recovered: true };
+}

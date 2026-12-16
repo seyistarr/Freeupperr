@@ -1,0 +1,18 @@
+name: E2EE device Edge Function tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  edge-function-security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Test authenticated device trust Edge Function
+        run: deno test --allow-env supabase/functions/tests/e2ee-devices.test.ts
