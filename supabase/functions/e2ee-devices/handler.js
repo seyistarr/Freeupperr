@@ -227,6 +227,46 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       }
       return json(400,{error:"Challenge operation mismatch"},cors);
     }
+    if(body.action==="conversation-devices") {
+      const conversationId=body.conversationId;
+      if(typeof conversationId!=="string"||!UUID.test(conversationId))
+        return json(400,{error:"Invalid conversation"},cors);
+      // Resolve the peer from the canonical conversation row. Never accept a
+      // caller-supplied account ID for recipient-key lookup.
+      const {data:conversation,error:conversationError}=await db.from("conversations")
+        .select("id,user1_id,user2_id,is_group,is_note")
+        .eq("id",conversationId).maybeSingle();
+      if(conversationError||!conversation||
+         conversation.is_group===true||conversation.is_note===true||
+         ![conversation.user1_id,conversation.user2_id].includes(accountId)||
+         !conversation.user1_id||!conversation.user2_id||
+         conversation.user1_id===conversation.user2_id)
+        return json(404,{error:"Private conversation unavailable"},cors);
+      const peerId=conversation.user1_id===accountId?conversation.user2_id:conversation.user1_id;
+      const {data:blocked,error:blockError}=await db.rpc("is_blocked_between",{
+        p_user_a:accountId,p_user_b:peerId
+      });
+      if(blockError)return json(503,{error:"Recipient device directory unavailable"},cors);
+      if(blocked===true)return json(403,{error:"Private conversation unavailable"},cors);
+      const readTrustedDevices=async userId=>db.from("e2ee_devices")
+        .select("device_id,public_key_jwk,fingerprint,key_version,status")
+        .eq("account_id",userId).eq("status","trusted").order("created_at",{ascending:true});
+      const [ownResult,peerResult]=await Promise.all([
+        readTrustedDevices(accountId),readTrustedDevices(peerId)
+      ]);
+      if(ownResult.error||peerResult.error)
+        return json(503,{error:"Recipient device directory unavailable"},cors);
+      const validDevice=row=>row&&DEVICE.test(row.device_id||"")&&
+        publicJwk(row.public_key_jwk)&&FP.test(row.fingerprint||"")&&
+        Number.isSafeInteger(row.key_version)&&row.key_version>0;
+      if(!ownResult.data?.length||!peerResult.data?.length||
+         [...ownResult.data,...peerResult.data].some(row=>!validDevice(row)))
+        return json(409,{error:"Both participants need an approved trusted device before private messaging"},cors);
+      return json(200,{conversationId,devices:[
+        ...ownResult.data.map(row=>({...row,account_id:accountId})),
+        ...peerResult.data.map(row=>({...row,account_id:peerId}))
+      ]},cors);
+    }
     if(body.action==="list") {
       const {data,error}=await db.from("e2ee_devices")
         .select("device_id,label,public_key_jwk,fingerprint,status,key_version,created_at,approved_at,last_seen_at,revoked_at")
