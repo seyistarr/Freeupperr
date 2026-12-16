@@ -170,7 +170,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         if(targetError||!pending||pending.status!==(op==="approve"?"pending":"trusted"))
           return json(404,{error:"Target device unavailable"},cors);
         const challenge=await makeChallenge(db,{accountId,action:op,deviceId,targetDeviceId:target,
-          candidateJwk:actor.public_key_jwk});
+          candidateJwk:actor.public_key_jwk,candidateSigningJwk:actor.signing_public_key_jwk});
         return json(200,{challenge},cors);
       }
       return json(400,{error:"Unsupported device operation"},cors);
