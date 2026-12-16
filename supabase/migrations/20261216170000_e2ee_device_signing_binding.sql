@@ -196,6 +196,7 @@ CREATE OR REPLACE FUNCTION public.e2ee_approve_device_bound(
   p_account_id uuid,p_actor_device_id text,p_actor_signing_fingerprint text,p_target_device_id text
 ) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=''
 AS $function$
+DECLARE v_fp text;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(p_account_id::text,73191));
   PERFORM 1 FROM public.e2ee_devices d WHERE d.account_id=p_account_id
@@ -206,8 +207,11 @@ BEGIN
   UPDATE public.e2ee_devices SET status='trusted',approved_at=clock_timestamp(),
     approved_by_device_id=p_actor_device_id,last_seen_at=clock_timestamp()
   WHERE account_id=p_account_id AND device_id=p_target_device_id AND status='pending'
-    AND signing_public_key_jwk IS NOT NULL AND signing_fingerprint IS NOT NULL;
+    AND signing_public_key_jwk IS NOT NULL AND signing_fingerprint IS NOT NULL
+  RETURNING fingerprint INTO v_fp;
   IF NOT FOUND THEN RAISE EXCEPTION 'Pending device must have a signing binding' USING ERRCODE='42501'; END IF;
+  INSERT INTO public.e2ee_device_audit(account_id,actor_device_id,target_device_id,event,key_fingerprint)
+    VALUES(p_account_id,p_actor_device_id,p_target_device_id,'approved',v_fp);
   RETURN true;
 END;
 $function$;
@@ -216,7 +220,7 @@ CREATE OR REPLACE FUNCTION public.e2ee_revoke_device_bound(
   p_account_id uuid,p_actor_device_id text,p_actor_signing_fingerprint text,p_target_device_id text
 ) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=''
 AS $function$
-DECLARE v_count integer;
+DECLARE v_count integer; v_fp text;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(p_account_id::text,73191));
   PERFORM 1 FROM public.e2ee_devices d WHERE d.account_id=p_account_id
@@ -230,8 +234,11 @@ BEGIN
     RAISE EXCEPTION 'Cannot revoke last trusted device' USING ERRCODE='42501'; END IF;
   UPDATE public.e2ee_devices SET status='revoked',revoked_at=clock_timestamp()
     WHERE account_id=p_account_id AND device_id=p_target_device_id
-      AND status IN ('trusted','pending');
+      AND status IN ('trusted','pending')
+  RETURNING fingerprint INTO v_fp;
   IF NOT FOUND THEN RAISE EXCEPTION 'Device unavailable' USING ERRCODE='42501'; END IF;
+  INSERT INTO public.e2ee_device_audit(account_id,actor_device_id,target_device_id,event,key_fingerprint)
+    VALUES(p_account_id,p_actor_device_id,p_target_device_id,'revoked',v_fp);
   RETURN true;
 END;
 $function$;
