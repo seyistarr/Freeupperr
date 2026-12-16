@@ -213,6 +213,9 @@ test('device identity creation is stable and interrupted registration resumes wi
         firstAttemptFailed = true;
       }
       const afterFailure = await store.ensureDeviceIdentity(deviceId);
+      const afterFailureSecret = await crypto.subtle.deriveBits(
+        { name: 'ECDH', public: peer.publicKey }, afterFailure.privateKey, 256
+      );
       const resumed = await store.registerDeviceIdentity({
         deviceId, accessToken: 'test-access-token', supabaseUrl: 'https://example.supabase.co',
         fetchImpl
@@ -220,7 +223,7 @@ test('device identity creation is stable and interrupted registration resumes wi
       return {
         sameIdentity, firstAttemptFailed,
         preservedAfterFailure: afterFailure.fingerprint === first.fingerprint &&
-          afterFailure.privateKey === first.privateKey,
+          BufferlessEqual(new Uint8Array(afterFailureSecret), new Uint8Array(firstSecret)),
         resumedStatus: resumed.status,
         verifyCalls, challengeCalls,
         finalFingerprint: resumed.fingerprint,
