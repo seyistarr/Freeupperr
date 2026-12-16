@@ -112,13 +112,28 @@ export async function loadDevicePrivateKey(deviceId, indexedDBImpl) {
   const record = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
   if (!record) return null;
   assertDeviceKey(record.privateKey);
-  if (record.keyAlgorithm !== 'ECDH-P256' || record.schemaVersion !== 1) throw new Error('Unsupported device-key record');
+  if (record.keyAlgorithm !== 'ECDH-P256' || ![1, 2].includes(record.schemaVersion)) throw new Error('Unsupported device-key record');
   return record.privateKey;
 }
 export async function deleteDevicePrivateKey(deviceId, indexedDBImpl) {
   assertDeviceId(deviceId);
   await withStore('readwrite', store => store.delete(deviceId), indexedDBImpl);
   return { deviceId, deleted: true };
+}
+
+/** Explicit key replacement for the two-proof rotation protocol only. */
+export async function replaceDevicePrivateKey(deviceId, privateKey, indexedDBImpl) {
+  assertDeviceId(deviceId);
+  assertDeviceKey(privateKey);
+  const existing = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
+  if (!existing) throw new Error('Cannot rotate a device key that is not stored');
+  const replacement = {
+    ...existing, privateKey, keyAlgorithm: 'ECDH-P256',
+    schemaVersion: existing.schemaVersion === 2 ? 2 : 1,
+    rotatedAt: Date.now()
+  };
+  await withStore('readwrite', store => store.put(replacement), indexedDBImpl);
+  return { deviceId, replaced: true };
 }
 
 /**
