@@ -191,7 +191,7 @@ Deno.test("trusted-device approval requires a trusted actor and is account-scope
   const proof = await proofFor(actor, challengeBody.challenge);
   equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [proof] }))).status, 200);
   equal(h.state.trustChanges, 1);
-  equal(h.state.rpcCalls.find((call: any) => call.name === "e2ee_approve_device").args.p_account_id, ACCOUNT_A);
+  equal(h.state.rpcCalls.find((call: any) => call.name === "e2ee_approve_device_bound").args.p_account_id, ACCOUNT_A);
 });
 
 Deno.test("untrusted device cannot mint approval challenges", async () => {
