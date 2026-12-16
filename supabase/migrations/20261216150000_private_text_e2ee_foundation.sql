@@ -169,7 +169,7 @@ BEGIN
     RAISE EXCEPTION 'Conversation unavailable' USING ERRCODE='23503';
   END IF;
   IF NEW.encryption_version IS NOT NULL THEN
-    IF NEW.encryption_version <> 1 OR v_group OR v_note OR
+    IF NOT v_enabled OR NEW.encryption_version <> 1 OR v_group OR v_note OR
        jsonb_typeof(NEW.encrypted_payload) <> 'object' OR
        NEW.message_type IS DISTINCT FROM 'text' OR NEW.text IS NOT NULL OR
        NEW.metadata IS DISTINCT FROM '{}'::jsonb OR NEW.media_url IS NOT NULL OR
@@ -190,8 +190,8 @@ $function$;
 
 DROP TRIGGER IF EXISTS guard_private_e2ee_message ON public.messages;
 CREATE TRIGGER guard_private_e2ee_message
-BEFORE INSERT OR UPDATE OF conversation_id,text,media_url,thumbnail_url,media_urls,file_name,
-  poll_data,link_previews,encryption_version,encrypted_payload
+BEFORE INSERT OR UPDATE OF conversation_id,sender_id,message_type,text,metadata,media_url,thumbnail_url,media_urls,file_name,
+  poll_data,link_previews,voice_duration,duration,latitude,longitude,is_system,encryption_version,encrypted_payload
 ON public.messages
 FOR EACH ROW EXECUTE FUNCTION public.guard_private_e2ee_message();
 
