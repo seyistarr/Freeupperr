@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   generateDeviceSigningKeyPair, createDeviceSigningProof,
-  verifyDeviceSigningProof, fingerprintSigningPublicKey
+  verifyDeviceSigningProof, fingerprintSigningPublicKey, assertSigningPublicJwk
 } from '../chat-private-device-signing.js';
 
 const challenge = () => ({
@@ -38,9 +38,8 @@ test('ECDSA proof rejects a substituted public key and fingerprint', async () =>
 
 test('private JWK material and extractable signing keys are rejected', async () => {
   const pair = await generateDeviceSigningKeyPair();
-  const privateJwk = await crypto.subtle.exportKey('jwk', await crypto.subtle.importKey(
-    'jwk', { ...pair.publicKeyJwk, d:'not-private-key' },
-    { name:'ECDSA', namedCurve:'P-256' }, true, ['sign','verify']).catch(() => null));
-  assert.ok(pair.privateKey.extractable === false);
-  assert.ok(privateJwk === null || !('d' in pair.publicKeyJwk));
+  assert.equal(pair.privateKey.extractable, false);
+  assert.throws(() => assertSigningPublicJwk({ ...pair.publicKeyJwk, d:'private-material' }),
+    /public P-256 ECDSA JWK/);
+  assert.doesNotThrow(() => assertSigningPublicJwk(pair.publicKeyJwk));
 });
