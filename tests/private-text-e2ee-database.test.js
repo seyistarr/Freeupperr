@@ -79,11 +79,12 @@ test('encrypted messages cannot carry plaintext or auxiliary content and cannot 
     await assert.rejects(db.query(`INSERT INTO messages(id,conversation_id,sender_id,message_type,text,encryption_version,encrypted_payload)
       VALUES($1,$2,$3,'text','secret',1,$4)`,['44444444-4444-4444-8444-444444444444',conv,uid(1),
       {version:1,algorithm:'A256GCM',ciphertext:'opaque',nonce:'opaque',keyEnvelopes:[{},{}]}]));
+
+    await db.query("INSERT INTO conversation_e2ee_consents(conversation_id,user_id) VALUES($1,$2),($1,$3)",[conv,uid(1),uid(2)]);
+    await db.query("UPDATE conversations SET e2ee_enabled=true WHERE id=$1",[conv]);
     await db.query(`INSERT INTO messages(id,conversation_id,sender_id,message_type,text,encryption_version,encrypted_payload)
       VALUES($1,$2,$3,'text',NULL,1,$4)`,['44444444-4444-4444-8444-444444444444',conv,uid(1),
       {version:1,algorithm:'A256GCM',ciphertext:'opaque',nonce:'opaque',keyEnvelopes:[{},{}]}]);
-    await db.query("INSERT INTO conversation_e2ee_consents(conversation_id,user_id) VALUES($1,$2),($1,$3)",[conv,uid(1),uid(2)]);
-    await db.query("UPDATE conversations SET e2ee_enabled=true WHERE id=$1",[conv]);
     await assert.rejects(db.query(`INSERT INTO messages(id,conversation_id,sender_id,text)
       VALUES($1,$2,$3,'plaintext')`,['55555555-5555-4555-8555-555555555555',conv,uid(1)]));
     await assert.rejects(db.query(`UPDATE messages SET text='plaintext' WHERE id=$1`,['44444444-4444-4444-8444-444444444444']));
@@ -94,6 +95,8 @@ test('encrypted messages cannot carry plaintext or auxiliary content and cannot 
 test('encrypted-message push notification receives routing metadata only', async () => {
   const db = await setup();
   try {
+    await db.query("INSERT INTO conversation_e2ee_consents(conversation_id,user_id) VALUES($1,$2),($1,$3)",[conv,uid(1),uid(2)]);
+    await db.query("UPDATE conversations SET e2ee_enabled=true WHERE id=$1",[conv]);
     await db.query(`INSERT INTO messages(id,conversation_id,sender_id,message_type,text,encryption_version,encrypted_payload)
       VALUES($1,$2,$3,'text',NULL,1,$4)`,['44444444-4444-4444-8444-444444444444',conv,uid(1),
       {version:1,algorithm:'A256GCM',ciphertext:'secret-ciphertext',nonce:'secret-nonce',keyEnvelopes:[{wrappedKey:'secret-envelope'},{}]}]);
