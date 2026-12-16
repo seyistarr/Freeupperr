@@ -281,13 +281,13 @@ REVOKE ALL ON FUNCTION public.e2ee_register_device_bound(uuid,text,jsonb,text,js
   public.e2ee_bind_device_signing_key(uuid,text,text,jsonb,text),
   public.e2ee_approve_device_bound(uuid,text,text,text),
   public.e2ee_revoke_device_bound(uuid,text,text,text),
-  public.e2ee_rotate_device_keys_bound(uuid,text,text,jsonb,text,jsonb,text)
+  public.e2ee_rotate_device_keys_bound(uuid,text,text,text,jsonb,text,jsonb,text)
   FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.e2ee_register_device_bound(uuid,text,jsonb,text,jsonb,text,text),
   public.e2ee_bind_device_signing_key(uuid,text,text,jsonb,text),
   public.e2ee_approve_device_bound(uuid,text,text,text),
   public.e2ee_revoke_device_bound(uuid,text,text,text),
-  public.e2ee_rotate_device_keys_bound(uuid,text,text,jsonb,text,jsonb,text)
+  public.e2ee_rotate_device_keys_bound(uuid,text,text,text,jsonb,text,jsonb,text)
   TO service_role;
 
 COMMIT;
