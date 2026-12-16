@@ -1,6 +1,9 @@
 import { generateDeviceKeyPair } from './chat-private-media-crypto.js';
 import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js';
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
+import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDeviceSigningIdentity,
+  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js';
+import { createDeviceSigningProof, generateDeviceSigningKeyPair } from './chat-private-device-signing.js';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -53,10 +56,12 @@ async function reconcileRegisteredDevice({ accessToken, deviceId, fingerprint })
 export async function registerE2EEDevice({ accessToken, deviceId, label = 'This device' }) {
   assertSession(accessToken); assertDeviceId(deviceId);
   const identity = await ensureDeviceIdentity(deviceId, { label });
+  const signing = await ensureDeviceSigningIdentity(deviceId);
   let challenge;
   try {
     ({ challenge } = await request(accessToken, { action: 'challenge', operation: 'register',
-      deviceId, publicKeyJwk: identity.publicKeyJwk, fingerprint: identity.fingerprint }));
+      deviceId, publicKeyJwk: identity.publicKeyJwk, fingerprint: identity.fingerprint,
+      signingPublicKeyJwk: signing.publicKeyJwk }));
   } catch (error) {
     // A 409 means the server may already have committed a previous attempt.
     // A transport error may also mean the response was lost after commit.
@@ -68,6 +73,8 @@ export async function registerE2EEDevice({ accessToken, deviceId, label = 'This 
     throw error;
   }
   const proof = await createDeviceProofOfPossession({ privateKey: identity.privateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: signing.privateKey,
+    publicKeyJwk: signing.publicKeyJwk, challenge });
   try {
     const result = await request(accessToken, { action: 'verify', proofs: [proof], label: identity.label });
     return { ...result, deviceId, fingerprint: identity.fingerprint };
@@ -114,9 +121,14 @@ export async function listE2EEDeviceAudit({ accessToken }) {
 async function trustedAction({ accessToken, deviceId, targetDeviceId, operation }) {
   assertSession(accessToken); assertDeviceId(deviceId); assertDeviceId(targetDeviceId);
   const privateKey = await trustedPrivateKey(deviceId);
+  const signing = await loadDeviceSigningIdentity(deviceId);
+  if (!signing) throw new Error('This device has not completed its E2EE signing-key binding');
   const { challenge } = await request(accessToken, { action: 'challenge', operation,
     deviceId, targetDeviceId });
-  return prove(accessToken, challenge, privateKey);
+  const proof = await createDeviceProofOfPossession({ privateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: signing.privateKey,
+    publicKeyJwk: signing.publicKeyJwk, challenge });
+  return request(accessToken, { action: 'verify', proofs: [proof] });
 }
 export async function approveE2EEDevice(args) {
   return trustedAction({ ...args, operation: 'approve' });
@@ -131,24 +143,35 @@ export async function revokeE2EEDevice(args) {
 export async function rotateE2EEDeviceKey({ accessToken, deviceId }) {
   assertSession(accessToken); assertDeviceId(deviceId);
   const oldPrivateKey = await trustedPrivateKey(deviceId);
+  const oldSigning = await loadDeviceSigningIdentity(deviceId);
+  if (!oldSigning) throw new Error('This device has not completed its E2EE signing-key binding');
   const temporaryId = deviceId + '_next';
   if (temporaryId.length > 128) throw new Error('Device ID is too long for safe key rotation');
   const replacement = await generateDeviceKeyPair();
+  const replacementSigning = await generateDeviceSigningKeyPair();
   const newFingerprint = await fingerprintDevicePublicKey(replacement.publicKeyJwk);
   await saveDevicePrivateKey(temporaryId, replacement.privateKey);
+  await saveTemporaryDeviceSigningIdentity(deviceId, replacementSigning);
   let verificationAttempted = false;
   try {
     const { challenges } = await request(accessToken, { action: 'challenge', operation: 'rotate',
-      deviceId, newPublicKeyJwk: replacement.publicKeyJwk, newFingerprint });
+      deviceId, newPublicKeyJwk: replacement.publicKeyJwk, newFingerprint,
+      newSigningPublicKeyJwk: replacementSigning.publicKeyJwk });
     if (!Array.isArray(challenges) || challenges.length !== 2)
       throw new Error('Device rotation challenge is incomplete');
     const oldProof = await createDeviceProofOfPossession({ privateKey: oldPrivateKey, challenge: challenges[0] });
     const newProof = await createDeviceProofOfPossession({ privateKey: replacement.privateKey, challenge: challenges[1] });
+    oldProof.signingProof = await createDeviceSigningProof({ privateKey: oldSigning.privateKey,
+      publicKeyJwk: oldSigning.publicKeyJwk, challenge: challenges[0] });
+    newProof.signingProof = await createDeviceSigningProof({ privateKey: replacementSigning.privateKey,
+      publicKeyJwk: replacementSigning.publicKeyJwk, challenge: challenges[1] });
     verificationAttempted = true;
     const result = await request(accessToken, { action: 'verify', proofs: [oldProof, newProof] });
     try {
       await replaceDevicePrivateKey(deviceId, replacement.privateKey);
+      await replaceDeviceSigningIdentity(deviceId, replacementSigning);
       await deleteDevicePrivateKey(temporaryId);
+      await deleteTemporaryDeviceSigningIdentity(deviceId);
     } catch {
       // The server has rotated the public key. Preserve the new private key in
       // its temporary slot so recovery is possible; never erase it on this path.
@@ -175,8 +198,11 @@ export async function recoverE2EEDeviceKeyRotation({ accessToken, deviceId, expe
   if (!current || current.fingerprint !== expectedFingerprint)
     throw new Error('The server has not confirmed this replacement key');
   const replacement = await loadDevicePrivateKey(temporaryId);
-  if (!replacement) throw new Error('Temporary replacement key is unavailable');
+  const replacementSigning = await loadTemporaryDeviceSigningIdentity(deviceId);
+  if (!replacement || !replacementSigning) throw new Error('Temporary replacement key pair is unavailable');
   await replaceDevicePrivateKey(deviceId, replacement);
+  await replaceDeviceSigningIdentity(deviceId, replacementSigning);
   await deleteDevicePrivateKey(temporaryId);
+  await deleteTemporaryDeviceSigningIdentity(deviceId);
   return { deviceId, fingerprint: expectedFingerprint, recovered: true };
 }
