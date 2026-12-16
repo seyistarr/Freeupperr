@@ -1,4 +1,4 @@
-import { createE2EEDevicesHandler } from "../e2ee-devices/handler.ts";
+import { createE2EEDevicesHandler } from "../e2ee-devices/handler.js";
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from "../../../chat-private-media-device-proof.js";
 
 const ACCOUNT_A = "11111111-1111-4111-8111-111111111111";
@@ -68,7 +68,7 @@ function harness(users: Record<string, any>) {
         ? { data: { user: state.users[accessToken] }, error: null }
         : { data: { user: null }, error: new Error("invalid token") } } }
     : db;
-  const handler = createE2EEDevicesHandler({ createClient, env: { get: (key: string) => env.get(key) }, logger: { error() {} } });
+  const handler = createE2EEDevicesHandler({ createClient, env: { get: (key: string) => env.get(key) }, logger: { error() {}, warn() {}, info() {}, debug() {} } as unknown as Console });
   const request = (accessToken: string | null, body: unknown, method = "POST") => new Request("https://unit.test/functions/v1/e2ee-devices", {
     method, headers: { ...(accessToken ? { Authorization: "Bearer " + accessToken } : {}), "Content-Type": "application/json" },
     ...(method === "POST" ? { body: JSON.stringify(body) } : {})
