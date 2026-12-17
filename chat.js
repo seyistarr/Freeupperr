@@ -1852,6 +1852,43 @@
     window.focusSidebarSearch = function() { if (selectedConversationId) window.closeChatView(); if (chatTab !== 'all' && chatTab !== 'groups') window.setChatTab('all'); convSearch.focus(); };
     window.openMyProfile = function() { if (currentUserId && window.Router && window.Router.openProfile) window.Router.openProfile(currentUserId); };
 
+    window.enablePrivateChatE2EE = async function() {
+        const convId = selectedConversationId;
+        const conv = conversations.find(item => item.id === convId);
+        if (!conv || conv.is_group || conv.is_note) {
+            showToast('End-to-end encryption is available for private 1:1 chats only', 'o');
+            return;
+        }
+        if (conv.e2ee_enabled) {
+            showToast('End-to-end encryption is already enabled for this chat', 'g');
+            return;
+        }
+        const button = document.getElementById('privateE2EEToggle');
+        if (button) button.disabled = true;
+        try {
+            const security = await privateTextApi();
+            await security.prepare({ sb, userId: currentUserId });
+            const result = await security.consent({
+                sb, userId: currentUserId, conversationId: convId
+            });
+            const enabled = result === true || result?.enabled === true || result?.data === true;
+            if (enabled) {
+                conv.e2ee_enabled = true;
+                conv.e2ee_enabled_at = new Date().toISOString();
+                showToast('End-to-end encryption is now enabled. Both participants have consented.', 'g');
+                await loadConversations();
+                await window.selectConversation(convId);
+            } else {
+                showToast('Your consent is saved. Encryption will activate when the other participant also consents.', 'g');
+            }
+        } catch (error) {
+            console.error('Private E2EE activation failed:', error);
+            showToast('Could not enable encryption: ' + (error.message || 'device security unavailable'), 'r');
+        } finally {
+            if (button) button.disabled = false;
+        }
+    };
+
     window.selectConversation = async function(convId) {
         // Keep request checks local: isolated browser harnesses may evaluate
         // this entrypoint without the surrounding IIFE helper declarations.
@@ -1882,6 +1919,16 @@
         if (sendBtn) { sendBtn.disabled = true; sendBtn.classList.remove('visible'); }
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
+        const e2eeButton = document.getElementById('privateE2EEToggle');
+        const e2eeLabel = document.getElementById('privateE2EEToggleLabel');
+        if (e2eeButton) {
+            const supported = !conv.is_group && !conv.is_note;
+            e2eeButton.style.display = supported ? 'inline-flex' : 'none';
+            e2eeButton.disabled = false;
+            if (e2eeLabel) e2eeLabel.textContent = conv.e2ee_enabled ? 'Encrypted' : 'Enable encryption';
+            e2eeButton.setAttribute('aria-label', conv.e2ee_enabled ?
+                'End-to-end encryption is enabled' : 'Enable end-to-end encryption');
+        }
         const pendingIncoming = incomingRequest(conv);
         const pendingOutgoing = outgoingPendingRequest(conv);
         const pendingRequest = pendingIncoming || pendingOutgoing;
