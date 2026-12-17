@@ -76,6 +76,12 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
   const [identity, devices] = await Promise.all([
     localIdentity(sb, userId), directoryFor(sb, userId, conversationId)
   ]);
+  const ownDevice = devices.find(item => item.account_id === userId &&
+    item.device_id === identity.id && item.status === 'trusted');
+  if (!ownDevice || ownDevice.signing_fingerprint !== identity.signing.fingerprint ||
+      ownDevice.signing_key_version !== identity.signing.keyVersion) {
+    throw new Error('This device signing identity is not trusted by the server; refresh device approval');
+  }
   const context = { conversationId, messageId, senderId: userId };
   const payload = await encryptPrivateText(plaintext, context, devices);
   const signature = await signPrivateTextPayload(payload, context, identity.signing.privateKey);
