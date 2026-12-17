@@ -5,7 +5,7 @@
  */
 import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js';
 import { signPrivateTextPayload, verifyPrivateTextPayload } from './chat-private-text-signatures.js';
-import { registerE2EEDevice, listConversationE2EEDevices } from './chat-private-media-device-client.js';
+import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE } from './chat-private-media-device-client.js';
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -37,13 +37,18 @@ async function localIdentity(sb, userId) {
     const registration = await registerE2EEDevice({
       accessToken: session.access_token, deviceId: id, label: 'This device'
     });
-    if (registration.status !== 'trusted' && registration.status !== 'already_registered')
+    if (registration.status !== 'trusted' && registration.status !== 'already_registered' && !registration.alreadyRegistered)
       throw new Error('This device is awaiting approval by an existing trusted device');
     const [privateKey, signing] = await Promise.all([
       loadDevicePrivateKey(id), loadDeviceSigningIdentity(id)
     ]);
     if (!privateKey || !signing?.privateKey || !signing?.publicKeyJwk)
       throw new Error('Trusted device private keys are unavailable');
+    const signingBound = await bindE2EEDeviceSigningKey({
+      accessToken: session.access_token, deviceId: id
+    });
+    if (signingBound.status !== 'already_bound' && signingBound.status !== 'bound')
+      throw new Error('Device signing key is not bound to the trusted ECDH identity');
     return { id, privateKey, signing, userId };
   })().catch(error => { identityPromises.delete(userId); throw error; }));
   const result = await identityPromises.get(userId);
@@ -70,6 +75,17 @@ function contextFor(message) {
     messageId: message.id,
     senderId: message.sender_id
   };
+}
+export async function preparePrivateTextDevice({ sb, userId }) {
+  await localIdentity(sb, userId);
+  return { status: 'trusted' };
+}
+export async function consentPrivateChat({ sb, userId, conversationId }) {
+  await localIdentity(sb, userId);
+  const session = await sessionFor(sb, userId);
+  return consentToPrivateConversationE2EE({
+    accessToken: session.access_token, conversationId
+  });
 }
 export async function encryptPrivateChatText({ sb, userId, conversationId, messageId, plaintext }) {
   if (![userId, conversationId, messageId].every(value => typeof value === 'string' && UUID.test(value)))
