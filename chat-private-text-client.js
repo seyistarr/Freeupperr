@@ -47,7 +47,7 @@ async function localIdentity(sb, userId) {
     const signingBound = await bindE2EEDeviceSigningKey({
       accessToken: session.access_token, deviceId: id
     });
-    if (signingBound.status !== 'already_bound' && signingBound.status !== 'bound')
+    if (signingBound.status !== 'already_bound' && signingBound.status !== 'bound' && signingBound.status !== 'signing_bound')
       throw new Error('Device signing key is not bound to the trusted ECDH identity');
     return { id, privateKey, signing, userId };
   })().catch(error => { identityPromises.delete(userId); throw error; }));
