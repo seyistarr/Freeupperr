@@ -63,6 +63,35 @@
 
     let sb;
 
+    // Private-text state is conversation-scoped. Missing API or identity must fail closed.
+    function isPrivateTextConversation(conversationId) {
+        return conversations.some(conversation => conversation.id === conversationId &&
+            conversation.e2ee_enabled === true);
+    }
+
+    function privateTextMessageId() {
+        if (!window.crypto || typeof window.crypto.randomUUID !== 'function') {
+            throw new Error('Secure message identifiers are unavailable on this device');
+        }
+        return window.crypto.randomUUID();
+    }
+
+    function privateTextApi() {
+        const available = window.FreeUpperPrivateText;
+        if (available && typeof available.encrypt === 'function' &&
+            typeof available.decrypt === 'function') return Promise.resolve(available);
+        return new Promise((resolve, reject) => {
+            const onReady = () => {
+                const api = window.FreeUpperPrivateText;
+                if (api && typeof api.encrypt === 'function' && typeof api.decrypt === 'function') resolve(api);
+                else reject(new Error('Private messaging security module failed to initialize'));
+            };
+            window.addEventListener('freeupper-private-text-ready', onReady, { once: true });
+            // Close the race where the bridge initializes between the first read and listener registration.
+            if (window.FreeUpperPrivateText) onReady();
+        });
+    }
+
     let cpIsAdmin = false;
     let groupMembersCache = [];
     let groupSenderNameCache = {};
