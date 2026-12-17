@@ -36,8 +36,8 @@ function fixture() {
   function node(id) {
     if (!nodes.has(id)) {
       const classes = new Set();
-      nodes.set(id, { innerHTML: '', textContent: '', value: '', dataset: {}, disabled: false,
-        classList: {
+      nodes.set(id, { innerHTML: '', textContent: '', value: '', dataset: {}, disabled: false, style: {},
+        setAttribute() {}, classList: {
           add: x => classes.add(x), remove: x => classes.delete(x), contains: x => classes.has(x),
           toggle(x, force) { const on = force ?? !classes.has(x); on ? classes.add(x) : classes.delete(x); }
         }, focus() {} });
