@@ -1476,6 +1476,12 @@
                 );
                 const lastMsg = eligibleMsgs.length ? eligibleMsgs.reduce((a, b) =>
                     new Date(a.created_at) > new Date(b.created_at) ? a : b) : null;
+                // Conversation-list rows are fetched with a nested message preview.
+                // Never retain legacy or encrypted message text in the list model.
+                if (conv.e2ee_enabled === true) {
+                    eligibleMsgs.forEach(message => { message.text = null; });
+                    if (lastMsg) lastMsg.text = null;
+                }
                 const base = { ...conv, lastMessage: lastMsg, lastMessageTime: lastMsg ? lastMsg.created_at :
                         conv.updated_at, hasInitiatorMessage: !!conv.initiated_by && msgs.some(m => m.sender_id === conv.initiated_by) };
 
@@ -2418,6 +2424,11 @@
             if (dayKey && dayKey !== lastDayKey) {
                 lastDayKey = dayKey;
                 html += `<div class="date-divider-row" data-day="${dayKey}"><div class="date-divider">${escapeHtml(dayLabel(msgDate))}</div></div>`;
+            }
+
+            if (msg.decryption_error) {
+                html += `<div class="system-msg-row"><span>🔒 Encrypted message — unable to decrypt on this device</span></div>`;
+                return;
             }
 
             if (msg.is_system) {
