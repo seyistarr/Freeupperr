@@ -1,0 +1,99 @@
+/*
+ * FreeUpper private text sender-authentication primitives.
+ *
+ * This is a cryptographic primitive only. A signature is meaningful only when
+ * signingPublicKeyJwk has been authenticated by the trusted-device registry.
+ * The current E2EE device registry publishes ECDH keys only, so these helpers
+ * MUST NOT be treated as production sender authentication until a separately
+ * authenticated ECDSA key is registered, approved, rotated and revoked.
+ */
+const VERSION = 1;
+const encoder = new TextEncoder();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function subtleApi() {
+  if (!globalThis.crypto?.subtle) throw new Error('WebCrypto is required');
+  return globalThis.crypto.subtle;
+}
+function assertContext(context) {
+  if (!context || !UUID.test(context.conversationId || '') ||
+      !UUID.test(context.messageId || '') || !UUID.test(context.senderId || '')) {
+    throw new TypeError('A valid conversation, message and sender identity are required');
+  }
+}
+function assertSigningPrivateKey(key) {
+  if (!key || key.type !== 'private' || key.extractable !== false ||
+      key.algorithm?.name !== 'ECDSA' || key.algorithm?.namedCurve !== 'P-256' ||
+      !key.usages?.includes('sign')) {
+    throw new TypeError('A non-extractable P-256 ECDSA signing key is required');
+  }
+}
+function assertSigningPublicJwk(jwk) {
+  if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' ||
+      typeof jwk.x !== 'string' || typeof jwk.y !== 'string' || 'd' in jwk) {
+    throw new TypeError('A public P-256 ECDSA JWK is required');
+  }
+}
+function canonicalPayload(payload, context) {
+  assertContext(context);
+  if (!payload || payload.version !== VERSION || payload.algorithm !== 'A256GCM' ||
+      typeof payload.nonce !== 'string' || typeof payload.ciphertext !== 'string' ||
+      !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 2 ||
+      payload.keyEnvelopes.length > 100) {
+    throw new TypeError('Invalid encrypted private-message payload');
+  }
+  const envelopes = payload.keyEnvelopes.map(item => {
+    if (!item || typeof item.accountId !== 'string' || typeof item.deviceId !== 'string' ||
+        !Number.isSafeInteger(item.keyVersion) || typeof item.fingerprint !== 'string' ||
+        typeof item.ephemeralPublicKey !== 'object' || typeof item.salt !== 'string' ||
+        typeof item.nonce !== 'string' || typeof item.wrappedKey !== 'string') {
+      throw new TypeError('Invalid encrypted message key envelope');
+    }
+    return {
+      accountId: item.accountId, deviceId: item.deviceId, keyVersion: item.keyVersion,
+      fingerprint: item.fingerprint, ephemeralPublicKey: item.ephemeralPublicKey,
+      salt: item.salt, nonce: item.nonce, wrappedKey: item.wrappedKey
+    };
+  }).sort((a, b) => (a.accountId + ':' + a.deviceId).localeCompare(b.accountId + ':' + b.deviceId));
+  return encoder.encode(JSON.stringify({
+    domain: 'freeupper-private-text-signature-v1',
+    conversationId: context.conversationId, messageId: context.messageId,
+    senderId: context.senderId, version: payload.version, algorithm: payload.algorithm,
+    nonce: payload.nonce, ciphertext: payload.ciphertext, keyEnvelopes: envelopes
+  }));
+}
+
+export async function generatePrivateTextSigningKeyPair() {
+  const pair = await subtleApi().generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  if (pair.privateKey.extractable !== false) throw new Error('Signing private key must be non-extractable');
+  const publicKeyJwk = await subtleApi().exportKey('jwk', pair.publicKey);
+  assertSigningPublicJwk(publicKeyJwk);
+  return { privateKey: pair.privateKey, publicKeyJwk };
+}
+
+export async function signPrivateTextPayload(payload, context, privateKey) {
+  assertSigningPrivateKey(privateKey);
+  const bytes = canonicalPayload(payload, context);
+  const signature = await subtleApi().sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, bytes);
+  return { algorithm: 'ES256', signature: toBase64Url(new Uint8Array(signature)) };
+}
+
+export async function verifyPrivateTextPayload(payload, context, signature, signingPublicKeyJwk) {
+  if (!signature || signature.algorithm !== 'ES256' ||
+      typeof signature.signature !== 'string' ||
+      !/^[A-Za-z0-9_-]{80,100}$/.test(signature.signature)) return false;
+  assertSigningPublicJwk(signingPublicKeyJwk);
+  const bytes = canonicalPayload(payload, context);
+  const padded = signature.signature.replaceAll('-', '+').replaceAll('_', '/') +
+    '='.repeat((4 - signature.signature.length % 4) % 4);
+  const raw = Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+  const publicKey = await subtleApi().importKey('jwk', signingPublicKeyJwk,
+    { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  return subtleApi().verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, raw, bytes);
+}
+
+function toBase64Url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}

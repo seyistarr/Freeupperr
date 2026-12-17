@@ -1,3 +1,4 @@
+import { verifyDeviceSigningProof, fingerprintSigningPublicKey } from "../../../chat-private-device-signing.js";
 const ORIGINS = new Set(["https://freeupper.com", "https://www.freeupper.com"]);
 const HEADERS = { "Content-Type":"application/json", "Cache-Control":"private, no-store",
   "X-Content-Type-Options":"nosniff", "Vary":"Authorization, Origin" };
@@ -50,7 +51,7 @@ async function verifyProof(row, proof) {
   const supplied=Uint8Array.from(atob(normalized),c=>c.charCodeAt(0));
   return equalBytes(expected,supplied);
 }
-async function makeChallenge(db,{accountId,action,deviceId,targetDeviceId,candidateJwk}) {
+async function makeChallenge(db,{accountId,action,deviceId,targetDeviceId,candidateJwk,candidateSigningJwk}) {
   const pair=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
   const serverPrivate=await crypto.subtle.exportKey("jwk",pair.privateKey);
   const serverPublic=await crypto.subtle.exportKey("jwk",pair.publicKey);
@@ -58,17 +59,21 @@ async function makeChallenge(db,{accountId,action,deviceId,targetDeviceId,candid
   const expiresAt=new Date(Date.now()+90_000);
   // The database RPC serializes creation per account and enforces the
   // outstanding-challenge cap atomically (including concurrent requests).
-  const {data,error}=await db.rpc("e2ee_create_device_challenge",{
+  const signingFingerprint=await fingerprintSigningPublicKey(candidateSigningJwk);
+  const {data,error}=await db.rpc("e2ee_create_device_signing_challenge",{
     p_account_id:accountId,p_action:action,p_device_id:deviceId,
     p_target_device_id:targetDeviceId||null,p_nonce:nonce,
     p_server_private_jwk:serverPrivate,p_server_public_jwk:serverPublic,
-    p_candidate_public_jwk:candidateJwk,p_candidate_fingerprint:await fingerprint(candidateJwk),
+    p_candidate_public_key_jwk:candidateJwk,p_candidate_fingerprint:await fingerprint(candidateJwk),
+    p_candidate_signing_public_key_jwk:candidateSigningJwk,p_candidate_signing_fingerprint:signingFingerprint,
     p_expires_at:expiresAt.toISOString()
   });
   const row=Array.isArray(data)?data[0]:data;
   if(error||!row)throw new Error("challenge unavailable");
   const dataRow=row;
-  return {challengeId:dataRow.id,accountId:dataRow.account_id,deviceId:dataRow.device_id,nonce:dataRow.nonce,
+  return {challengeId:dataRow.id,accountId:dataRow.account_id,deviceId:dataRow.device_id,
+    operation:dataRow.action,targetDeviceId:dataRow.target_device_id||"",nonce:dataRow.nonce,
+    ecdhFingerprint:dataRow.candidate_fingerprint,signingFingerprint:dataRow.signing_fingerprint,
     expiresAt:new Date(dataRow.expires_at).getTime(),serverPublicKeyJwk:dataRow.server_public_jwk};
 }
 async function consumeChallenges(db,accountId,challengeIds) {
@@ -123,30 +128,41 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       if(!DEVICE.test(deviceId||"")||(target!==null&&!DEVICE.test(target)))
         return json(400,{error:"Invalid device identity"},cors);
       if(op==="register") {
-        if(!publicJwk(body.publicKeyJwk))return json(400,{error:"Invalid public key"},cors);
+        if(!publicJwk(body.publicKeyJwk)||!publicJwk(body.signingPublicKeyJwk))return json(400,{error:"Invalid device public keys"},cors);
         const fp=await fingerprint(body.publicKeyJwk);
         if(body.fingerprint!==fp)return json(400,{error:"Public-key fingerprint mismatch"},cors);
         const {data:existing,error}=await db.from("e2ee_devices").select("device_id")
           .eq("account_id",accountId).eq("device_id",deviceId).maybeSingle();
         if(error||existing)return json(409,{error:"Device already registered"},cors);
         const challenge=await makeChallenge(db,{accountId,action:"register",deviceId,
-          candidateJwk:body.publicKeyJwk});
+          candidateJwk:body.publicKeyJwk,candidateSigningJwk:body.signingPublicKeyJwk});
+        return json(200,{challenge},cors);
+      }
+      if(op==="bind-signing") {
+        if(!publicJwk(body.signingPublicKeyJwk))return json(400,{error:"Invalid signing public key"},cors);
+        const {data:legacy,error}=await db.from("e2ee_devices")
+          .select("public_key_jwk,fingerprint,signing_public_key_jwk,status")
+          .eq("account_id",accountId).eq("device_id",deviceId).eq("status","trusted").maybeSingle();
+        if(error||!legacy||legacy.signing_public_key_jwk)
+          return json(409,{error:"Device is not eligible for one-time signing binding"},cors);
+        const challenge=await makeChallenge(db,{accountId,action:"bind-signing",deviceId,
+          candidateJwk:legacy.public_key_jwk,candidateSigningJwk:body.signingPublicKeyJwk});
         return json(200,{challenge},cors);
       }
       if(["approve","revoke","rotate"].includes(op)) {
         if(!target&&op!=="rotate")return json(400,{error:"Target device required"},cors);
         const {data:actor,error}=await db.from("e2ee_devices")
-          .select("public_key_jwk,fingerprint,status").eq("account_id",accountId)
+          .select("public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,status").eq("account_id",accountId)
           .eq("device_id",deviceId).eq("status","trusted").maybeSingle();
-        if(error||!actor)return json(403,{error:"Trusted device required"},cors);
+        if(error||!actor||!actor.signing_public_key_jwk||!actor.signing_fingerprint)return json(403,{error:"Trusted device with a bound signing key required"},cors);
         if(op==="rotate") {
-          if(!publicJwk(body.newPublicKeyJwk))return json(400,{error:"Invalid replacement key"},cors);
+          if(!publicJwk(body.newPublicKeyJwk)||!publicJwk(body.newSigningPublicKeyJwk))return json(400,{error:"Invalid replacement keys"},cors);
           const newFp=await fingerprint(body.newPublicKeyJwk);
           if(body.newFingerprint!==newFp)return json(400,{error:"Replacement fingerprint mismatch"},cors);
           const oldChallenge=await makeChallenge(db,{accountId,action:"rotate-old",deviceId,
-            candidateJwk:actor.public_key_jwk});
+            candidateJwk:actor.public_key_jwk,candidateSigningJwk:actor.signing_public_key_jwk});
           const newChallenge=await makeChallenge(db,{accountId,action:"rotate-new",deviceId,
-            candidateJwk:body.newPublicKeyJwk});
+            candidateJwk:body.newPublicKeyJwk,candidateSigningJwk:body.newSigningPublicKeyJwk});
           return json(200,{challenges:[oldChallenge,newChallenge]},cors);
         }
         const {data:pending,error:targetError}=await db.from("e2ee_devices")
@@ -154,7 +170,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         if(targetError||!pending||pending.status!==(op==="approve"?"pending":"trusted"))
           return json(404,{error:"Target device unavailable"},cors);
         const challenge=await makeChallenge(db,{accountId,action:op,deviceId,targetDeviceId:target,
-          candidateJwk:actor.public_key_jwk});
+          candidateJwk:actor.public_key_jwk,candidateSigningJwk:actor.signing_public_key_jwk});
         return json(200,{challenge},cors);
       }
       return json(400,{error:"Unsupported device operation"},cors);
@@ -163,7 +179,8 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
     if(body.action==="verify") {
       if(!Array.isArray(body.proofs)||body.proofs.length<1||body.proofs.length>2||
          body.proofs.some(item=>!item||typeof item!=="object"||
-           typeof item.proof!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(item.proof)))
+           typeof item.proof!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(item.proof)||
+           !item.signingProof||typeof item.signingProof.signature!=="string"))
         return json(400,{error:"Invalid proof set"},cors);
       const challengeIds=body.proofs.map(item=>item.challengeId);
       if(challengeIds.some(id=>typeof id!=="string"||!UUID.test(id))||
@@ -183,19 +200,29 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(409,{error:"Challenge unavailable"},cors);
       const first=rows[0];
       const validShape=rows.length===1
-        ? ["register","approve","revoke"].includes(first.action)
+        ? ["register","approve","revoke","bind-signing"].includes(first.action)
         : rows.length===2&&first.action==="rotate-old"&&rows[1].action==="rotate-new"&&
           rows[0].device_id===rows[1].device_id&&
           rows[0].target_device_id===null&&rows[1].target_device_id===null;
       if(!validShape||rows.some(row=>row.device_id!==first.device_id))
         return json(400,{error:"Challenge operation mismatch"},cors);
-      for(let i=0;i<rows.length;i++)if(!await verifyProof(rows[i],body.proofs[i].proof))
-        return json(403,{error:"Device proof rejected"},cors);
+      for(let i=0;i<rows.length;i++) {
+        if(!await verifyProof(rows[i],body.proofs[i].proof))
+          return json(403,{error:"Device proof rejected"},cors);
+        const signingChallenge={challengeId:rows[i].id,accountId:rows[i].account_id,
+          deviceId:rows[i].device_id,operation:rows[i].action,targetDeviceId:rows[i].target_device_id||"",
+          nonce:rows[i].nonce,expiresAt:new Date(rows[i].expires_at).getTime(),
+          ecdhFingerprint:rows[i].candidate_fingerprint};
+        if(!await verifyDeviceSigningProof({publicKeyJwk:rows[i].candidate_signing_public_key_jwk,
+          challenge:signingChallenge,proof:body.proofs[i].signingProof}))
+          return json(403,{error:"Device signing proof rejected"},cors);
+      }
 
       const consumed=await consumeChallenges(db,accountId,challengeIds);
       const immutable=["id","account_id","action","device_id","target_device_id","nonce",
         "server_private_jwk","server_public_jwk","candidate_public_jwk",
-        "candidate_fingerprint","expires_at"];
+        "candidate_fingerprint","signing_public_key_jwk","signing_fingerprint",
+        "candidate_signing_public_key_jwk","candidate_signing_fingerprint","expires_at"];
       const same=(a,b)=>immutable.every(key=>JSON.stringify(a[key])===JSON.stringify(b[key]));
       if(consumed.some((row,index)=>!same(row,rows[index])))
         return json(409,{error:"Challenge changed during verification"},cors);
@@ -203,33 +230,99 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       if(row.action==="register") {
         const label=typeof body.label==="string"?body.label.trim().slice(0,80):"This device";
         if(!label)return json(400,{error:"Invalid device label"},cors);
-        const {data,error}=await db.rpc("e2ee_register_device",{p_account_id:accountId,
+        const {data,error}=await db.rpc("e2ee_register_device_bound",{p_account_id:accountId,
           p_device_id:row.device_id,p_public_key_jwk:row.candidate_public_jwk,
-          p_fingerprint:row.candidate_fingerprint,p_label:label});
+          p_fingerprint:row.candidate_fingerprint,p_signing_public_key_jwk:row.candidate_signing_public_key_jwk,
+          p_signing_fingerprint:row.candidate_signing_fingerprint,p_label:label});
         if(error)return json(409,{error:"Device registration rejected"},cors);
         return json(200,{status:data},cors);
       }
+      if(row.action==="bind-signing") {
+        const {data,error}=await db.rpc("e2ee_bind_device_signing_key",{p_account_id:accountId,
+          p_device_id:row.device_id,p_ecdh_fingerprint:row.candidate_fingerprint,
+          p_signing_public_key_jwk:row.candidate_signing_public_key_jwk,
+          p_signing_fingerprint:row.candidate_signing_fingerprint});
+        if(error||data!==true)return json(409,{error:"One-time signing binding rejected"},cors);
+        return json(200,{status:"signing_bound"},cors);
+      }
       if(row.action==="approve"||row.action==="revoke") {
-        const fn=row.action==="approve"?"e2ee_approve_device":"e2ee_revoke_device";
+        const fn=row.action==="approve"?"e2ee_approve_device_bound":"e2ee_revoke_device_bound";
         const {data,error}=await db.rpc(fn,{p_account_id:accountId,p_actor_device_id:row.device_id,
-          p_target_device_id:row.target_device_id});
+          p_actor_signing_fingerprint:row.signing_fingerprint,p_target_device_id:row.target_device_id});
         if(error||data!==true)return json(409,{error:"Device trust change rejected"},cors);
         return json(200,{status:row.action==="approve"?"trusted":"revoked"},cors);
       }
       if(row.action==="rotate-old"&&rows.length===2&&rows[1].action==="rotate-new"&&
          rows[1].device_id===row.device_id) {
-        const {data,error}=await db.rpc("e2ee_rotate_device_key",{p_account_id:accountId,
-          p_device_id:row.device_id,p_old_fingerprint:row.candidate_fingerprint,
-          p_new_public_key_jwk:rows[1].candidate_public_jwk,
-          p_new_fingerprint:rows[1].candidate_fingerprint});
+        const {data,error}=await db.rpc("e2ee_rotate_device_keys_bound",{p_account_id:accountId,
+          p_device_id:row.device_id,p_old_ecdh_fingerprint:row.candidate_fingerprint,
+          p_old_signing_fingerprint:row.candidate_signing_fingerprint,
+          p_new_ecdh_public_key_jwk:rows[1].candidate_public_jwk,
+          p_new_ecdh_fingerprint:rows[1].candidate_fingerprint,
+          p_new_signing_public_key_jwk:rows[1].candidate_signing_public_key_jwk,
+          p_new_signing_fingerprint:rows[1].candidate_signing_fingerprint});
         if(error)return json(409,{error:"Device key rotation rejected"},cors);
         return json(200,{status:"rotated",keyVersion:data},cors);
       }
       return json(400,{error:"Challenge operation mismatch"},cors);
     }
+    if(body.action==="consent-conversation") {
+      const conversationId=body.conversationId;
+      if(typeof conversationId!=="string"||!UUID.test(conversationId))
+        return json(400,{error:"Invalid conversation"},cors);
+      const {data,error}=await db.rpc("consent_to_private_conversation_e2ee",{
+        p_conversation_id:conversationId
+      });
+      if(error)return json(409,{error:"Private conversation encryption consent could not be recorded"},cors);
+      return json(200,{enabled:data===true},cors);
+    }
+    if(body.action==="conversation-devices") {
+      const conversationId=body.conversationId;
+      if(typeof conversationId!=="string"||!UUID.test(conversationId))
+        return json(400,{error:"Invalid conversation"},cors);
+      // Resolve the peer from the canonical conversation row. Never accept a
+      // caller-supplied account ID for recipient-key lookup.
+      const {data:conversation,error:conversationError}=await db.from("conversations")
+        .select("id,user1_id,user2_id,is_group,is_note")
+        .eq("id",conversationId).maybeSingle();
+      if(conversationError||!conversation||
+         conversation.is_group===true||conversation.is_note===true||
+         ![conversation.user1_id,conversation.user2_id].includes(accountId)||
+         !conversation.user1_id||!conversation.user2_id||
+         conversation.user1_id===conversation.user2_id)
+        return json(404,{error:"Private conversation unavailable"},cors);
+      const peerId=conversation.user1_id===accountId?conversation.user2_id:conversation.user1_id;
+      const [blockedByCaller,blockedByPeer]=await Promise.all([
+        db.from("blocks").select("id").eq("blocker_id",accountId).eq("blocked_id",peerId).maybeSingle(),
+        db.from("blocks").select("id").eq("blocker_id",peerId).eq("blocked_id",accountId).maybeSingle()
+      ]);
+      if(blockedByCaller.error||blockedByPeer.error)
+        return json(503,{error:"Recipient device directory unavailable"},cors);
+      if(blockedByCaller.data||blockedByPeer.data)
+        return json(403,{error:"Private conversation unavailable"},cors);
+      const readTrustedDevices=async userId=>db.from("e2ee_devices")
+        .select("device_id,public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,signing_key_version,key_version,status")
+        .eq("account_id",userId).eq("status","trusted").order("created_at",{ascending:true});
+      const [ownResult,peerResult]=await Promise.all([
+        readTrustedDevices(accountId),readTrustedDevices(peerId)
+      ]);
+      if(ownResult.error||peerResult.error)
+        return json(503,{error:"Recipient device directory unavailable"},cors);
+      const validDevice=row=>row&&DEVICE.test(row.device_id||"")&&
+        publicJwk(row.public_key_jwk)&&publicJwk(row.signing_public_key_jwk)&&
+        FP.test(row.fingerprint||"")&&FP.test(row.signing_fingerprint||"")&&
+        Number.isSafeInteger(row.key_version)&&row.key_version>0;
+      if(!ownResult.data?.length||!peerResult.data?.length||
+         [...ownResult.data,...peerResult.data].some(row=>!validDevice(row)))
+        return json(409,{error:"Both participants need an approved trusted device before private messaging"},cors);
+      return json(200,{conversationId,devices:[
+        ...ownResult.data.map(row=>({...row,account_id:accountId})),
+        ...peerResult.data.map(row=>({...row,account_id:peerId}))
+      ]},cors);
+    }
     if(body.action==="list") {
       const {data,error}=await db.from("e2ee_devices")
-        .select("device_id,label,public_key_jwk,fingerprint,status,key_version,created_at,approved_at,last_seen_at,revoked_at")
+        .select("device_id,label,public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,signing_key_version,status,key_version,created_at,approved_at,last_seen_at,revoked_at")
         .eq("account_id",accountId).order("created_at",{ascending:true});
       return error?json(503,{error:"Device directory unavailable"},cors):json(200,{devices:data},cors);
     }

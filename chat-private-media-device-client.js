@@ -1,6 +1,9 @@
 import { generateDeviceKeyPair } from './chat-private-media-crypto.js';
 import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js';
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
+import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDeviceSigningIdentity,
+  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js';
+import { createDeviceSigningProof, generateDeviceSigningKeyPair } from './chat-private-device-signing.js';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -53,21 +56,29 @@ async function reconcileRegisteredDevice({ accessToken, deviceId, fingerprint })
 export async function registerE2EEDevice({ accessToken, deviceId, label = 'This device' }) {
   assertSession(accessToken); assertDeviceId(deviceId);
   const identity = await ensureDeviceIdentity(deviceId, { label });
+  const signing = await ensureDeviceSigningIdentity(deviceId);
   let challenge;
   try {
     ({ challenge } = await request(accessToken, { action: 'challenge', operation: 'register',
-      deviceId, publicKeyJwk: identity.publicKeyJwk, fingerprint: identity.fingerprint }));
+      deviceId, publicKeyJwk: identity.publicKeyJwk, fingerprint: identity.fingerprint,
+      signingPublicKeyJwk: signing.publicKeyJwk }));
   } catch (error) {
     // A 409 means the server may already have committed a previous attempt.
     // A transport error may also mean the response was lost after commit.
     const existing = await reconcileRegisteredDevice({
       accessToken, deviceId, fingerprint: identity.fingerprint
     });
-    if (existing) return { deviceId, fingerprint: identity.fingerprint,
-      status: existing.status, alreadyRegistered: true };
+    if (existing) {
+      if (existing.status === 'trusted' && !existing.signing_fingerprint)
+        await bindE2EEDeviceSigningKey({ accessToken, deviceId });
+      return { deviceId, fingerprint: identity.fingerprint,
+        status: existing.status, alreadyRegistered: true };
+    }
     throw error;
   }
   const proof = await createDeviceProofOfPossession({ privateKey: identity.privateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: signing.privateKey,
+    publicKeyJwk: signing.publicKeyJwk, challenge });
   try {
     const result = await request(accessToken, { action: 'verify', proofs: [proof], label: identity.label });
     return { ...result, deviceId, fingerprint: identity.fingerprint };
@@ -76,15 +87,63 @@ export async function registerE2EEDevice({ accessToken, deviceId, label = 'This 
     const existing = await reconcileRegisteredDevice({
       accessToken, deviceId, fingerprint: identity.fingerprint
     });
-    if (existing) return { deviceId, fingerprint: identity.fingerprint,
-      status: existing.status, alreadyRegistered: true };
+    if (existing) {
+      if (existing.status === 'trusted' && !existing.signing_fingerprint)
+        await bindE2EEDeviceSigningKey({ accessToken, deviceId });
+      return { deviceId, fingerprint: identity.fingerprint,
+        status: existing.status, alreadyRegistered: true };
+    }
     throw error;
   }
+}
+
+/** Bind a legacy trusted ECDH identity once, using its persisted ECDH key
+ * and a newly persisted non-extractable ECDSA signing key. */
+export async function bindE2EEDeviceSigningKey({ accessToken, deviceId }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  const ecdhPrivateKey = await trustedPrivateKey(deviceId);
+  const signing = await ensureDeviceSigningIdentity(deviceId);
+  const { devices } = await listE2EEDevices({ accessToken });
+  const current = devices?.find(item => item.device_id === deviceId && item.status === 'trusted');
+  if (!current) throw new Error('A trusted device is required for one-time signing binding');
+  if (current.signing_fingerprint) {
+    if (current.signing_fingerprint !== signing.fingerprint)
+      throw new Error('Server and browser signing identities differ; refusing key replacement');
+    return { deviceId, status: 'already_bound' };
+  }
+  const { challenge } = await request(accessToken, { action: 'challenge', operation: 'bind-signing',
+    deviceId, signingPublicKeyJwk: signing.publicKeyJwk });
+  const proof = await createDeviceProofOfPossession({ privateKey: ecdhPrivateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: signing.privateKey,
+    publicKeyJwk: signing.publicKeyJwk, challenge });
+  return request(accessToken, { action: 'verify', proofs: [proof] });
 }
 
 export async function listE2EEDevices({ accessToken }) {
   return request(accessToken, { action: 'list' });
 }
+/** Resolve every trusted sender and recipient device from the server-authorized
+ * private 1:1 conversation. The server derives the peer from the conversation
+ * row; callers cannot select an arbitrary account ID. */
+/** Record the signed-in participant's explicit opt-in. Encryption activates
+ * only after both conversation participants have consented and each has a
+ * trusted device. A false result means the other participant has not opted in. */
+export async function consentToPrivateConversationE2EE({ accessToken, conversationId }) {
+  assertSession(accessToken);
+  if (typeof conversationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId))
+    throw new TypeError('A valid private conversation ID is required');
+  return request(accessToken, { action: 'consent-conversation', conversationId });
+}
+
+export async function listConversationE2EEDevices({ accessToken, conversationId }) {
+  assertSession(accessToken);
+  if (typeof conversationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId))
+    throw new TypeError('A valid private conversation ID is required');
+  return request(accessToken, { action: 'conversation-devices', conversationId });
+}
+
 export async function listE2EEDeviceAudit({ accessToken }) {
   return request(accessToken, { action: 'audit' });
 }
@@ -92,9 +151,14 @@ export async function listE2EEDeviceAudit({ accessToken }) {
 async function trustedAction({ accessToken, deviceId, targetDeviceId, operation }) {
   assertSession(accessToken); assertDeviceId(deviceId); assertDeviceId(targetDeviceId);
   const privateKey = await trustedPrivateKey(deviceId);
+  const signing = await loadDeviceSigningIdentity(deviceId);
+  if (!signing) throw new Error('This device has not completed its E2EE signing-key binding');
   const { challenge } = await request(accessToken, { action: 'challenge', operation,
     deviceId, targetDeviceId });
-  return prove(accessToken, challenge, privateKey);
+  const proof = await createDeviceProofOfPossession({ privateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: signing.privateKey,
+    publicKeyJwk: signing.publicKeyJwk, challenge });
+  return request(accessToken, { action: 'verify', proofs: [proof] });
 }
 export async function approveE2EEDevice(args) {
   return trustedAction({ ...args, operation: 'approve' });
@@ -109,24 +173,42 @@ export async function revokeE2EEDevice(args) {
 export async function rotateE2EEDeviceKey({ accessToken, deviceId }) {
   assertSession(accessToken); assertDeviceId(deviceId);
   const oldPrivateKey = await trustedPrivateKey(deviceId);
+  const oldSigning = await loadDeviceSigningIdentity(deviceId);
+  if (!oldSigning) throw new Error('This device has not completed its E2EE signing-key binding');
   const temporaryId = deviceId + '_next';
-  if (temporaryId.length > 128) throw new Error('Device ID is too long for safe key rotation');
+  if (temporaryId.length > 128 || (deviceId + '_sign_next').length > 128)
+    throw new Error('Device ID is too long for safe dual-key rotation');
   const replacement = await generateDeviceKeyPair();
+  const replacementSigning = await generateDeviceSigningKeyPair();
   const newFingerprint = await fingerprintDevicePublicKey(replacement.publicKeyJwk);
-  await saveDevicePrivateKey(temporaryId, replacement.privateKey);
+  try {
+    await saveDevicePrivateKey(temporaryId, replacement.privateKey);
+    await saveTemporaryDeviceSigningIdentity(deviceId, replacementSigning);
+  } catch (error) {
+    await deleteDevicePrivateKey(temporaryId).catch(() => {});
+    await deleteTemporaryDeviceSigningIdentity(deviceId).catch(() => {});
+    throw error;
+  }
   let verificationAttempted = false;
   try {
     const { challenges } = await request(accessToken, { action: 'challenge', operation: 'rotate',
-      deviceId, newPublicKeyJwk: replacement.publicKeyJwk, newFingerprint });
+      deviceId, newPublicKeyJwk: replacement.publicKeyJwk, newFingerprint,
+      newSigningPublicKeyJwk: replacementSigning.publicKeyJwk });
     if (!Array.isArray(challenges) || challenges.length !== 2)
       throw new Error('Device rotation challenge is incomplete');
     const oldProof = await createDeviceProofOfPossession({ privateKey: oldPrivateKey, challenge: challenges[0] });
     const newProof = await createDeviceProofOfPossession({ privateKey: replacement.privateKey, challenge: challenges[1] });
+    oldProof.signingProof = await createDeviceSigningProof({ privateKey: oldSigning.privateKey,
+      publicKeyJwk: oldSigning.publicKeyJwk, challenge: challenges[0] });
+    newProof.signingProof = await createDeviceSigningProof({ privateKey: replacementSigning.privateKey,
+      publicKeyJwk: replacementSigning.publicKeyJwk, challenge: challenges[1] });
     verificationAttempted = true;
     const result = await request(accessToken, { action: 'verify', proofs: [oldProof, newProof] });
     try {
       await replaceDevicePrivateKey(deviceId, replacement.privateKey);
+      await replaceDeviceSigningIdentity(deviceId, replacementSigning);
       await deleteDevicePrivateKey(temporaryId);
+      await deleteTemporaryDeviceSigningIdentity(deviceId);
     } catch {
       // The server has rotated the public key. Preserve the new private key in
       // its temporary slot so recovery is possible; never erase it on this path.
@@ -153,8 +235,13 @@ export async function recoverE2EEDeviceKeyRotation({ accessToken, deviceId, expe
   if (!current || current.fingerprint !== expectedFingerprint)
     throw new Error('The server has not confirmed this replacement key');
   const replacement = await loadDevicePrivateKey(temporaryId);
-  if (!replacement) throw new Error('Temporary replacement key is unavailable');
+  const replacementSigning = await loadTemporaryDeviceSigningIdentity(deviceId);
+  if (!replacement || !replacementSigning) throw new Error('Temporary replacement key pair is unavailable');
+  if (current.signing_fingerprint !== replacementSigning.fingerprint)
+    throw new Error('The server signing-key fingerprint does not match the temporary replacement key; refusing recovery');
   await replaceDevicePrivateKey(deviceId, replacement);
+  await replaceDeviceSigningIdentity(deviceId, replacementSigning);
   await deleteDevicePrivateKey(temporaryId);
+  await deleteTemporaryDeviceSigningIdentity(deviceId);
   return { deviceId, fingerprint: expectedFingerprint, recovered: true };
 }

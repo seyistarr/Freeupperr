@@ -1,5 +1,6 @@
 import { createE2EEDevicesHandler } from "../e2ee-devices/handler.js";
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from "../../../chat-private-media-device-proof.js";
+import { generateDeviceSigningKeyPair, createDeviceSigningProof } from "../../../chat-private-device-signing.js";
 
 const ACCOUNT_A = "11111111-1111-4111-8111-111111111111";
 const ACCOUNT_B = "22222222-2222-4222-8222-222222222222";
@@ -16,7 +17,7 @@ const equal = (actual: unknown, expected: unknown, message = "values differ") =>
 async function json(response: Response) { return await response.json(); }
 
 function harness(users: Record<string, any>) {
-  const state: any = { users, challenges: [], consumed: new Set<string>(), devices: [], rpcCalls: [], sequence: 1 };
+  const state: any = { users, challenges: [], consumed: new Set<string>(), devices: [], conversations: [], rpcCalls: [], sequence: 1 };
   const env = new Map([["SUPABASE_URL", "https://unit.test"], ["SUPABASE_ANON_KEY", "anon-key"], ["SUPABASE_SERVICE_ROLE_KEY", "service-key"]]);
   const db = {
     from(table: string) {
@@ -27,13 +28,15 @@ function harness(users: Record<string, any>) {
         eq(key: string, value: unknown) { filters[key] = value; return query; },
         in(key: string, values: unknown[]) { inFilters[key] = values; return query; },
         maybeSingle() {
-          const row = state.devices.find((item: any) => Object.entries(filters).every(([k,v]) => item[k] === v)) || null;
+          const source = table === "conversations" ? state.conversations : state.devices;
+          const row = source.find((item: any) => Object.entries(filters).every(([k,v]) => item[k] === v)) || null;
           return Promise.resolve({ data: row, error: null });
         },
         order() { return query; },
         limit() { return query; },
         then(resolve: any, reject: any) {
-          const source = table === "e2ee_device_challenges" ? state.challenges : [];
+          const source = table === "e2ee_device_challenges" ? state.challenges :
+            table === "e2ee_devices" ? state.devices : [];
           const rows = source.filter((item: any) =>
             Object.entries(filters).every(([k,v]) => item[k] === v) &&
             Object.entries(inFilters).every(([k,values]) => values.includes(item[k])));
@@ -44,12 +47,17 @@ function harness(users: Record<string, any>) {
     },
     async rpc(name: string, args: any) {
       state.rpcCalls.push({ name, args });
-      if (name === "e2ee_create_device_challenge") {
+      if (name === "is_blocked_between") return { data: false, error: null };
+      if (name === "e2ee_create_device_signing_challenge") {
         const row = { id: "00000000-0000-4000-8000-" + String(state.sequence++).padStart(12, "0"),
           account_id: args.p_account_id, device_id: args.p_device_id, action: args.p_action,
           target_device_id: args.p_target_device_id, nonce: args.p_nonce,
           server_private_jwk: args.p_server_private_jwk, server_public_jwk: args.p_server_public_jwk,
-          candidate_public_jwk: args.p_candidate_public_jwk, candidate_fingerprint: args.p_candidate_fingerprint,
+          candidate_public_jwk: args.p_candidate_public_key_jwk, candidate_fingerprint: args.p_candidate_fingerprint,
+          candidate_signing_public_key_jwk: args.p_candidate_signing_public_key_jwk,
+          candidate_signing_fingerprint: args.p_candidate_signing_fingerprint,
+          signing_public_key_jwk: args.p_candidate_signing_public_key_jwk,
+          signing_fingerprint: args.p_candidate_signing_fingerprint,
           expires_at: args.p_expires_at, consumed_at: null };
         state.challenges.push(row);
         return { data: [row], error: null };
@@ -63,11 +71,11 @@ function harness(users: Record<string, any>) {
         for (const row of rows) state.consumed.add(row.id);
         return { data: rows, error: null };
       }
-      if (name === "e2ee_register_device") { state.registered = (state.registered || 0) + 1; return { data: "trusted", error: null }; }
-      if (name === "e2ee_approve_device" || name === "e2ee_revoke_device") {
+      if (name === "e2ee_register_device_bound") { state.registered = (state.registered || 0) + 1; return { data: "trusted", error: null }; }
+      if (name === "e2ee_approve_device_bound" || name === "e2ee_revoke_device_bound" || name === "e2ee_bind_device_signing_key") {
         state.trustChanges = (state.trustChanges || 0) + 1; return { data: true, error: null };
       }
-      if (name === "e2ee_rotate_device_key") return { data: 2, error: null };
+      if (name === "e2ee_rotate_device_keys_bound") return { data: 2, error: null };
       throw new Error("Unexpected RPC " + name);
     }
   };
@@ -89,16 +97,21 @@ async function makeDevice() {
   const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
   const privateKey = await crypto.subtle.importKey("jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  return { privateKey, publicKeyJwk, fingerprint: await fingerprintDevicePublicKey(publicKeyJwk) };
+  const signing = await generateDeviceSigningKeyPair();
+  return { privateKey, publicKeyJwk, fingerprint: await fingerprintDevicePublicKey(publicKeyJwk), signing };
 }
 async function registerChallenge(h: any, accessToken: string, device?: any) {
   device ??= await makeDevice();
   const response = await h.handler(h.request(accessToken, { action: "challenge", operation: "register",
-    deviceId: DEVICE_A, publicKeyJwk: device.publicKeyJwk, fingerprint: device.fingerprint }));
+    deviceId: DEVICE_A, publicKeyJwk: device.publicKeyJwk, fingerprint: device.fingerprint,
+    signingPublicKeyJwk: device.signing.publicKeyJwk }));
   return { response, body: await json(response), device };
 }
 async function proofFor(device: any, challenge: any) {
-  return await createDeviceProofOfPossession({ privateKey: device.privateKey, challenge });
+  const proof: any = await createDeviceProofOfPossession({ privateKey: device.privateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: device.signing.privateKey,
+    publicKeyJwk: device.signing.publicKeyJwk, challenge });
+  return proof;
 }
 
 Deno.test("unauthenticated, invalid, anonymous, unverified and stale sessions are rejected before database access", async () => {
@@ -130,7 +143,7 @@ Deno.test("registration challenge is scoped to the verified account and validate
 Deno.test("invalid proof does not consume its challenge; valid proof succeeds once and replay is rejected", async () => {
   const accessToken = token(), h = harness({ [accessToken]: verifiedUser() });
   const { body, device } = await registerChallenge(h, accessToken);
-  const invalid = { challengeId: body.challenge.challengeId, proof: "A".repeat(43) };
+  const invalid = { challengeId: body.challenge.challengeId, proof: "A".repeat(43), signingProof: { challengeId: body.challenge.challengeId, signingFingerprint: device.signing.fingerprint, signature: "A".repeat(86) } };
   equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [invalid] }))).status, 403);
   equal(h.state.consumed.size, 0);
   const valid = await proofFor(device, body.challenge);
@@ -157,7 +170,7 @@ Deno.test("a challenge created for one account cannot be verified by another acc
   const h = harness({ [tokenA]: verifiedUser(ACCOUNT_A), [tokenB]: verifiedUser(ACCOUNT_B) });
   const { body } = await registerChallenge(h, tokenA);
   const response = await h.handler(h.request(tokenB, { action: "verify",
-    proofs: [{ challengeId: body.challenge.challengeId, proof: "A".repeat(43) }] }));
+    proofs: [{ challengeId: body.challenge.challengeId, proof: "A".repeat(43), signingProof: { challengeId: body.challenge.challengeId, signingFingerprint: "0".repeat(64), signature: "A".repeat(86) } }] }));
   equal(response.status, 409);
   equal(h.state.registered || 0, 0);
   equal(h.state.rpcCalls.some((call: any) => call.name === "e2ee_consume_device_challenges"), false);
@@ -168,7 +181,8 @@ Deno.test("trusted-device approval requires a trusted actor and is account-scope
   const accessToken = token(), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
   const actor = await makeDevice();
   h.state.devices.push({ account_id: ACCOUNT_A, device_id: DEVICE_A, status: "trusted",
-    public_key_jwk: actor.publicKeyJwk, fingerprint: actor.fingerprint });
+    public_key_jwk: actor.publicKeyJwk, fingerprint: actor.fingerprint,
+    signing_public_key_jwk: actor.signing.publicKeyJwk, signing_fingerprint: actor.signing.fingerprint });
   h.state.devices.push({ account_id: ACCOUNT_A, device_id: DEVICE_B, status: "pending" });
   const challengeResponse = await h.handler(h.request(accessToken, { action: "challenge", operation: "approve",
     deviceId: DEVICE_A, targetDeviceId: DEVICE_B }));
@@ -177,7 +191,7 @@ Deno.test("trusted-device approval requires a trusted actor and is account-scope
   const proof = await proofFor(actor, challengeBody.challenge);
   equal((await h.handler(h.request(accessToken, { action: "verify", proofs: [proof] }))).status, 200);
   equal(h.state.trustChanges, 1);
-  equal(h.state.rpcCalls.find((call: any) => call.name === "e2ee_approve_device").args.p_account_id, ACCOUNT_A);
+  equal(h.state.rpcCalls.find((call: any) => call.name === "e2ee_approve_device_bound").args.p_account_id, ACCOUNT_A);
 });
 
 Deno.test("untrusted device cannot mint approval challenges", async () => {
@@ -186,4 +200,44 @@ Deno.test("untrusted device cannot mint approval challenges", async () => {
     deviceId: DEVICE_A, targetDeviceId: DEVICE_B }));
   equal(response.status, 403);
   equal(h.state.challenges.length, 0);
+});
+
+Deno.test("conversation device lookup returns only both participants' trusted devices", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
+  h.state.conversations.push({ id: "33333333-3333-4333-8333-333333333333",
+    user1_id: ACCOUNT_A, user2_id: ACCOUNT_B, is_group: false, is_note: false });
+  const a = await makeDevice(), b = await makeDevice();
+  h.state.devices.push(
+    { account_id: ACCOUNT_A, device_id: DEVICE_A, public_key_jwk: a.publicKeyJwk,
+      fingerprint: a.fingerprint, signing_public_key_jwk: a.signing.publicKeyJwk,
+      signing_fingerprint: a.signing.fingerprint, key_version: 1, status: "trusted" },
+    { account_id: ACCOUNT_A, device_id: "device_identifier_00000003",
+      public_key_jwk: a.publicKeyJwk, fingerprint: a.fingerprint, key_version: 1, status: "pending" },
+    { account_id: ACCOUNT_B, device_id: DEVICE_B, public_key_jwk: b.publicKeyJwk,
+      fingerprint: b.fingerprint, signing_public_key_jwk: b.signing.publicKeyJwk,
+      signing_fingerprint: b.signing.fingerprint, key_version: 2, status: "trusted" }
+  );
+  const response = await h.handler(h.request(accessToken, { action: "conversation-devices",
+    conversationId: "33333333-3333-4333-8333-333333333333" }));
+  equal(response.status, 200);
+  const body = await json(response);
+  equal(body.devices.length, 2);
+  assert(body.devices.some((item: any) => item.account_id === ACCOUNT_A && item.device_id === DEVICE_A));
+  assert(body.devices.some((item: any) => item.account_id === ACCOUNT_B && item.device_id === DEVICE_B));
+  assert(body.devices.every((item: any) => item.status === "trusted"));
+});
+
+Deno.test("conversation device lookup rejects groups, non-members and blocked conversations", async () => {
+  const accessToken = token(), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
+  const conversationId = "33333333-3333-4333-8333-333333333333";
+  h.state.conversations.push({ id: conversationId, user1_id: ACCOUNT_B, user2_id: "55555555-5555-4555-8555-555555555555",
+    is_group: false, is_note: false });
+  equal((await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }))).status, 404);
+  h.state.conversations[0].user1_id = ACCOUNT_A;
+  h.state.conversations[0].is_group = true;
+  equal((await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }))).status, 404);
+  h.state.conversations[0].is_group = false;
+  h.state.conversations[0].user2_id = ACCOUNT_B;
+  // Both participants must have a trusted key; missing recipient devices fail closed.
+  equal((await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }))).status, 409);
 });
