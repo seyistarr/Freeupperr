@@ -9,15 +9,16 @@ import { registerE2EEDevice, listConversationE2EEDevices } from './chat-private-
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const DEVICE_KEY = 'freeupper.e2ee.device-id.v1';
+const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
 const directories = new Map();
-let identityPromise;
+const identityPromises = new Map();
 
-function deviceId() {
-  let id = localStorage.getItem(DEVICE_KEY);
+function deviceId(userId) {
+  const key = DEVICE_KEY + userId;
+  let id = localStorage.getItem(key);
   if (!id) {
     id = crypto.randomUUID().replaceAll('-', '');
-    localStorage.setItem(DEVICE_KEY, id);
+    localStorage.setItem(key, id);
   }
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(id)) throw new Error('Invalid local E2EE device identity');
   return id;
@@ -30,9 +31,9 @@ async function sessionFor(sb, expectedUserId) {
   return data.session;
 }
 async function localIdentity(sb, userId) {
-  if (!identityPromise) identityPromise = (async () => {
+  if (!identityPromises.has(userId)) identityPromises.set(userId, (async () => {
     const session = await sessionFor(sb, userId);
-    const id = deviceId();
+    const id = deviceId(userId);
     const registration = await registerE2EEDevice({
       accessToken: session.access_token, deviceId: id, label: 'This device'
     });
@@ -44,8 +45,8 @@ async function localIdentity(sb, userId) {
     if (!privateKey || !signing?.privateKey || !signing?.publicKeyJwk)
       throw new Error('Trusted device private keys are unavailable');
     return { id, privateKey, signing, userId };
-  })().catch(error => { identityPromise = null; throw error; });
-  const result = await identityPromise;
+  })().catch(error => { identityPromises.delete(userId); throw error; }));
+  const result = await identityPromises.get(userId);
   if (result.userId !== userId) throw new Error('Local E2EE identity belongs to another account');
   return result;
 }
