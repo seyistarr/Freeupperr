@@ -2078,9 +2078,18 @@
 
             if (error) throw error;
             if (convId !== selectedConversationId || session !== activitySession) return;
+            const convForPrivacy = conversations.find(item => item.id === convId);
+            let loadedRows = data || [];
+            if (convForPrivacy?.e2ee_enabled === true) {
+                const security = await privateTextApi();
+                loadedRows = await security.decrypt({
+                    sb, userId: currentUserId, conversationId: convId, rows: loadedRows
+                });
+            }
+            if (convId !== selectedConversationId || session !== activitySession) return;
             const local = [...new Map([...messages.filter(m => String(m.id).startsWith('temp-') && m.conversation_id === convId),
                 ...[...pendingUploads.values()].filter(m => m.conversation_id === convId)].map(m => [m.id, m])).values()];
-            messages = (data || []).filter(m => !(m.deleted_for || []).includes(currentUserId) &&
+            messages = loadedRows.filter(m => !(m.deleted_for || []).includes(currentUserId) &&
                 (m.expires_at === null || new Date(m.expires_at) > new Date()));
             messages.push(...local);
             await loadMyPollVotes(messages);
@@ -3620,8 +3629,16 @@
             const id = editingMessageId;
             editingMessageId = null;
             try {
-                const { error } = await sb.from('messages').update({ text: text, edited_at: new Date()
-                        .toISOString() }).eq('id', id);
+                let editPayload = { text: text, edited_at: new Date().toISOString() };
+                if (isPrivateTextConversation(convId)) {
+                    const security = await privateTextApi();
+                    const encrypted = await security.encrypt({
+                        sb, userId: currentUserId, conversationId: convId,
+                        messageId: id, plaintext: text
+                    });
+                    editPayload = { text: null, ...encrypted, edited_at: editPayload.edited_at };
+                }
+                const { error } = await sb.from('messages').update(editPayload).eq('id', id);
                 if (error) throw error;
                 input.value = '';
                 input.dispatchEvent(new Event('input'));
@@ -3659,7 +3676,14 @@
             return;
         }
         if (convId === selectedConversationId && (isBlockedConversation || !canSendMessages)) return;
-        const payload = {
+        const privateText = isPrivateTextConversation(convId);
+        if (privateText && (type !== 'text' || mediaUrl || pollData || mediaUrls || voiceDurationSecs || mediaMeta)) {
+            showToast('Only text messages are currently supported in encrypted chats', 'o');
+            return;
+        }
+        const tempId = privateText ? privateTextMessageId() :
+            'temp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+        let payload = {
             conversation_id: convId,
             sender_id: currentUserId,
             text: text || '',
@@ -3671,8 +3695,23 @@
             voice_duration: voiceDurationSecs || null,
             ...(mediaMeta ? { metadata: mediaMeta } : {}),
         };
-        const tempId = 'temp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
-        const tempMsg = { ...payload, id: tempId, created_at: new Date().toISOString() };
+        if (privateText) {
+            try {
+                const security = await privateTextApi();
+                const encrypted = await security.encrypt({
+                    sb, userId: currentUserId, conversationId: convId,
+                    messageId: tempId, plaintext: text || ''
+                });
+                payload = { ...payload, text: null, reply_to: null, poll_data: null,
+                    media_url: null, media_urls: null, voice_duration: null, metadata: {},
+                    ...encrypted };
+            } catch (securityError) {
+                showToast('Encrypted message not sent: ' + (securityError.message || 'device security unavailable'), 'r');
+                return;
+            }
+        }
+        const tempMsg = { ...payload, text: privateText ? text : payload.text,
+            id: tempId, created_at: new Date().toISOString() };
         if (selectedConversationId === convId) {
             messages.push(tempMsg); renderMessages(); scrollToBottom();
         }
@@ -3723,11 +3762,32 @@
                 if (isOpenConv) {
                     if (newMsg.sender_id !== currentUserId) clearActivityFor(newMsg.sender_id);
                     if (!messages.some(m => m.id === newMsg.id)) {
-                        messages.push(newMsg);
-                        renderMessages();
-                        scrollToBottom();
-                        if (newMsg.sender_id !== currentUserId) markVisibleMessagesRead(
-                        selectedConversationId);
+                        if (isPrivateTextConversation(newMsg.conversation_id) && newMsg.encryption_version === 1) {
+                            void (async () => {
+                                try {
+                                    const security = await privateTextApi();
+                                    const [decoded] = await security.decrypt({
+                                        sb, userId: currentUserId, conversationId: newMsg.conversation_id,
+                                        rows: [newMsg]
+                                    });
+                                    if (selectedConversationId !== newMsg.conversation_id) return;
+                                    if (!messages.some(m => m.id === decoded.id)) messages.push(decoded);
+                                    renderMessages(); scrollToBottom();
+                                    if (decoded.sender_id !== currentUserId) markVisibleMessagesRead(selectedConversationId);
+                                } catch (error) {
+                                    console.error('Private message decryption failed closed:', error);
+                                }
+                            })();
+                        } else if (!isPrivateTextConversation(newMsg.conversation_id)) {
+                            messages.push(newMsg);
+                            renderMessages();
+                            scrollToBottom();
+                            if (newMsg.sender_id !== currentUserId) markVisibleMessagesRead(selectedConversationId);
+                        } else {
+                            // Never display or notify plaintext in an E2EE conversation.
+                            messages.push({ ...newMsg, text: '', decryption_error: true });
+                            renderMessages();
+                        }
                     }
                 } else if (newMsg.sender_id !== currentUserId) {
                     notifyIncomingMessage(newMsg);
