@@ -3723,11 +3723,18 @@
                     '');
                 throw error;
             }
+            let savedMessage = data;
+            if (privateText) {
+                const security = await privateTextApi();
+                [savedMessage] = await security.decrypt({
+                    sb, userId: currentUserId, conversationId: convId, rows: [data]
+                });
+            }
             if (selectedConversationId !== convId) return;
             const idx = messages.findIndex(m => m.id === tempId);
             if (idx !== -1) {
                 if (messages.some(m => m.id === data.id)) messages.splice(idx, 1);
-                else messages[idx] = data;
+                else messages[idx] = savedMessage;
             }
             renderMessages();
         } catch (err) {
@@ -3798,9 +3805,29 @@
             .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
                 const updated = payload.new;
                 if (updated.conversation_id === selectedConversationId) {
-                    const idx = messages.findIndex(m => m.id === updated.id);
-                    if (idx !== -1) { messages[idx] = { ...messages[idx], ...updated };
-                        renderMessages(); }
+                    if (isPrivateTextConversation(updated.conversation_id) && updated.encryption_version === 1) {
+                        void (async () => {
+                            try {
+                                const security = await privateTextApi();
+                                const [decoded] = await security.decrypt({
+                                    sb, userId: currentUserId, conversationId: updated.conversation_id,
+                                    rows: [updated]
+                                });
+                                if (selectedConversationId !== updated.conversation_id) return;
+                                const idx = messages.findIndex(m => m.id === decoded.id);
+                                if (idx !== -1) messages[idx] = decoded;
+                                renderMessages();
+                            } catch (error) {
+                                console.error('Private message edit decryption failed:', error);
+                            }
+                        })();
+                    } else if (!isPrivateTextConversation(updated.conversation_id)) {
+                        const idx = messages.findIndex(m => m.id === updated.id);
+                        if (idx !== -1) { messages[idx] = { ...messages[idx], ...updated }; renderMessages(); }
+                    } else {
+                        const idx = messages.findIndex(m => m.id === updated.id);
+                        if (idx !== -1) { messages[idx] = { ...messages[idx], text: '', decryption_error: true }; renderMessages(); }
+                    }
                 }
             })
             .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, (payload) => {
