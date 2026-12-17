@@ -3789,7 +3789,7 @@
                     sb, userId: currentUserId, conversationId: convId,
                     messageId: tempId, plaintext: text || ''
                 });
-                payload = { ...payload, text: null, reply_to: null, poll_data: null,
+                payload = { ...payload, id: tempId, text: null, reply_to: null, poll_data: null,
                     media_url: null, media_urls: null, voice_duration: null, metadata: {},
                     ...encrypted };
             } catch (securityError) {
