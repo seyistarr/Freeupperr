@@ -92,7 +92,12 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
   };
 }
 export async function decryptPrivateChatMessages({ sb, userId, conversationId, rows }) {
-  if (!Array.isArray(rows) || !rows.some(row => row?.encryption_version === 1)) return rows || [];
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  if (!rows.some(row => row?.encryption_version === 1)) {
+    // Pre-activation history may contain plaintext. Once the conversation is
+    // encrypted, never reveal those legacy rows in its encrypted view.
+    return rows.map(row => ({ ...row, text: '', decryption_error: true }));
+  }
   const identity = await localIdentity(sb, userId);
   const devices = await directoryFor(sb, userId, conversationId);
   const output = [];
