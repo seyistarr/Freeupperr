@@ -192,7 +192,8 @@ test('the existing chat INSERT callback passes incoming and own messages through
   const chat = readFileSync('chat.js', 'utf8');
   const handler = chat.slice(chat.indexOf('    function subscribeToMessages() {'), chat.indexOf('    async function notifyIncomingMessage'));
   Object.assign(f.sandbox, { sb: f.sandbox.window.sb, messageSubscription: null, currentUserId: 'alice',
-    selectedConversationId: 'c1', messages: [], renderMessages() {}, scrollToBottom() {}, markVisibleMessagesRead() {},
+    selectedConversationId: 'c1', messages: [], isPrivateTextConversation: () => false,
+    renderMessages() {}, scrollToBottom() {}, markVisibleMessagesRead() {},
     loadConversations() {}, notifyIncomingMessage() {}, clearActivityFor() {} });
   vm.runInContext(handler + '\nsubscribeToMessages();', f.sandbox);
   assert.equal(f.channels.length, 1);
