@@ -8,7 +8,14 @@ const DEVICE_A = "device_identifier_00000001";
 const DEVICE_B = "device_identifier_00000002";
 const now = () => Math.floor(Date.now() / 1000);
 const b64url = (value: string) => btoa(value).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-const token = (authTime = now()) => "header." + b64url(JSON.stringify({ auth_time: authTime, nonce: crypto.randomUUID() })) + ".signature";
+const tokenSessions = new Map<string, { userId: string; createdAt: number }>();
+const token = (authTime = now(), userId = ACCOUNT_A) => {
+  const sessionId = crypto.randomUUID();
+  tokenSessions.set(sessionId, { userId, createdAt: authTime });
+  return "header." + b64url(JSON.stringify({
+    sub: userId, session_id: sessionId, auth_time: authTime, nonce: crypto.randomUUID()
+  })) + ".signature";
+};
 const verifiedUser = (id = ACCOUNT_A) => ({ id, is_anonymous: false, email_confirmed_at: new Date().toISOString() });
 const assert = (condition: unknown, message = "assertion failed") => { if (!condition) throw new Error(message); };
 const equal = (actual: unknown, expected: unknown, message = "values differ") => {
@@ -47,6 +54,12 @@ function harness(users: Record<string, any>) {
     },
     async rpc(name: string, args: any) {
       state.rpcCalls.push({ name, args });
+      if (name === "e2ee_is_recent_auth_session") {
+        const session = tokenSessions.get(args.p_session_id);
+        const current = now();
+        return { data: !!session && session.userId === args.p_user_id &&
+          session.createdAt >= current - args.p_max_age_seconds && session.createdAt <= current + 30, error: null };
+      }
       if (name === "is_blocked_between") return { data: false, error: null };
       if (name === "e2ee_create_device_signing_challenge") {
         const row = { id: "00000000-0000-4000-8000-" + String(state.sequence++).padStart(12, "0"),
@@ -125,7 +138,7 @@ Deno.test("unauthenticated, invalid, anonymous, unverified and stale sessions ar
   equal((await h.handler(h.request(unverified, { action: "list" }))).status, 403);
   equal((await h.handler(h.request(stale, { action: "list" }))).status, 401);
   equal((await h.handler(h.request(future, { action: "list" }))).status, 401);
-  equal(h.state.rpcCalls.length, 0);
+  equal(h.state.rpcCalls.filter((call: any) => call.name === "e2ee_is_recent_auth_session").length, 2);
 });
 
 Deno.test("registration challenge is scoped to the verified account and validates public-key fingerprint", async () => {
@@ -166,7 +179,7 @@ Deno.test("two simultaneous requests cannot register the same device from one ch
 });
 
 Deno.test("a challenge created for one account cannot be verified by another account", async () => {
-  const tokenA = token(), tokenB = token();
+  const tokenA = token(now(), ACCOUNT_A), tokenB = token(now(), ACCOUNT_B);
   const h = harness({ [tokenA]: verifiedUser(ACCOUNT_A), [tokenB]: verifiedUser(ACCOUNT_B) });
   const { body } = await registerChallenge(h, tokenA);
   const response = await h.handler(h.request(tokenB, { action: "verify",
