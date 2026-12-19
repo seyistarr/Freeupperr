@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { encryptPrivateText, decryptPrivateText } from '../chat-private-text-crypto.js';
+import { generatePrivateTextSigningKeyPair, signPrivateTextPayload,
+  verifyPrivateTextPayload } from '../chat-private-text-signatures.js';
 
 if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
 
@@ -77,4 +79,18 @@ test('untrusted, duplicate, incomplete and oversized device sets are rejected', 
   await assert.rejects(() => encryptPrivateText('no downgrade', context, [sender, { ...recipient, status: 'pending' }]));
   await assert.rejects(() => encryptPrivateText('duplicate', context, [sender, recipient, recipient]));
   await assert.rejects(() => encryptPrivateText('x'.repeat(65 * 1024), context, [sender, recipient]));
+});
+
+test('ECDSA signatures authenticate ciphertext, envelopes and message context', async () => {
+  const sender = await device(A, deviceId('signature_sender_01'));
+  const recipient = await device(B, deviceId('signature_recipient_01'));
+  const signing = await generatePrivateTextSigningKeyPair();
+  const payload = await encryptPrivateText('signed private text', context, [sender, recipient]);
+  const signature = await signPrivateTextPayload(payload, context, signing.privateKey);
+  assert.equal(await verifyPrivateTextPayload(payload, context, signature, signing.publicKeyJwk), true);
+  const tampered = { ...payload, ciphertext: payload.ciphertext.slice(0, -2) + 'AA' };
+  assert.equal(await verifyPrivateTextPayload(tampered, context, signature, signing.publicKeyJwk), false);
+  assert.equal(await verifyPrivateTextPayload(payload,
+    { ...context, messageId: '66666666-6666-4666-8666-666666666666' },
+    signature, signing.publicKeyJwk), false);
 });

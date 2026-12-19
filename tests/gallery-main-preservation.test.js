@@ -3,7 +3,8 @@ import test from 'node:test';import assert from 'node:assert/strict';import {rea
 const approved=JSON.parse(await readFile(new URL('./fixtures/gallery-main-baseline.json',import.meta.url),'utf8'));
 const sha=value=>createHash('sha256').update(value).digest('hex');
 test('approved authentication, identity, Chat, publishing and backend fingerprints remain intact',async()=>{
- // Only reviewed chat assets and CI compatibility updates supersede Gallery's original pins.
+ // The chat.js fingerprint is refreshed only for reviewed private-text E2EE fail-closed guards.
+ // Gallery's original pins remain immutable for every unrelated production surface.
  assert.deepEqual(Object.keys(approved.chatUpgrade.files).sort(),['.github/workflows/chat-ui-release-checks.yml','.github/workflows/cloudflare-tests.yml','chat.html','chat.js']);
  assert.match(approved.chatUpgrade.files['chat.js'],/^[a-f0-9]{64}$/,'reviewed chat.js fingerprint must be a full SHA-256');
  for(const [file,expected] of Object.entries(approved.files))assert.equal(sha(await readFile(file)),approved.chatUpgrade.files[file] || expected,file);

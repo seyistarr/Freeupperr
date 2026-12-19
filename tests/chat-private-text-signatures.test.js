@@ -35,10 +35,10 @@ test('ECDSA signature authenticates the complete encrypted payload and message c
   assert.equal(await verifyPrivateTextPayload(payload, context, signature, identity.publicKeyJwk), true);
   assert.equal(await verifyPrivateTextPayload(payload, { ...context, senderId: B },
     signature, identity.publicKeyJwk), false);
-  const changed = { ...payload, ciphertext: payload.ciphertext.slice(0, -1) + 'A' };
+  const changed = { ...payload, ciphertext: (payload.ciphertext[0] === 'A' ? 'B' : 'A') + payload.ciphertext.slice(1) };
   assert.equal(await verifyPrivateTextPayload(changed, context, signature, identity.publicKeyJwk), false);
   const changedEnvelope = { ...payload, keyEnvelopes: payload.keyEnvelopes.map((e, i) =>
-    i ? e : { ...e, wrappedKey: e.wrappedKey.slice(0, -1) + 'A' }) };
+    i ? e : { ...e, wrappedKey: (e.wrappedKey[0] === 'A' ? 'B' : 'A') + e.wrappedKey.slice(1) }) };
   assert.equal(await verifyPrivateTextPayload(changedEnvelope, context, signature, identity.publicKeyJwk), false);
 });
 

@@ -1,0 +1,153 @@
+/*
+ * FreeUpper 1:1 private-text integration boundary.
+ * No plaintext fallback: callers must use this module for every message in an
+ * e2ee_enabled conversation. Device identity and session are account-bound.
+ */
+import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js';
+import { signPrivateTextPayload, verifyPrivateTextPayload } from './chat-private-text-signatures.js';
+import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE } from './chat-private-media-device-client.js';
+import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
+const directories = new Map();
+const identityPromises = new Map();
+
+function deviceId(userId) {
+  const key = DEVICE_KEY + userId;
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = crypto.randomUUID().replaceAll('-', '');
+    localStorage.setItem(key, id);
+  }
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(id)) throw new Error('Invalid local E2EE device identity');
+  return id;
+}
+async function sessionFor(sb, expectedUserId) {
+  if (!sb?.auth?.getSession) throw new Error('Authenticated E2EE session unavailable');
+  const { data, error } = await sb.auth.getSession();
+  if (error || !data?.session?.access_token || data.session.user?.id !== expectedUserId)
+    throw new Error('Sign in again before using encrypted messaging');
+  return data.session;
+}
+async function localIdentity(sb, userId) {
+  if (!identityPromises.has(userId)) identityPromises.set(userId, (async () => {
+    const session = await sessionFor(sb, userId);
+    const id = deviceId(userId);
+    const registration = await registerE2EEDevice({
+      accessToken: session.access_token, deviceId: id, label: 'This device'
+    });
+    if (registration.status !== 'trusted' && registration.status !== 'already_registered' && !registration.alreadyRegistered)
+      throw new Error('This device is awaiting approval by an existing trusted device');
+    const [privateKey, signing] = await Promise.all([
+      loadDevicePrivateKey(id), loadDeviceSigningIdentity(id)
+    ]);
+    if (!privateKey || !signing?.privateKey || !signing?.publicKeyJwk)
+      throw new Error('Trusted device private keys are unavailable');
+    const signingBound = await bindE2EEDeviceSigningKey({
+      accessToken: session.access_token, deviceId: id
+    });
+    if (signingBound.status !== 'already_bound' && signingBound.status !== 'bound' && signingBound.status !== 'signing_bound')
+      throw new Error('Device signing key is not bound to the trusted ECDH identity');
+    return { id, privateKey, signing, userId };
+  })().catch(error => { identityPromises.delete(userId); throw error; }));
+  const result = await identityPromises.get(userId);
+  if (result.userId !== userId) throw new Error('Local E2EE identity belongs to another account');
+  return result;
+}
+async function directoryFor(sb, userId, conversationId) {
+  const session = await sessionFor(sb, userId);
+  const cached = directories.get(conversationId);
+  if (cached && cached.expiresAt > Date.now() && cached.userId === userId) return cached.devices;
+  const result = await listConversationE2EEDevices({
+    accessToken: session.access_token, conversationId
+  });
+  if (!Array.isArray(result.devices) || result.devices.length < 2)
+    throw new Error('Both participants need trusted devices');
+  directories.set(conversationId, {
+    userId, devices: result.devices, expiresAt: Date.now() + 30_000
+  });
+  return result.devices;
+}
+function contextFor(message) {
+  return {
+    conversationId: message.conversation_id,
+    messageId: message.id,
+    senderId: message.sender_id
+  };
+}
+export async function preparePrivateTextDevice({ sb, userId }) {
+  await localIdentity(sb, userId);
+  return { status: 'trusted' };
+}
+export async function consentPrivateChat({ sb, userId, conversationId }) {
+  await localIdentity(sb, userId);
+  const session = await sessionFor(sb, userId);
+  return consentToPrivateConversationE2EE({
+    accessToken: session.access_token, conversationId
+  });
+}
+export async function encryptPrivateChatText({ sb, userId, conversationId, messageId, plaintext }) {
+  if (![userId, conversationId, messageId].every(value => typeof value === 'string' && UUID.test(value)))
+    throw new TypeError('Invalid encrypted-message identity');
+  const [identity, devices] = await Promise.all([
+    localIdentity(sb, userId), directoryFor(sb, userId, conversationId)
+  ]);
+  const ownDevice = devices.find(item => item.account_id === userId &&
+    item.device_id === identity.id && item.status === 'trusted');
+  if (!ownDevice || ownDevice.signing_fingerprint !== identity.signing.fingerprint ||
+      ownDevice.signing_key_version !== identity.signing.keyVersion) {
+    throw new Error('This device signing identity is not trusted by the server; refresh device approval');
+  }
+  const context = { conversationId, messageId, senderId: userId };
+  const payload = await encryptPrivateText(plaintext, context, devices);
+  const signature = await signPrivateTextPayload(payload, context, identity.signing.privateKey);
+  return {
+    encryption_version: 1,
+    encrypted_payload: { ...payload, senderDeviceId: identity.id, signature }
+  };
+}
+export async function decryptPrivateChatMessages({ sb, userId, conversationId, rows }) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  if (!rows.some(row => row?.encryption_version === 1)) {
+    // Pre-activation history may contain plaintext. Once the conversation is
+    // encrypted, never reveal those legacy rows in its encrypted view.
+    return rows.map(row => ({ ...row, text: '', decryption_error: true }));
+  }
+  const identity = await localIdentity(sb, userId);
+  const devices = await directoryFor(sb, userId, conversationId);
+  const output = [];
+  for (const row of rows) {
+    if (row.encryption_version !== 1) {
+      // A mixed plaintext/encrypted history is a security violation.
+      output.push({ ...row, text: '', decryption_error: true });
+      continue;
+    }
+    try {
+      const payload = row.encrypted_payload;
+      const sender = devices.find(item => item.account_id === row.sender_id &&
+        item.device_id === payload?.senderDeviceId && item.status === 'trusted');
+      if (!sender?.signing_public_key_jwk || !sender.signing_fingerprint)
+        throw new Error('Authenticated sender signing key unavailable');
+      const context = contextFor(row);
+      const signedPayload = {
+        version: payload.version, algorithm: payload.algorithm, nonce: payload.nonce,
+        ciphertext: payload.ciphertext, keyEnvelopes: payload.keyEnvelopes
+      };
+      const valid = await verifyPrivateTextPayload(
+        signedPayload, context, payload.signature, sender.signing_public_key_jwk
+      );
+      if (!valid) throw new Error('Encrypted message signature verification failed');
+      const text = await decryptPrivateText(payload, context, {
+        accountId: userId, deviceId: identity.id,
+        keyVersion: devices.find(item => item.account_id === userId &&
+          item.device_id === identity.id)?.key_version,
+        privateKey: identity.privateKey
+      });
+      output.push({ ...row, text, decryption_error: false });
+    } catch {
+      output.push({ ...row, text: '', decryption_error: true });
+    }
+  }
+  return output;
+}
