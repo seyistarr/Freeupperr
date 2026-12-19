@@ -146,7 +146,8 @@ Deno.test("registration challenge is scoped to the verified account and validate
   const result = await registerChallenge(h, accessToken);
   equal(result.response.status, 200);
   equal(result.body.challenge.accountId, ACCOUNT_A);
-  equal(h.state.rpcCalls[0].args.p_account_id, ACCOUNT_A);
+  const challengeCall = h.state.rpcCalls.find((call: any) => call.name === "e2ee_create_device_signing_challenge");
+  equal(challengeCall.args.p_account_id, ACCOUNT_A);
   const bad = await h.handler(h.request(accessToken, { action: "challenge", operation: "register",
     deviceId: DEVICE_B, publicKeyJwk: result.device.publicKeyJwk, fingerprint: "0".repeat(64) }));
   equal(bad.status, 400);
