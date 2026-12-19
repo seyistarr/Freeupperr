@@ -24,7 +24,7 @@ SECURITY DEFINER
 SET search_path = ''
 AS $function$
 BEGIN
-  IF OLD.e2ee_enabled IS TRUE AND (
+  IF TG_OP = 'UPDATE' AND OLD.e2ee_enabled IS TRUE AND (
     NEW.user1_id IS DISTINCT FROM OLD.user1_id OR
     NEW.user2_id IS DISTINCT FROM OLD.user2_id OR
     NEW.is_group IS DISTINCT FROM OLD.is_group OR
@@ -33,7 +33,7 @@ BEGIN
     RAISE EXCEPTION 'An encrypted conversation cannot change participants or type'
       USING ERRCODE='42501';
   END IF;
-  IF OLD.e2ee_enabled IS TRUE AND NEW.e2ee_enabled IS NOT TRUE THEN
+  IF TG_OP = 'UPDATE' AND OLD.e2ee_enabled IS TRUE AND NEW.e2ee_enabled IS NOT TRUE THEN
     RAISE EXCEPTION 'Private messaging encryption cannot be disabled after activation'
       USING ERRCODE='42501';
   END IF;
@@ -44,7 +44,7 @@ BEGIN
     RAISE EXCEPTION 'End-to-end encryption is supported only for private 1:1 conversations'
       USING ERRCODE='22023';
   END IF;
-  IF OLD.e2ee_enabled IS DISTINCT FROM NEW.e2ee_enabled AND NEW.e2ee_enabled IS TRUE THEN
+  IF NEW.e2ee_enabled IS TRUE AND (TG_OP = 'INSERT' OR OLD.e2ee_enabled IS DISTINCT FROM NEW.e2ee_enabled) THEN
     IF NOT EXISTS (
       SELECT 1 FROM public.private_e2ee_rollout_allowlist a
       WHERE a.conversation_id=NEW.id AND a.enabled IS TRUE
@@ -123,5 +123,10 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.consent_to_private_conversation_e2ee(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.consent_to_private_conversation_e2ee(uuid) TO authenticated;
+
+DROP TRIGGER IF EXISTS guard_private_e2ee_conversation ON public.conversations;
+CREATE TRIGGER guard_private_e2ee_conversation
+BEFORE INSERT OR UPDATE OF e2ee_enabled,user1_id,user2_id,is_group,is_note ON public.conversations
+FOR EACH ROW EXECUTE FUNCTION public.guard_private_e2ee_conversation();
 
 COMMIT;
