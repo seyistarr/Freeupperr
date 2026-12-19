@@ -2696,6 +2696,9 @@
     }
 
     async function fetchLinkPreviewsForMessage(msg, msgEl) {
+        // Link previews make third-party network requests with message URLs.
+        // Never extract links from private E2EE text or persist derived previews.
+        if (isPrivateTextConversation(msg.conversation_id)) return;
         const urls = msg._pendingUrls || [];
         if (!urls.length) return;
         const previews = [];
@@ -3052,6 +3055,15 @@
         closeForwardModal();
         if (!msg || !targets.length) return;
         try {
+            // Forwarding currently writes plaintext directly. Until the forward
+            // pipeline re-encrypts per recipient device, reject both E2EE sources
+            // and E2EE destinations rather than downgrade or disclose content.
+            const sourceConv = conversations.find(c => c.id === msg.conversation_id);
+            if (sourceConv?.e2ee_enabled === true ||
+                targets.some(id => isPrivateTextConversation(id))) {
+                showToast('Forwarding to or from encrypted chats is temporarily unavailable', 'o');
+                return;
+            }
             const rows = targets.map(convId => ({
                 conversation_id: convId,
                 sender_id: currentUserId,
@@ -3850,7 +3862,12 @@
         messageSubscription = sb.channel('messages-chat')
             .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
                 const newMsg = payload.new;
-                void window.FreeUpperSounds?.message(newMsg, recipient, 'chat-messages');
+                const privateConversation = isPrivateTextConversation(newMsg.conversation_id);
+                // Sound/notification providers must never receive encrypted-chat
+                // rows before decryption; keep their metadata outside that boundary.
+                if (!privateConversation) {
+                    void window.FreeUpperSounds?.message(newMsg, recipient, 'chat-messages');
+                }
                 const isOpenConv = newMsg.conversation_id === selectedConversationId;
 
                 if (isOpenConv) {
@@ -3883,9 +3900,11 @@
                             renderMessages();
                         }
                     }
-                } else if (newMsg.sender_id !== currentUserId) {
+                } else if (newMsg.sender_id !== currentUserId && !privateConversation) {
                     notifyIncomingMessage(newMsg);
                 }
+                // For encrypted chats, suppress background notifications until
+                // a privacy-preserving generic notification path is implemented.
 
                 loadConversations();
             })
@@ -4856,6 +4875,12 @@
     }
 
     async function postSystemMessage(conversationId, text) {
+        // System messages are currently plaintext. Do not write them into an
+        // encrypted conversation; a future typed-event envelope can replace this.
+        if (isPrivateTextConversation(conversationId)) {
+            console.warn('System message suppressed for encrypted conversation');
+            return;
+        }
         await sb.from('messages').insert({
             conversation_id: conversationId,
             sender_id: currentUserId,
