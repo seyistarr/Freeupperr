@@ -138,7 +138,8 @@ export async function generateRecoverableIdentityKeyPair(purpose) {
     ? { name: 'ECDH', namedCurve: 'P-256' }
     : { name: 'ECDSA', namedCurve: 'P-256' };
   const usages = purpose === 'device-agreement' ? ['deriveBits'] : ['sign'];
-  const pair = await crypto.subtle.generateKey(algorithm, true, ['deriveKey', 'deriveBits', 'sign', 'verify']);
+  const generationUsages = purpose === 'device-agreement' ? ['deriveKey', 'deriveBits'] : ['sign', 'verify'];
+  const pair = await crypto.subtle.generateKey(algorithm, true, generationUsages);
   const privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
   const publicJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
   const privateKey = await crypto.subtle.importKey(
@@ -182,17 +183,16 @@ export async function importRecoverableIdentityPrivateKey(record) {
 export async function generateRecoverableConversationKey() {
   const generated = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
   const raw = new Uint8Array(await crypto.subtle.exportKey('raw', generated));
-  const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
-  return Object.freeze({
-    key,
-    backupRecord: Object.freeze({
-      type: 'conversation-aes-gcm',
-      version: 1,
-      algorithm: 'AES-GCM',
-      length: 256,
-      raw: base64url(raw)
-    })
-  });
+  try {
+    const backupRecord = Object.freeze({
+      type: 'conversation-aes-gcm', version: 1, algorithm: 'AES-GCM',
+      length: 256, raw: base64url(raw)
+    });
+    const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    return Object.freeze({ key, backupRecord });
+  } finally {
+    raw.fill(0);
+  }
 }
 
 /** Restore a conversation key as a non-extractable runtime CryptoKey. */
