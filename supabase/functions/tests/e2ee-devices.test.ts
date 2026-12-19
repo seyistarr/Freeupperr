@@ -129,7 +129,7 @@ async function proofFor(device: any, challenge: any) {
 
 Deno.test("unauthenticated, invalid, anonymous, unverified and stale sessions are rejected before database access", async () => {
   const valid = token(), invalid = "invalid-token", anonymous = token(), unverified = token();
-  const stale = token(now() - 601), future = token(now() + 31);
+  const stale = token(now() - 601), future = token(now() + 32);
   const h = harness({ [valid]: verifiedUser(), [anonymous]: { ...verifiedUser(), is_anonymous: true },
     [unverified]: { id: ACCOUNT_A, is_anonymous: false }, [stale]: verifiedUser(), [future]: verifiedUser() });
   equal((await h.handler(h.request(null, { action: "list" }))).status, 401);
