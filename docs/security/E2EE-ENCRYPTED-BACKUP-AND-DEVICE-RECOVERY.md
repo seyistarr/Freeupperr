@@ -26,8 +26,8 @@ Do not use email/SMS-only recovery. Do not implement server escrow or a server-r
 ### Recovery secret and wrapping
 
 - Generate at least 256 bits of entropy with Web Crypto `crypto.getRandomValues`.
-- Encode with a well-defined, checksummed recovery format (version + entropy + checksum); do not invent a human-word dictionary or ambiguous encoding.
-- Derive a wrapping key locally using a memory-hard KDF (prefer Argon2id via a reviewed, pinned implementation). If unavailable, use PBKDF2-HMAC-SHA-256 with a documented high work factor and unique random salt as a compatibility fallback; benchmark on supported iPhones before release.
+- Encode with a well-defined, versioned recovery format and strict alphabet/length validation; add a checksum if the format later becomes a human-word phrase. Do not invent an ambiguous word dictionary.
+- The current recovery kit is a uniformly random 256-bit secret, not a human-chosen password. Derive its wrapping key locally with HKDF-SHA-256 and a unique random salt; a password KDF such as Argon2id is needed only if a future product accepts lower-entropy human passphrases. Never treat a short PIN as the recovery secret.
 - Use AES-256-GCM with a fresh 96-bit nonce per object and authenticated associated data binding: account UUID, backup ID, schema version, key purpose, and key version.
 - Never reuse a nonce with the same wrapping key.
 - The recovery secret wraps a versioned key bundle containing only exportable backup copies of required private key material and conversation key-encryption material. The active runtime keys remain non-extractable CryptoKeys.
