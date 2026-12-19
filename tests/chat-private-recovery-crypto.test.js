@@ -4,7 +4,9 @@ import { webcrypto } from 'node:crypto';
 import {
   generateE2EERecoveryKit, parseE2EERecoveryKit,
   encryptE2EERecoveryBundle, decryptE2EERecoveryBundle,
-  encodeE2EERecoveryBundle, decodeE2EERecoveryBundle
+  encodeE2EERecoveryBundle, decodeE2EERecoveryBundle,
+  generateRecoverableIdentityKeyPair, importRecoverableIdentityPrivateKey,
+  generateRecoverableConversationKey, importRecoverableConversationKey
 } from '../chat-private-recovery-crypto.js';
 
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
@@ -63,5 +65,33 @@ test('invalid context and oversized bundles are rejected before encryption', asy
   }));
   await assert.rejects(encryptE2EERecoveryBundle({
     secret, bundle: new Uint8Array(4 * 1024 * 1024 + 1), context
+  }));
+});
+
+
+test('identity private keys restore as non-extractable keys with scoped usages', async () => {
+  for (const purpose of ['device-agreement', 'device-signing']) {
+    const generated = await generateRecoverableIdentityKeyPair(purpose);
+    assert.equal(generated.privateKey.extractable, false);
+    assert.equal(generated.backupRecord.purpose, purpose);
+    const restored = await importRecoverableIdentityPrivateKey(generated.backupRecord);
+    assert.equal(restored.extractable, false);
+    assert.deepEqual(restored.usages, purpose === 'device-agreement' ? ['deriveBits'] : ['sign']);
+  }
+  await assert.rejects(importRecoverableIdentityPrivateKey({
+    type: 'ec-identity-private-jwk', version: 1, purpose: 'unknown',
+    algorithm: 'ECDH', namedCurve: 'P-256', privateJwk: {}
+  }));
+});
+
+test('conversation keys restore as non-extractable AES-256-GCM keys', async () => {
+  const generated = await generateRecoverableConversationKey();
+  assert.equal(generated.key.extractable, false);
+  assert.equal(generated.backupRecord.raw.length > 0, true);
+  const restored = await importRecoverableConversationKey(generated.backupRecord);
+  assert.equal(restored.extractable, false);
+  assert.deepEqual(restored.usages, ['encrypt', 'decrypt']);
+  await assert.rejects(importRecoverableConversationKey({
+    ...generated.backupRecord, length: 128
   }));
 });
