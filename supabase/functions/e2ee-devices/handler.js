@@ -110,13 +110,28 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
     if(!identity.user.email_confirmed_at&&!identity.user.phone_confirmed_at)
       return json(403,{error:"A verified account is required for device security"},cors);
     const accountId=identity.user.id;
-    // Require a recent, verified session for trust changes. The JWT is verified by getUser;
-    // auth_time is used only as an additional freshness gate, never as identity.
+    // Require a recent, verified Supabase Auth session for trust changes.
+    // Supabase access tokens may omit auth_time (notably OAuth sessions), so
+    // never infer freshness from iat or silently waive the check. getUser()
+    // above verifies the bearer token; the service-role RPC then confirms the
+    // signed session_id belongs to that verified account and was created
+    // within the last 10 minutes. The RPC is not executable by clients.
     let claims;
-    try { claims=JSON.parse(atob(bearer.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))); }
-    catch { return json(401,{error:"Recent authentication required"},cors); }
-    if(!Number.isSafeInteger(claims.auth_time)||Date.now()/1000-claims.auth_time>600||
-       claims.auth_time>Date.now()/1000+30)
+    try {
+      const payload=bearer.split(".")[1];
+      if(typeof payload!=="string")throw new Error("invalid token");
+      const normalized=payload.replace(/-/g,"+").replace(/_/g,"/");
+      claims=JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4,"=")));
+    } catch {
+      return json(401,{error:"Recent authentication required"},cors);
+    }
+    if(claims.sub!==accountId||typeof claims.session_id!=="string"||
+       !UUID.test(claims.session_id))
+      return json(401,{error:"Recent authentication required"},cors);
+    const {data:recentSession,error:sessionError}=await db.rpc("e2ee_is_recent_auth_session",{
+      p_user_id:accountId,p_session_id:claims.session_id,p_max_age_seconds:600
+    });
+    if(sessionError||recentSession!==true)
       return json(401,{error:"Recent authentication required"},cors);
     const raw=await req.text();
     if(raw.length>24_000)return json(413,{error:"Request too large"},cors);
