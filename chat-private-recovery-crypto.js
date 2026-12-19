@@ -122,3 +122,85 @@ export function encodeE2EERecoveryBundle(value) {
 export function decodeE2EERecoveryBundle(value) {
   return JSON.parse(decoder.decode(bytes(value, 'Decrypted recovery bundle')));
 }
+
+
+const RECOVERABLE_CURVES = new Set(['P-256']);
+const IDENTITY_PURPOSES = new Set(['device-agreement', 'device-signing']);
+
+/**
+ * Create an identity pair whose private key is immediately converted into a
+ * non-extractable runtime key. The JWK is returned only to the caller so it can
+ * be placed inside encryptE2EERecoveryBundle(); never send it to a server.
+ */
+export async function generateRecoverableIdentityKeyPair(purpose) {
+  if (!IDENTITY_PURPOSES.has(purpose)) throw new TypeError('Unsupported identity key purpose');
+  const algorithm = purpose === 'device-agreement'
+    ? { name: 'ECDH', namedCurve: 'P-256' }
+    : { name: 'ECDSA', namedCurve: 'P-256' };
+  const usages = purpose === 'device-agreement' ? ['deriveBits'] : ['sign'];
+  const pair = await crypto.subtle.generateKey(algorithm, true, ['deriveKey', 'deriveBits', 'sign', 'verify']);
+  const privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const publicJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const privateKey = await crypto.subtle.importKey(
+    'jwk', privateJwk, algorithm, false, usages
+  );
+  const publicUsages = purpose === 'device-agreement' ? [] : ['verify'];
+  const publicKey = await crypto.subtle.importKey(
+    'jwk', publicJwk, algorithm, true, publicUsages
+  );
+  return Object.freeze({
+    privateKey,
+    publicKey,
+    backupRecord: Object.freeze({
+      type: 'ec-identity-private-jwk',
+      version: 1,
+      purpose,
+      algorithm: purpose === 'device-agreement' ? 'ECDH' : 'ECDSA',
+      namedCurve: 'P-256',
+      privateJwk
+    })
+  });
+}
+
+/** Restore a supported identity key as a non-extractable runtime CryptoKey. */
+export async function importRecoverableIdentityPrivateKey(record) {
+  if (!record || record.type !== 'ec-identity-private-jwk' || record.version !== 1 ||
+      !IDENTITY_PURPOSES.has(record.purpose) || !RECOVERABLE_CURVES.has(record.namedCurve) ||
+      record.algorithm !== (record.purpose === 'device-agreement' ? 'ECDH' : 'ECDSA') ||
+      !record.privateJwk || record.privateJwk.kty !== 'EC' ||
+      record.privateJwk.crv !== 'P-256' || typeof record.privateJwk.d !== 'string')
+    throw new TypeError('Unsupported or invalid recoverable identity key');
+  const algorithm = { name: record.algorithm, namedCurve: record.namedCurve };
+  const usages = record.purpose === 'device-agreement' ? ['deriveBits'] : ['sign'];
+  return crypto.subtle.importKey('jwk', record.privateJwk, algorithm, false, usages);
+}
+
+/**
+ * Create a conversation AES-256-GCM key with a non-extractable runtime copy.
+ * The raw backup copy must be included only in the client-encrypted bundle.
+ */
+export async function generateRecoverableConversationKey() {
+  const generated = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', generated));
+  const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  return Object.freeze({
+    key,
+    backupRecord: Object.freeze({
+      type: 'conversation-aes-gcm',
+      version: 1,
+      algorithm: 'AES-GCM',
+      length: 256,
+      raw: base64url(raw)
+    })
+  });
+}
+
+/** Restore a conversation key as a non-extractable runtime CryptoKey. */
+export async function importRecoverableConversationKey(record) {
+  if (!record || record.type !== 'conversation-aes-gcm' || record.version !== 1 ||
+      record.algorithm !== 'AES-GCM' || record.length !== 256)
+    throw new TypeError('Unsupported or invalid conversation key');
+  const raw = unbase64url(record.raw);
+  if (raw.byteLength !== 32) throw new TypeError('Invalid conversation key material');
+  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
