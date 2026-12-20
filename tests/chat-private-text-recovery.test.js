@@ -10,8 +10,11 @@ if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const C = '33333333-3333-4333-8333-333333333333';
-const context = { conversationId: C, messageId: '44444444-4444-4444-8444-444444444444', senderId: A };
+const context = { conversationId: C, messageId: '55555555-5555-4555-8555-555555555555', senderId: A };
 const participants = [A, B];
+assert.match(context.conversationId, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+assert.match(context.messageId, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+assert.match(context.senderId, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 const id = suffix => 'device_identifier_' + suffix;
 
 async function device(accountId, deviceId, keyVersion = 1) {
