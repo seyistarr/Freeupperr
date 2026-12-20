@@ -126,15 +126,8 @@ export async function createRecoverableDeviceIdentity({
     // Schema 2 deliberately contains no device identity private keys. A
     // restored device must receive a fresh identity and be independently approved.
     const bundle = encodeE2EERecoveryBundle({
-      schema: 3, accountId, backupId, keyVersion,
-      purpose: 'encrypted-history-recovery',
-      historyIdentity: {
-        deviceId,
-        keyVersion,
-        agreementPrivateKey: agreement.backupRecord,
-        signingPublicKeyJwk,
-        signingFingerprint
-      }
+      schema: 2, accountId, backupId, keyVersion,
+      purpose: 'device-recovery-authorization-only'
     });
     const envelope = await encryptE2EERecoveryBundle({ secret, bundle, context });
     await persistNewIdentity({
@@ -175,27 +168,10 @@ export async function restoreRecoverableDeviceIdentity({
       expectedContext: { accountId, backupId, keyVersion }
     });
     decoded = decodeE2EERecoveryBundle(plaintext);
-    if (!decoded || decoded.schema !== 3 || decoded.accountId !== accountId ||
+    if (!decoded || decoded.schema !== 2 || decoded.accountId !== accountId ||
         decoded.backupId !== backupId || decoded.keyVersion !== keyVersion ||
-        decoded.purpose !== 'encrypted-history-recovery' ||
-        !decoded.historyIdentity || decoded.historyIdentity.keyVersion !== keyVersion ||
-        typeof decoded.historyIdentity.deviceId !== 'string' ||
-        !DEVICE_ID.test(decoded.historyIdentity.deviceId) ||
-        decoded.historyIdentity.agreementPrivateKey?.purpose !== 'device-agreement' ||
-        decoded.historyIdentity.signingPublicKeyJwk?.kty !== 'EC' ||
-        decoded.historyIdentity.signingPublicKeyJwk?.crv !== 'P-256' ||
-        'd' in decoded.historyIdentity.signingPublicKeyJwk ||
-        typeof decoded.historyIdentity.signingFingerprint !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(decoded.historyIdentity.signingFingerprint))
+        decoded.purpose !== 'device-recovery-authorization-only')
       throw new Error('Recovery bundle does not match the expected recovery format');
-    const historyPrivateKey = await importRecoverableIdentityPrivateKey(
-      decoded.historyIdentity.agreementPrivateKey
-    );
-    const historySigningFingerprint = await fingerprintSigningPublicKey(
-      decoded.historyIdentity.signingPublicKeyJwk
-    );
-    if (historySigningFingerprint !== decoded.historyIdentity.signingFingerprint)
-      throw new Error('Recovered history signing-key fingerprint mismatch');
     const fresh = await generateFreshDeviceIdentity();
     const record = {
       deviceId, privateKey: fresh.privateKey, publicKeyJwk: fresh.publicKeyJwk,
@@ -210,51 +186,13 @@ export async function restoreRecoverableDeviceIdentity({
       savedAt: Date.now()
     };
     await persistNewIdentity(record, indexedDBImpl);
-    await persistNewIdentity({
-      deviceId: 'history_' + backupId.replaceAll('-', ''),
-      accountId,
-      historyOnly: true,
-      historicalDeviceId: decoded.historyIdentity.deviceId,
-      historicalKeyVersion: decoded.historyIdentity.keyVersion,
-      privateKey: historyPrivateKey,
-      signingPublicKeyJwk: decoded.historyIdentity.signingPublicKeyJwk,
-      signingFingerprint: decoded.historyIdentity.signingFingerprint,
-      keyAlgorithm: 'ECDH-P256',
-      schemaVersion: 3,
-      recoveryBackupId: backupId,
-      savedAt: Date.now()
-    }, indexedDBImpl);
     return {
       deviceId, fingerprint: fresh.fingerprint,
       signingFingerprint: fresh.signingFingerprint,
       status: 'fresh_identity_pending_approval', identityRotated: true,
-      historyRestored: true, historyDeviceId: decoded.historyIdentity.deviceId,
-      requiresConversationKeyRestore: false
+      historyRestored: false, requiresConversationKeyRestore: true
     };
   } finally {
     secret.fill(0);
   }
-}
-
-/** Load separately-scoped historical decryption keys; never use them for registration or new sends. */
-export async function loadRecoveredHistoryIdentities(accountId, indexedDBImpl) {
-  if (typeof accountId !== 'string' || !UUID.test(accountId))
-    throw new TypeError('A valid account ID is required');
-  const db = await openDb(indexedDBImpl);
-  try {
-    const records = await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const request = tx.objectStore(STORE_NAME).getAll();
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error || new Error('Unable to load recovery history keys'));
-    });
-    return records.filter(record => record?.historyOnly === true && record.accountId === accountId &&
-      record.privateKey?.type === 'private' && record.privateKey.extractable === false &&
-      record.privateKey.algorithm?.name === 'ECDH' && record.privateKey.algorithm?.namedCurve === 'P-256' &&
-      record.privateKey.usages?.includes('deriveBits') && DEVICE_ID.test(record.historicalDeviceId || '') &&
-      Number.isSafeInteger(record.historicalKeyVersion) && record.historicalKeyVersion > 0)
-      .map(record => ({ deviceId: record.historicalDeviceId, keyVersion: record.historicalKeyVersion,
-        privateKey: record.privateKey, signingPublicKeyJwk: record.signingPublicKeyJwk,
-        signingFingerprint: record.signingFingerprint }));
-  } finally { db.close(); }
 }
