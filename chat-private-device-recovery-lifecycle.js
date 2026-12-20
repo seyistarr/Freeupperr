@@ -47,6 +47,27 @@ function fingerprintEcdh(jwk) {
   return crypto.subtle.digest('SHA-256', encoder.encode(canonical)).then(hash =>
     Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join(''));
 }
+async function generateFreshDeviceIdentity() {
+  // Recovery must never clone another device's ECDH/ECDSA identity. Generate
+  // fresh, non-extractable private keys on this device and export public keys only.
+  const agreement = await crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']
+  );
+  const signing = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']
+  );
+  const publicKeyJwk = await crypto.subtle.exportKey('jwk', agreement.publicKey);
+  const signingPublicKeyJwk = await crypto.subtle.exportKey('jwk', signing.publicKey);
+  return {
+    privateKey: agreement.privateKey,
+    publicKeyJwk,
+    fingerprint: await fingerprintEcdh(publicKeyJwk),
+    signingPrivateKey: signing.privateKey,
+    signingPublicKeyJwk,
+    signingFingerprint: await fingerprintSigningPublicKey(signingPublicKeyJwk)
+  };
+}
+
 async function persistNewIdentity(record, indexedDBImpl) {
   const db = await openDb(indexedDBImpl);
   try {
@@ -101,11 +122,11 @@ export async function createRecoverableDeviceIdentity({
   const { kit, secret } = generateE2EERecoveryKit();
   const context = { accountId, backupId, keyVersion };
   try {
+    // Schema 2 deliberately contains no device identity private keys. A
+    // restored device must receive a fresh identity and be independently approved.
     const bundle = encodeE2EERecoveryBundle({
-      schema: 1, accountId, deviceId, keyVersion,
-      agreement: agreement.backupRecord,
-      signing: signing.backupRecord,
-      publicKeyJwk, signingPublicKeyJwk, fingerprint, signingFingerprint
+      schema: 2, accountId, backupId, keyVersion,
+      purpose: 'recovery-authorization'
     });
     const envelope = await encryptE2EERecoveryBundle({ secret, bundle, context });
     await persistNewIdentity({
@@ -128,10 +149,9 @@ export async function createRecoverableDeviceIdentity({
 }
 
 /**
- * Decrypt and validate a backup locally, then import both keys as
- * non-extractable CryptoKeys for a new device ID. This function does not
- * register or trust the new device; that still requires the existing
- * two-proof device approval protocol.
+ * Decrypt and validate a recovery backup locally. Never import the old
+ * device's identity keys: create fresh ECDH/ECDSA keys for this device.
+ * Registration and trust still require the existing two-proof approval flow.
  */
 export async function restoreRecoverableDeviceIdentity({
   deviceId, accountId, backupId, keyVersion, recoveryKit, encryptedBackup,
@@ -146,29 +166,29 @@ export async function restoreRecoverableDeviceIdentity({
       expectedContext: { accountId, backupId, keyVersion }
     });
     decoded = decodeE2EERecoveryBundle(plaintext);
-    if (!decoded || decoded.schema !== 1 || decoded.accountId !== accountId ||
-        !decoded.agreement || decoded.agreement.purpose !== 'device-agreement' ||
-        !decoded.signing || decoded.signing.purpose !== 'device-signing' ||
-        !decoded.publicKeyJwk || !decoded.signingPublicKeyJwk ||
-        typeof decoded.fingerprint !== 'string' || typeof decoded.signingFingerprint !== 'string')
-      throw new Error('Recovery bundle does not match the expected device identity format');
-    const privateKey = await importRecoverableIdentityPrivateKey(decoded.agreement);
-    const signingPrivateKey = await importRecoverableIdentityPrivateKey(decoded.signing);
-    const fingerprint = await fingerprintEcdh(decoded.publicKeyJwk);
-    const signingFingerprint = await fingerprintSigningPublicKey(decoded.signingPublicKeyJwk);
-    if (fingerprint !== decoded.fingerprint || signingFingerprint !== decoded.signingFingerprint)
-      throw new Error('Recovery identity fingerprint verification failed');
+    if (!decoded || decoded.schema !== 2 || decoded.accountId !== accountId ||
+        decoded.backupId !== backupId || decoded.keyVersion !== keyVersion ||
+        decoded.purpose !== 'recovery-authorization')
+      throw new Error('Recovery bundle does not match the expected recovery format');
+    const fresh = await generateFreshDeviceIdentity();
     const record = {
-      deviceId, privateKey, publicKeyJwk: decoded.publicKeyJwk, fingerprint,
-      signingPrivateKey, signingPublicKeyJwk: decoded.signingPublicKeyJwk,
-      signingFingerprint, signingKeyVersion: 1, keyAlgorithm: 'ECDH-P256',
+      deviceId, privateKey: fresh.privateKey, publicKeyJwk: fresh.publicKeyJwk,
+      fingerprint: fresh.fingerprint,
+      signingPrivateKey: fresh.signingPrivateKey,
+      signingPublicKeyJwk: fresh.signingPublicKeyJwk,
+      signingFingerprint: fresh.signingFingerprint,
+      signingKeyVersion: 1, keyAlgorithm: 'ECDH-P256',
       schemaVersion: 2, label: String(label).trim().slice(0, 80) || 'Recovered device',
       registrationState: 'pending', recoveryBackupId: backupId,
       recoveryKeyVersion: keyVersion, recoveryState: 'restored_pending_approval',
       savedAt: Date.now()
     };
     await persistNewIdentity(record, indexedDBImpl);
-    return { deviceId, fingerprint, signingFingerprint, status: 'restored_pending_approval' };
+    return {
+      deviceId, fingerprint: fresh.fingerprint,
+      signingFingerprint: fresh.signingFingerprint,
+      status: 'restored_pending_approval', identityRotated: true
+    };
   } finally {
     secret.fill(0);
   }
