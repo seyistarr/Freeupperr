@@ -94,8 +94,9 @@ async function persistNewIdentity(record, indexedDBImpl) {
 
 /**
  * First-time enrollment only. Returns the recovery kit once and an encrypted
- * backup envelope. Caller must durably store the envelope before confirming
- * setup and must never send the kit or plaintext bundle to any server.
+ * recovery-authorization envelope. This foundation does NOT back up conversation
+ * keys or message history; never present it as full history recovery. Caller must
+ * durably store the envelope and kit separately.
  */
 export async function createRecoverableDeviceIdentity({
   deviceId, accountId, backupId, keyVersion = 1, label = 'This device',
@@ -126,7 +127,7 @@ export async function createRecoverableDeviceIdentity({
     // restored device must receive a fresh identity and be independently approved.
     const bundle = encodeE2EERecoveryBundle({
       schema: 2, accountId, backupId, keyVersion,
-      purpose: 'recovery-authorization'
+      purpose: 'device-recovery-authorization-only'
     });
     const envelope = await encryptE2EERecoveryBundle({ secret, bundle, context });
     await persistNewIdentity({
@@ -149,7 +150,8 @@ export async function createRecoverableDeviceIdentity({
 }
 
 /**
- * Decrypt and validate a recovery backup locally. Never import the old
+ * Decrypt and validate a device-recovery authorization locally. This does not
+ * restore conversation keys or history. Never import the old
  * device's identity keys: create fresh ECDH/ECDSA keys for this device.
  * Registration and trust still require the existing two-proof approval flow.
  */
@@ -168,7 +170,7 @@ export async function restoreRecoverableDeviceIdentity({
     decoded = decodeE2EERecoveryBundle(plaintext);
     if (!decoded || decoded.schema !== 2 || decoded.accountId !== accountId ||
         decoded.backupId !== backupId || decoded.keyVersion !== keyVersion ||
-        decoded.purpose !== 'recovery-authorization')
+        decoded.purpose !== 'device-recovery-authorization-only')
       throw new Error('Recovery bundle does not match the expected recovery format');
     const fresh = await generateFreshDeviceIdentity();
     const record = {
@@ -187,7 +189,8 @@ export async function restoreRecoverableDeviceIdentity({
     return {
       deviceId, fingerprint: fresh.fingerprint,
       signingFingerprint: fresh.signingFingerprint,
-      status: 'restored_pending_approval', identityRotated: true
+      status: 'fresh_identity_pending_approval', identityRotated: true,
+      historyRestored: false, requiresConversationKeyRestore: true
     };
   } finally {
     secret.fill(0);
