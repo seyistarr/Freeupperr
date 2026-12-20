@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import { encryptPrivateText, decryptPrivateText } from '../chat-private-text-crypto.js';
+import { reissuePrivateTextDeviceEnvelope } from '../chat-private-text-recovery.js';
+import { generatePrivateTextSigningKeyPair, signPrivateTextPayload,
+  verifyPrivateTextPayload } from '../chat-private-text-signatures.js';
+
+if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
+const A = '11111111-1111-4111-8111-111111111111';
+const B = '22222222-2222-4222-8222-222222222222';
+const C = '33333333-3333-4333-8333-333333333333';
+const context = { conversationId: C, messageId: '44444444-4444-4444-8444-444444444444', senderId: A };
+const participants = [A, B];
+const id = suffix => 'device_identifier_' + suffix;
+
+async function device(accountId, deviceId, keyVersion = 1) {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const publicKeyJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const canonical = JSON.stringify({ crv: publicKeyJwk.crv, kty: publicKeyJwk.kty,
+    x: publicKeyJwk.x, y: publicKeyJwk.y });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  return { account_id: accountId, device_id: deviceId, status: 'trusted',
+    key_version: keyVersion, public_key_jwk: publicKeyJwk, fingerprint, privateKey: pair.privateKey };
+}
+
+test('original sender re-issues a content-key envelope to a newly trusted participant device', async () => {
+  const sender = await device(A, id('sender_1001'));
+  const recipient = await device(B, id('recipient_1001'));
+  const replacement = await device(B, id('recipient_1002'));
+  const devices = [sender, recipient];
+  const payload = await encryptPrivateText('recovery keeps the message private', context, devices);
+  const signing = await generatePrivateTextSigningKeyPair();
+  const signature = await signPrivateTextPayload(payload, context, signing.privateKey);
+  const recovered = await reissuePrivateTextDeviceEnvelope({
+    payload, context, sourceDevice: sender, sourcePrivateKey: sender.privateKey,
+    targetDevice: replacement, senderSigningPrivateKey: signing.privateKey,
+    participantAccountIds: participants
+  });
+  assert.equal(recovered.payload.keyEnvelopes.length, 3);
+  assert.equal(await verifyPrivateTextPayload(recovered.payload, context, recovered.signature,
+    signing.publicKeyJwk), true);
+  assert.equal(await decryptPrivateText(recovered.payload, context, {
+    accountId: B, deviceId: replacement.device_id, keyVersion: 1, privateKey: replacement.privateKey
+  }), 'recovery keeps the message private');
+  assert.equal(await decryptPrivateText(recovered.payload, context, {
+    accountId: B, deviceId: recipient.device_id, keyVersion: 1, privateKey: recipient.privateKey
+  }), 'recovery keeps the message private');
+  assert.equal(await decryptPrivateText(recovered.payload, context, {
+    accountId: A, deviceId: sender.device_id, keyVersion: 1, privateKey: sender.privateKey
+  }), 'recovery keeps the message private');
+  assert.equal(await verifyPrivateTextPayload(payload, context, signature, signing.publicKeyJwk), true);
+});
+
+test('recovery rejects a non-participant target, a non-sender source and duplicate envelope', async () => {
+  const sender = await device(A, id('sender_1002'));
+  const recipient = await device(B, id('recipient_1003'));
+  const outsider = await device('55555555-5555-4555-8555-555555555555', id('outsider_1001'));
+  const payload = await encryptPrivateText('do not widen access', context, [sender, recipient]);
+  const signing = await generatePrivateTextSigningKeyPair();
+  const args = { payload, context, sourceDevice: sender, sourcePrivateKey: sender.privateKey,
+    targetDevice: outsider, senderSigningPrivateKey: signing.privateKey,
+    participantAccountIds: participants };
+  await assert.rejects(reissuePrivateTextDeviceEnvelope(args));
+  await assert.rejects(reissuePrivateTextDeviceEnvelope({ ...args,
+    targetDevice: recipient, sourceDevice: recipient, sourcePrivateKey: recipient.privateKey }));
+  await assert.rejects(reissuePrivateTextDeviceEnvelope({ ...args, targetDevice: recipient }));
+});
