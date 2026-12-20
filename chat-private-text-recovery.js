@@ -115,6 +115,11 @@ export async function reissuePrivateTextDeviceEnvelope({
     throw new TypeError('Invalid private-message context');
   assertDevice(sourceDevice);
   assertDevice(targetDevice);
+  // The existing v1 signature covers the complete envelope list. Therefore
+  // only the original sender can authorize a new envelope without changing
+  // the signature protocol; never let a recipient device rewrite it.
+  if (sourceDevice.account_id !== context.senderId || targetDevice.account_id !== context.senderId)
+    throw new Error('This signed-message format permits envelope recovery only on the original sender account');
   if (payload.keyEnvelopes.some(item => item.accountId === targetDevice.account_id &&
       item.deviceId === targetDevice.device_id))
     throw new Error('The target device already has a message-key envelope');
