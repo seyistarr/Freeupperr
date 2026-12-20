@@ -10,7 +10,7 @@ import { signPrivateTextPayload } from './chat-private-text-signatures.js';
 
 const encoder = new TextEncoder();
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function subtle() {
   if (!globalThis.crypto?.subtle || !globalThis.crypto?.getRandomValues)
