@@ -67,6 +67,11 @@ async function directoryFor(sb, userId, conversationId) {
   });
   if (!Array.isArray(result.devices) || result.devices.length < 2)
     throw new Error('Both participants need trusted devices');
+  if (Array.isArray(result.historicalSigningKeys)) {
+    Object.defineProperty(result.devices, 'historicalSigningKeys', {
+      value: result.historicalSigningKeys, enumerable: false, configurable: false
+    });
+  }
   directories.set(conversationId, {
     userId, devices: result.devices, expiresAt: Date.now() + 30_000
   });
@@ -135,18 +140,31 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
     }
     try {
       const payload = row.encrypted_payload;
-      const sender = devices.find(item => item.account_id === row.sender_id &&
-        item.device_id === payload?.senderDeviceId && item.status === 'trusted');
-      if (!sender?.signing_public_key_jwk || !sender.signing_fingerprint)
-        throw new Error('Authenticated sender signing key unavailable');
       const context = contextFor(row);
       const signedPayload = {
         version: payload.version, algorithm: payload.algorithm, nonce: payload.nonce,
         ciphertext: payload.ciphertext, keyEnvelopes: payload.keyEnvelopes
       };
-      const valid = await verifyPrivateTextPayload(
-        signedPayload, context, payload.signature, sender.signing_public_key_jwk
-      );
+      // A sender may have rotated or revoked the original device. Preserve
+      // signature verification with its authenticated historical public key;
+      // historical keys are verification-only and never recipient devices.
+      const signerCandidates = [
+        ...devices.filter(item => item.account_id === row.sender_id &&
+          item.device_id === payload?.senderDeviceId && item.signing_public_key_jwk &&
+          item.signing_fingerprint && ['trusted','revoked','pending'].includes(item.status)),
+        ...(devices.historicalSigningKeys || []).filter(item =>
+          item.account_id === row.sender_id && item.device_id === payload?.senderDeviceId &&
+          item.public_key_jwk && item.fingerprint)
+      ];
+      let valid = false;
+      for (const signer of signerCandidates) {
+        const publicKey = signer.signing_public_key_jwk || signer.public_key_jwk;
+        try {
+          if (await verifyPrivateTextPayload(signedPayload, context, payload.signature, publicKey)) {
+            valid = true; break;
+          }
+        } catch { /* try the next authenticated historical signing key */ }
+      }
       if (!valid) throw new Error('Encrypted message signature verification failed');
       let text;
       let ordinaryError = null;
