@@ -144,6 +144,29 @@ export async function listConversationE2EEDevices({ accessToken, conversationId 
   return request(accessToken, { action: 'conversation-devices', conversationId });
 }
 
+/** Store only a recovery-kit-encrypted envelope. Never pass the recovery kit here. */
+export async function storeE2EERecoveryBackup({ accessToken, backupId, keyVersion, envelope }) {
+  assertSession(accessToken);
+  if (typeof backupId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(backupId) ||
+      !Number.isSafeInteger(keyVersion) || keyVersion < 1 ||
+      !envelope || envelope.format !== 'freeupper-e2ee-backup' ||
+      envelope.accountId == null || envelope.backupId !== backupId || envelope.keyVersion !== keyVersion)
+    throw new TypeError('Invalid encrypted recovery backup');
+  return request(accessToken, { action: 'recovery-backup-put', backupId, keyVersion, envelope });
+}
+export async function fetchE2EERecoveryBackup({ accessToken, backupId }) {
+  assertSession(accessToken);
+  return request(accessToken, { action: 'recovery-backup-get', backupId });
+}
+export async function listE2EERecoveryBackups({ accessToken }) {
+  assertSession(accessToken);
+  return request(accessToken, { action: 'recovery-backup-list' });
+}
+export async function deleteE2EERecoveryBackup({ accessToken, backupId }) {
+  assertSession(accessToken);
+  return request(accessToken, { action: 'recovery-backup-delete', backupId });
+}
+
 export async function listE2EEDeviceAudit({ accessToken }) {
   return request(accessToken, { action: 'audit' });
 }
