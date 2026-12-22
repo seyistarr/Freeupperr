@@ -176,6 +176,37 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
 
 
 /**
+ * Fetch every encrypted row for the supplied conversations in bounded pages.
+ * This avoids silently backing up only the currently rendered chat window.
+ */
+export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, conversationIds, pageSize = 500 }) {
+  await sessionFor(sb, userId);
+  if (!Array.isArray(conversationIds) || !conversationIds.length ||
+      conversationIds.some(id => !UUID.test(id || '')) ||
+      !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 1000) {
+    throw new TypeError('Valid conversation IDs and page size are required');
+  }
+  const rows = [];
+  for (const conversationId of [...new Set(conversationIds)]) {
+    let offset = 0;
+    for (;;) {
+      const { data, error } = await sb.from('messages').select('*')
+        .eq('conversation_id', conversationId).eq('encryption_version', 1)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      const page = data || [];
+      rows.push(...page);
+      if (page.length < pageSize) break;
+      offset += page.length;
+    }
+  }
+  if (!rows.length) throw new Error('No encrypted private-text history was found for backup');
+  return rows;
+}
+
+/**
  * Create and upload a recovery-kit-encrypted history backup from the complete
  * encrypted rows supplied by the caller. The recovery kit is returned once and
  * is never sent to the server. Callers must page all encrypted history before
