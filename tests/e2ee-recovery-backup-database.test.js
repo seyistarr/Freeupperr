@@ -23,10 +23,10 @@ async function setup() {
   await db.exec(migration);
   return db;
 }
-async function store(db, accountId, backupId, version, value) {
+async function store(db, accountId, backupId, version, value, bytesOverride) {
   const serialized = JSON.stringify(value);
   return db.query('SELECT public.e2ee_store_recovery_backup($1,$2,$3,$4::jsonb,$5) AS stored',
-    [accountId,backupId,version,serialized,Buffer.byteLength(serialized)]);
+    [accountId,backupId,version,serialized,bytesOverride ?? Buffer.byteLength(serialized)]);
 }
 
 test('opaque recovery migration applies and restricts table/RPC access to service_role', async () => {
