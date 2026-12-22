@@ -36,6 +36,8 @@ test('encrypted history backup restores keys and decrypts history without sender
   const payload = await encryptPrivateText('private history survives device loss', context, [sender, recipient]);
   const signing = await generatePrivateTextSigningKeyPair();
   payload.signature = await signPrivateTextPayload(payload, context, signing.privateKey);
+  sender.signing_public_key_jwk = signing.publicKeyJwk;
+  sender.signing_fingerprint = await fingerprintSigningPublicKey(signing.publicKeyJwk);
   payload.senderDeviceId = sender.device_id;
   const row = { id: messageId, conversation_id: C, sender_id: A,
     encryption_version: 1, encrypted_payload: payload };
