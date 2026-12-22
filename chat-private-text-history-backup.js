@@ -164,3 +164,89 @@ export async function decryptWithRestoredPrivateTextHistoryKey({
     payload: signedPayload(row.encrypted_payload), context, record
   });
 }
+
+
+/*
+ * Restored content keys are persisted only in this browser's IndexedDB.
+ * They are never sent to the device service and are scoped by account,
+ * conversation and message. The encrypted server backup remains the only
+ * portable copy.
+ */
+const HISTORY_DB = 'freeupper-e2ee-history-keys';
+const HISTORY_STORE = 'history-keys';
+function historyKeyId(accountId, context) {
+  if (!UUID.test(accountId || '') ||
+      ![context?.conversationId, context?.messageId, context?.senderId].every(value => UUID.test(value || '')))
+    throw new TypeError('Invalid account or message context for recovered history key');
+  return accountId + ':' + context.conversationId + ':' + context.messageId;
+}
+function openHistoryDb(indexedDBImpl = globalThis.indexedDB) {
+  if (!indexedDBImpl?.open) throw new Error('IndexedDB is unavailable for recovered message keys');
+  return new Promise((resolve, reject) => {
+    const request = indexedDBImpl.open(HISTORY_DB, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(HISTORY_STORE))
+        request.result.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Unable to open recovered history-key storage'));
+    request.onblocked = () => reject(new Error('Recovered history-key storage upgrade is blocked'));
+  });
+}
+export async function persistRestoredPrivateTextHistoryKeys({ accountId, records, indexedDBImpl } = {}) {
+  if (!UUID.test(accountId || '') || !Array.isArray(records) || !records.length)
+    throw new TypeError('Account and restored history-key records are required');
+  const prepared = records.map(item => {
+    const id = historyKeyId(accountId, item?.context);
+    const key = item?.historyKey;
+    if (key?.purpose !== 'private-text-history-content-key' ||
+        key.conversationId !== item.context.conversationId ||
+        key.messageId !== item.context.messageId || key.senderId !== item.context.senderId)
+      throw new Error('Recovered history key does not match its message context');
+    return { id, accountId, context: item.context, historyKey: key, savedAt: Date.now() };
+  });
+  const db = await openHistoryDb(indexedDBImpl);
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(HISTORY_STORE, 'readwrite');
+      const store = tx.objectStore(HISTORY_STORE);
+      for (const record of prepared) store.put(record);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error('Unable to persist recovered history keys'));
+      tx.onabort = () => reject(tx.error || new Error('Recovered history-key transaction aborted'));
+    });
+  } finally { db.close(); }
+  return { stored: prepared.length };
+}
+export async function loadRestoredPrivateTextHistoryKey({ accountId, context, indexedDBImpl } = {}) {
+  const id = historyKeyId(accountId, context);
+  const db = await openHistoryDb(indexedDBImpl);
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(HISTORY_STORE, 'readonly');
+      const request = tx.objectStore(HISTORY_STORE).get(id);
+      request.onsuccess = () => resolve(request.result?.historyKey || null);
+      request.onerror = () => reject(request.error || new Error('Unable to read recovered history key'));
+    });
+  } finally { db.close(); }
+}
+export async function clearRestoredPrivateTextHistoryKeys({ accountId, indexedDBImpl } = {}) {
+  if (!UUID.test(accountId || '')) throw new TypeError('Valid account is required');
+  const db = await openHistoryDb(indexedDBImpl);
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(HISTORY_STORE, 'readwrite');
+      const store = tx.objectStore(HISTORY_STORE);
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (cursor.value?.accountId === accountId) cursor.delete();
+        cursor.continue();
+      };
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error('Unable to clear recovered history keys'));
+      tx.onabort = () => reject(tx.error || new Error('Recovered history-key clear aborted'));
+    });
+  } finally { db.close(); }
+}
