@@ -139,3 +139,93 @@ export async function reissuePrivateTextDeviceEnvelope({
     rawKey.fill(0);
   }
 }
+
+
+/**
+ * Export a historical message content key from ANY currently trusted
+ * participant device that already has an envelope. The original sender's
+ * device is not required. The original signed payload is verified before its
+ * key is admitted to the recovery bundle; no message plaintext is produced.
+ *
+ * The returned record is sensitive key material. It MUST be placed only inside
+ * the recovery-kit-encrypted bundle and must never be uploaded separately.
+ */
+export async function exportPrivateTextHistoryKey({
+  payload, signature, context, sourceDevice, sourcePrivateKey,
+  senderSigningPublicKeyJwk, senderSigningFingerprint
+}) {
+  if (!payload || payload.version !== 1 || payload.algorithm !== 'A256GCM' ||
+      !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 2 ||
+      !context || !UUID.test(context.conversationId || '') ||
+      !UUID.test(context.messageId || '') || !UUID.test(context.senderId || ''))
+    throw new TypeError('Invalid historical private-message recovery input');
+  assertDevice(sourceDevice);
+  if (sourceDevice.account_id !== context.senderId &&
+      !payload.keyEnvelopes.some(item => item.accountId === sourceDevice.account_id &&
+        item.deviceId === sourceDevice.device_id))
+    throw new Error('The trusted source device is not a recipient of this message');
+  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js');
+  if (await fingerprintSigningPublicKey(senderSigningPublicKeyJwk) !== senderSigningFingerprint)
+    throw new Error('Historical sender signing-key fingerprint mismatch');
+  if (!await verifyPrivateTextPayload(payload, context, signature, senderSigningPublicKeyJwk))
+    throw new Error('Original message signature verification failed');
+  const rawKey = await unwrapContentKey(payload, context, sourceDevice, sourcePrivateKey);
+  try {
+    return Object.freeze({
+      schema: 1,
+      purpose: 'private-text-history-content-key',
+      conversationId: context.conversationId,
+      messageId: context.messageId,
+      senderId: context.senderId,
+      sourceAccountId: sourceDevice.account_id,
+      sourceDeviceId: sourceDevice.device_id,
+      sourceKeyVersion: sourceDevice.key_version,
+      contentKey: encode(rawKey),
+      senderSigningPublicKeyJwk,
+      senderSigningFingerprint,
+      originalSignature: signature
+    });
+  } finally {
+    rawKey.fill(0);
+  }
+}
+
+/**
+ * Decrypt an unchanged historical ciphertext using a content key restored from
+ * the locally decrypted recovery bundle. Verify the original sender signature
+ * and public-key fingerprint again before releasing plaintext.
+ */
+export async function decryptPrivateTextWithRecoveredHistoryKey({
+  payload, context, record
+}) {
+  if (!record || record.schema !== 1 ||
+      record.purpose !== 'private-text-history-content-key' ||
+      record.conversationId !== context?.conversationId ||
+      record.messageId !== context?.messageId ||
+      record.senderId !== context?.senderId ||
+      !/^[a-f0-9]{64}$/.test(record.senderSigningFingerprint || ''))
+    throw new Error('Historical recovery key does not match this message');
+  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js');
+  if (await fingerprintSigningPublicKey(record.senderSigningPublicKeyJwk) !==
+      record.senderSigningFingerprint)
+    throw new Error('Historical sender signing-key fingerprint mismatch');
+  if (!await verifyPrivateTextPayload(payload, context, record.originalSignature,
+      record.senderSigningPublicKeyJwk))
+    throw new Error('Original message signature verification failed');
+  const rawKey = decode(record.contentKey, 32);
+  try {
+    const key = await subtle().importKey('raw', rawKey,
+      { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const aad = encoder.encode(['freeupper-private-text-v1', context.conversationId,
+      context.messageId, context.senderId, '1'].join('|'));
+    const plaintext = await subtle().decrypt({
+      name: 'AES-GCM', iv: decode(payload.nonce, 12),
+      additionalData: aad, tagLength: 128
+    }, key, decode(payload.ciphertext));
+    return new TextDecoder('utf-8', { fatal: true }).decode(plaintext);
+  } finally {
+    rawKey.fill(0);
+  }
+}
