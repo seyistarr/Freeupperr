@@ -1,0 +1,166 @@
+/**
+ * Client-side export and restore of encrypted private-text history keys.
+ * This module accepts only encrypted message rows and authenticated device
+ * directory entries. The returned envelope is opaque and safe for server storage.
+ */
+import {
+  encodeE2EERecoveryBundle, encryptE2EERecoveryBundle,
+  decryptE2EERecoveryBundle, decodeE2EERecoveryBundle
+} from './chat-private-recovery-crypto.js';
+import {
+  exportPrivateTextHistoryKey, decryptPrivateTextWithRecoveredHistoryKey
+} from './chat-private-text-recovery.js';
+import { fingerprintSigningPublicKey } from './chat-private-device-signing.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function assertBackupContext({ accountId, backupId, keyVersion }) {
+  if (!UUID.test(accountId || '') || !UUID.test(backupId || '') ||
+      !Number.isSafeInteger(keyVersion) || keyVersion < 1) {
+    throw new TypeError('Invalid private-text history backup context');
+  }
+}
+function messageContext(row) {
+  return { conversationId: row.conversation_id, messageId: row.id, senderId: row.sender_id };
+}
+function signedPayload(payload) {
+  if (!payload || payload.version !== 1 || payload.algorithm !== 'A256GCM' ||
+      typeof payload.nonce !== 'string' || typeof payload.ciphertext !== 'string' ||
+      !Array.isArray(payload.keyEnvelopes)) throw new Error('Invalid encrypted message row');
+  return {
+    version: payload.version, algorithm: payload.algorithm, nonce: payload.nonce,
+    ciphertext: payload.ciphertext, keyEnvelopes: payload.keyEnvelopes
+  };
+}
+function resolveLocalDevice(devices, accountId, deviceId) {
+  const matches = devices.filter(device => device.account_id === accountId &&
+    device.device_id === deviceId && device.status === 'trusted');
+  if (matches.length !== 1) throw new Error('A unique trusted local device is required for history backup');
+  return matches[0];
+}
+function resolveSenderSigningKey(devices, row, payload) {
+  const matches = devices.filter(device => device.account_id === row.sender_id &&
+    device.device_id === payload.senderDeviceId && device.status === 'trusted' &&
+    device.signing_public_key_jwk && /^[a-f0-9]{64}$/.test(device.signing_fingerprint || ''));
+  if (matches.length !== 1) throw new Error('Authenticated historical sender signing key is unavailable');
+  return matches[0];
+}
+
+/**
+ * Build a recovery-kit-encrypted backup from encrypted messages. The local
+ * trusted device unwraps each existing content key; sender keys are sourced
+ * from the authenticated trusted-device directory. Plaintext is never created.
+ */
+export async function createPrivateTextHistoryBackup({
+  accountId, backupId, keyVersion, recoverySecret, rows,
+  trustedDevicesByConversation, localDeviceId, localPrivateKey
+}) {
+  assertBackupContext({ accountId, backupId, keyVersion });
+  if (!Array.isArray(rows) || !Array.isArray(trustedDevicesByConversation) ||
+      typeof localDeviceId !== 'string' || !localPrivateKey) {
+    throw new TypeError('Encrypted history rows and trusted device context are required');
+  }
+  const seen = new Set();
+  const records = [];
+  for (const row of rows) {
+    if (row?.encryption_version !== 1) continue;
+    const payload = row.encrypted_payload;
+    const context = messageContext(row);
+    if (![context.conversationId, context.messageId, context.senderId].every(value => UUID.test(value || '')))
+      throw new Error('Encrypted history row has invalid message context');
+    const key = context.conversationId + ':' + context.messageId;
+    if (seen.has(key)) throw new Error('Duplicate encrypted history message');
+    seen.add(key);
+    const devices = trustedDevicesByConversation.find(item => item.conversationId === context.conversationId)?.devices;
+    if (!Array.isArray(devices)) throw new Error('Authenticated device directory is missing for a conversation');
+    const sourceDevice = resolveLocalDevice(devices, accountId, localDeviceId);
+    const sender = resolveSenderSigningKey(devices, row, payload);
+    const signingFingerprint = await fingerprintSigningPublicKey(sender.signing_public_key_jwk);
+    if (signingFingerprint !== sender.signing_fingerprint)
+      throw new Error('Historical sender signing key does not match its authenticated registry fingerprint');
+    const historyKey = await exportPrivateTextHistoryKey({
+      payload: signedPayload(payload), signature: payload.signature, context,
+      sourceDevice, sourcePrivateKey: localPrivateKey,
+      senderSigningPublicKeyJwk: sender.signing_public_key_jwk,
+      senderSigningFingerprint: sender.signing_fingerprint
+    });
+    records.push({ context, historyKey });
+  }
+  if (!records.length) throw new Error('No encrypted private-text messages were available to back up');
+  const bundle = encodeE2EERecoveryBundle({
+    schema: 1, purpose: 'private-text-history-backup',
+    accountId, backupId, keyVersion, records
+  });
+  return encryptE2EERecoveryBundle({
+    secret: recoverySecret, bundle, context: { accountId, backupId, keyVersion }
+  });
+}
+
+/**
+ * Restore only content keys from an authenticated encrypted backup. The
+ * caller must keep the returned key records locally and must not upload them.
+ * Sender signing keys are checked against the current authenticated directory.
+ */
+export async function restorePrivateTextHistoryBackup({
+  accountId, backupId, keyVersion, recoverySecret, encryptedBackup,
+  authenticatedSenderKeys
+}) {
+  assertBackupContext({ accountId, backupId, keyVersion });
+  if (!Array.isArray(authenticatedSenderKeys))
+    throw new TypeError('Authenticated sender signing-key directory is required');
+  const plaintext = await decryptE2EERecoveryBundle({
+    secret: recoverySecret, envelope: encryptedBackup,
+    expectedContext: { accountId, backupId, keyVersion }
+  });
+  const bundle = decodeE2EERecoveryBundle(plaintext);
+  if (!bundle || bundle.schema !== 1 || bundle.purpose !== 'private-text-history-backup' ||
+      bundle.accountId !== accountId || bundle.backupId !== backupId ||
+      bundle.keyVersion !== keyVersion || !Array.isArray(bundle.records) ||
+      bundle.records.length < 1 || bundle.records.length > 100000) {
+    throw new Error('Encrypted history backup has an invalid schema or account binding');
+  }
+  const restored = [];
+  const seen = new Set();
+  for (const item of bundle.records) {
+    const context = item?.context;
+    const record = item?.historyKey;
+    if (![context?.conversationId, context?.messageId, context?.senderId].every(value => UUID.test(value || '')))
+      throw new Error('Encrypted history backup contains an invalid message context');
+    const id = context.conversationId + ':' + context.messageId;
+    if (seen.has(id)) throw new Error('Encrypted history backup contains duplicate messages');
+    seen.add(id);
+    const trusted = authenticatedSenderKeys.find(entry => entry.accountId === context.senderId &&
+      entry.fingerprint === record?.senderSigningFingerprint &&
+      entry.publicKeyJwk && entry.status === 'trusted');
+    if (!trusted) throw new Error('Historical sender signing key is not authenticated by the trusted-device directory');
+    const expectedFingerprint = await fingerprintSigningPublicKey(trusted.publicKeyJwk);
+    if (expectedFingerprint !== trusted.fingerprint ||
+        JSON.stringify(trusted.publicKeyJwk) !== JSON.stringify(record.senderSigningPublicKeyJwk)) {
+      throw new Error('Historical sender signing key does not match the authenticated directory');
+    }
+    restored.push(Object.freeze({ context, historyKey: record }));
+  }
+  return Object.freeze(restored);
+}
+
+/** Decrypt a historical row using a restored key only after sender-key revalidation. */
+export async function decryptWithRestoredPrivateTextHistoryKey({
+  row, restoredRecord, authenticatedSenderKeys
+}) {
+  const context = messageContext(row);
+  if (!restoredRecord || restoredRecord.context.conversationId !== context.conversationId ||
+      restoredRecord.context.messageId !== context.messageId ||
+      restoredRecord.context.senderId !== context.senderId) {
+    throw new Error('Restored history key does not match this message');
+  }
+  const record = restoredRecord.historyKey;
+  const trusted = authenticatedSenderKeys.find(entry => entry.accountId === context.senderId &&
+    entry.fingerprint === record.senderSigningFingerprint && entry.status === 'trusted');
+  if (!trusted || JSON.stringify(trusted.publicKeyJwk) !== JSON.stringify(record.senderSigningPublicKeyJwk) ||
+      await fingerprintSigningPublicKey(trusted.publicKeyJwk) !== trusted.fingerprint) {
+    throw new Error('Historical sender signing key is no longer authenticated');
+  }
+  return decryptPrivateTextWithRecoveredHistoryKey({
+    payload: signedPayload(row.encrypted_payload), context, record
+  });
+}
