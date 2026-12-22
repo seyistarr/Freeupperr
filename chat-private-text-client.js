@@ -118,8 +118,14 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
     return rows.map(row => ({ ...row, text: '', decryption_error: true }));
   }
   let identity = null;
-  try { identity = await localIdentity(sb, userId); } catch { /* recovered history keys can decrypt history while this device awaits approval */ }
+  try { identity = await localIdentity(sb, userId); } catch { /* Device approval is mandatory before any message content can be decrypted. */ }
   const devices = await directoryFor(sb, userId, conversationId);
+  if (!identity) {
+    // A recovery kit may restore opaque history keys locally, but possession of
+    // the kit must never authorize an unapproved device to read conversation
+    // content. The existing device-approval flow must succeed first.
+    return rows.map(row => ({ ...row, text: '', decryption_error: true }));
+  }
   const output = [];
   for (const row of rows) {
     if (row.encryption_version !== 1) {
