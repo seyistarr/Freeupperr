@@ -1,7 +1,7 @@
 import {
   encryptPrivateChatText, decryptPrivateChatMessages,
   preparePrivateTextDevice, consentPrivateChat,
-  createAndStorePrivateTextHistoryBackup,
+  createAndStorePrivateTextHistoryBackup, fetchCompleteEncryptedPrivateTextHistory,
   restoreStoredPrivateTextHistoryBackup,
   listStoredPrivateTextHistoryBackups
 } from './chat-private-text-client.js';
@@ -12,6 +12,9 @@ const api = {
   async prepare({ sb, userId }) { return preparePrivateTextDevice({ sb, userId }); },
   async consent({ sb, userId, conversationId }) {
     return consentPrivateChat({ sb, userId, conversationId });
+  },
+  async fetchCompleteEncryptedHistory({ sb, userId, conversationIds }) {
+    return fetchCompleteEncryptedPrivateTextHistory({ sb, userId, conversationIds });
   },
   async createRecoveryBackup({ sb, userId, rows }) {
     return createAndStorePrivateTextHistoryBackup({ sb, userId, rows });
