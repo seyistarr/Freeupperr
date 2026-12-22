@@ -39,11 +39,20 @@ function resolveLocalDevice(devices, accountId, deviceId) {
   return matches[0];
 }
 function resolveSenderSigningKey(devices, row, payload) {
-  const matches = devices.filter(device => device.account_id === row.sender_id &&
-    device.device_id === payload.senderDeviceId && device.status === 'trusted' &&
-    device.signing_public_key_jwk && /^[a-f0-9]{64}$/.test(device.signing_fingerprint || ''));
-  if (matches.length !== 1) throw new Error('Authenticated historical sender signing key is unavailable');
-  return matches[0];
+  const current = devices.filter(device => device.account_id === row.sender_id &&
+    device.device_id === payload.senderDeviceId &&
+    ['trusted','revoked','pending'].includes(device.status) &&
+    device.signing_public_key_jwk && /^[a-f0-9]{64}$/.test(device.signing_fingerprint || ''))
+    .map(device => ({ publicKeyJwk: device.signing_public_key_jwk,
+      fingerprint: device.signing_fingerprint }));
+  const historical = (devices.historicalSigningKeys || [])
+    .filter(device => device.account_id === row.sender_id &&
+      device.device_id === payload.senderDeviceId && device.public_key_jwk &&
+      /^[a-f0-9]{64}$/.test(device.fingerprint || ''))
+    .map(device => ({ publicKeyJwk: device.public_key_jwk, fingerprint: device.fingerprint }));
+  const unique = new Map([...current, ...historical].map(item => [item.fingerprint, item]));
+  if (unique.size !== 1) throw new Error('Authenticated historical sender signing key is unavailable or ambiguous');
+  return unique.values().next().value;
 }
 
 /**
@@ -75,14 +84,14 @@ export async function createPrivateTextHistoryBackup({
     if (!Array.isArray(devices)) throw new Error('Authenticated device directory is missing for a conversation');
     const sourceDevice = resolveLocalDevice(devices, accountId, localDeviceId);
     const sender = resolveSenderSigningKey(devices, row, payload);
-    const signingFingerprint = await fingerprintSigningPublicKey(sender.signing_public_key_jwk);
-    if (signingFingerprint !== sender.signing_fingerprint)
+    const signingFingerprint = await fingerprintSigningPublicKey(sender.publicKeyJwk);
+    if (signingFingerprint !== sender.fingerprint)
       throw new Error('Historical sender signing key does not match its authenticated registry fingerprint');
     const historyKey = await exportPrivateTextHistoryKey({
       payload: signedPayload(payload), signature: payload.signature, context,
       sourceDevice, sourcePrivateKey: localPrivateKey,
-      senderSigningPublicKeyJwk: sender.signing_public_key_jwk,
-      senderSigningFingerprint: sender.signing_fingerprint
+      senderSigningPublicKeyJwk: sender.publicKeyJwk,
+      senderSigningFingerprint: sender.fingerprint
     });
     records.push({ context, historyKey });
   }
@@ -131,7 +140,7 @@ export async function restorePrivateTextHistoryBackup({
     seen.add(id);
     const trusted = authenticatedSenderKeys.find(entry => entry.accountId === context.senderId &&
       entry.fingerprint === record?.senderSigningFingerprint &&
-      entry.publicKeyJwk && entry.status === 'trusted');
+      entry.publicKeyJwk && ['trusted','revoked','pending','historical'].includes(entry.status));
     if (!trusted) throw new Error('Historical sender signing key is not authenticated by the trusted-device directory');
     const expectedFingerprint = await fingerprintSigningPublicKey(trusted.publicKeyJwk);
     if (expectedFingerprint !== trusted.fingerprint ||
@@ -155,7 +164,8 @@ export async function decryptWithRestoredPrivateTextHistoryKey({
   }
   const record = restoredRecord.historyKey;
   const trusted = authenticatedSenderKeys.find(entry => entry.accountId === context.senderId &&
-    entry.fingerprint === record.senderSigningFingerprint && entry.status === 'trusted');
+    entry.fingerprint === record.senderSigningFingerprint &&
+    ['trusted','revoked','pending','historical'].includes(entry.status));
   if (!trusted || JSON.stringify(trusted.publicKeyJwk) !== JSON.stringify(record.senderSigningPublicKeyJwk) ||
       await fingerprintSigningPublicKey(trusted.publicKeyJwk) !== trusted.fingerprint) {
     throw new Error('Historical sender signing key is no longer authenticated');
