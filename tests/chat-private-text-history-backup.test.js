@@ -76,3 +76,40 @@ test('history backup fails closed when authenticated sender signing key is unava
     localDeviceId: recipient.device_id, localPrivateKey: recipient.privateKey
   }), /Authenticated historical sender signing key is unavailable/);
 });
+
+
+test('history backup and restore verify revoked sender history through its authenticated historical signing key', async () => {
+  const sender = await device(A, id('sender_historical_3003'));
+  const recipient = await device(B, id('recipient_historical_3003'));
+  const context = { conversationId: C, messageId: '66666666-6666-4666-8666-666666666666', senderId: A };
+  const payload = await encryptPrivateText('history signed before sender revocation', context, [sender, recipient]);
+  const signing = await generatePrivateTextSigningKeyPair();
+  payload.signature = await signPrivateTextPayload(payload, context, signing.privateKey);
+  payload.senderDeviceId = sender.device_id;
+  const fingerprint = await fingerprintSigningPublicKey(signing.publicKeyJwk);
+  sender.status = 'revoked';
+  const devices = [recipient];
+  Object.defineProperty(devices, 'historicalSigningKeys', {
+    value: [{ account_id: A, device_id: sender.device_id,
+      public_key_jwk: signing.publicKeyJwk, fingerprint, status: 'historical' }]
+  });
+  const row = { id: context.messageId, conversation_id: C, sender_id: A,
+    encryption_version: 1, encrypted_payload: payload };
+  const { secret } = generateE2EERecoveryKit();
+  const backup = await createPrivateTextHistoryBackup({
+    accountId: B, backupId, keyVersion: 1, recoverySecret: secret,
+    rows: [row], trustedDevicesByConversation: [{ conversationId: C, devices }],
+    localDeviceId: recipient.device_id, localPrivateKey: recipient.privateKey
+  });
+  const authenticatedSenderKeys = [{
+    accountId: A, fingerprint, publicKeyJwk: signing.publicKeyJwk, status: 'historical'
+  }];
+  const restored = await restorePrivateTextHistoryBackup({
+    accountId: B, backupId, keyVersion: 1, recoverySecret: secret,
+    encryptedBackup: backup, authenticatedSenderKeys
+  });
+  assert.equal(restored.length, 1);
+  assert.equal(await decryptWithRestoredPrivateTextHistoryKey({
+    row, restoredRecord: restored[0], authenticatedSenderKeys
+  }), 'history signed before sender revocation');
+});
