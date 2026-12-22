@@ -1,6 +1,10 @@
-import { encryptPrivateChatText, decryptPrivateChatMessages } from './chat-private-text-client.js';
-import { consentPrivateChat } from './chat-private-text-client.js';
-import { preparePrivateTextDevice } from './chat-private-text-client.js';
+import {
+  encryptPrivateChatText, decryptPrivateChatMessages,
+  preparePrivateTextDevice, consentPrivateChat,
+  createAndStorePrivateTextHistoryBackup,
+  restoreStoredPrivateTextHistoryBackup,
+  listStoredPrivateTextHistoryBackups
+} from './chat-private-text-client.js';
 
 const api = {
   encrypt: encryptPrivateChatText,
@@ -8,6 +12,17 @@ const api = {
   async prepare({ sb, userId }) { return preparePrivateTextDevice({ sb, userId }); },
   async consent({ sb, userId, conversationId }) {
     return consentPrivateChat({ sb, userId, conversationId });
+  },
+  async createRecoveryBackup({ sb, userId, rows }) {
+    return createAndStorePrivateTextHistoryBackup({ sb, userId, rows });
+  },
+  async restoreRecoveryBackup({ sb, userId, backupId, keyVersion, recoveryKit, conversationIds }) {
+    return restoreStoredPrivateTextHistoryBackup({
+      sb, userId, backupId, keyVersion, recoveryKit, conversationIds
+    });
+  },
+  async listRecoveryBackups({ sb, userId }) {
+    return listStoredPrivateTextHistoryBackups({ sb, userId });
   }
 };
 window.FreeUpperPrivateText = api;
