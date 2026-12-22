@@ -70,3 +70,32 @@ test('recovery rejects a non-participant target, a non-sender source and duplica
     targetDevice: recipient, sourceDevice: recipient, sourcePrivateKey: recipient.privateKey }));
   await assert.rejects(reissuePrivateTextDeviceEnvelope({ ...args, targetDevice: recipient }));
 });
+
+
+test('any trusted recipient device can export an encrypted history key and restore history without sender device', async () => {
+  const sender = await device(A, id('history_sender_2001'));
+  const recipient = await device(B, id('history_recipient_2001'));
+  const payload = await encryptPrivateText('history survives sender device loss', context, [sender, recipient]);
+  const signing = await generatePrivateTextSigningKeyPair();
+  const signature = await signPrivateTextPayload(payload, context, signing.privateKey);
+  const { fingerprintSigningPublicKey } = await import('../chat-private-device-signing.js');
+  const { exportPrivateTextHistoryKey, decryptPrivateTextWithRecoveredHistoryKey } =
+    await import('../chat-private-text-recovery.js');
+  const signingFingerprint = await fingerprintSigningPublicKey(signing.publicKeyJwk);
+
+  // The sender's device and private key are intentionally not passed to export.
+  const record = await exportPrivateTextHistoryKey({
+    payload, signature, context, sourceDevice: recipient,
+    sourcePrivateKey: recipient.privateKey,
+    senderSigningPublicKeyJwk: signing.publicKeyJwk,
+    senderSigningFingerprint: signingFingerprint
+  });
+  assert.equal(record.purpose, 'private-text-history-content-key');
+  assert.equal(JSON.stringify(record).includes('history survives sender device loss'), false);
+  assert.equal(await decryptPrivateTextWithRecoveredHistoryKey({ payload, context, record }),
+    'history survives sender device loss');
+  const altered = { ...payload, ciphertext: payload.ciphertext.slice(0, -1) +
+    (payload.ciphertext.endsWith('A') ? 'B' : 'A') };
+  await assert.rejects(decryptPrivateTextWithRecoveredHistoryKey({ payload: altered, context, record }));
+  assert.equal(await verifyPrivateTextPayload(payload, context, signature, signing.publicKeyJwk), true);
+});
