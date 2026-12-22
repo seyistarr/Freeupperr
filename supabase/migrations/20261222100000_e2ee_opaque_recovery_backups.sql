@@ -39,7 +39,7 @@ CREATE OR REPLACE FUNCTION public.e2ee_store_recovery_backup(
 ) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $function$
-DECLARE v_existing integer;
+DECLARE v_existing integer; v_existing_envelope jsonb; v_existing_bytes integer;
 BEGIN
   IF p_account_id IS NULL OR p_backup_id IS NULL OR p_key_version < 1
      OR p_envelope_bytes NOT BETWEEN 1 AND 6000000
@@ -57,12 +57,22 @@ BEGIN
   END IF;
 
   PERFORM pg_advisory_xact_lock(hashtextextended(p_account_id::text || ':' || p_backup_id::text, 73193));
-  SELECT key_version INTO v_existing
+  SELECT key_version,envelope,envelope_bytes
+    INTO v_existing,v_existing_envelope,v_existing_bytes
     FROM public.e2ee_recovery_backups
     WHERE account_id=p_account_id AND backup_id=p_backup_id
     FOR UPDATE;
-  IF FOUND AND p_key_version < v_existing THEN
-    RAISE EXCEPTION 'Recovery backup version rollback rejected' USING ERRCODE='42501';
+  IF FOUND THEN
+    IF p_key_version < v_existing THEN
+      RAISE EXCEPTION 'Recovery backup version rollback rejected' USING ERRCODE='42501';
+    END IF;
+    IF p_key_version = v_existing THEN
+      IF p_envelope IS DISTINCT FROM v_existing_envelope OR
+         p_envelope_bytes IS DISTINCT FROM v_existing_bytes THEN
+        RAISE EXCEPTION 'Recovery backup version is immutable' USING ERRCODE='42501';
+      END IF;
+      RETURN true;
+    END IF;
   END IF;
 
   INSERT INTO public.e2ee_recovery_backups(
