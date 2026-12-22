@@ -4934,7 +4934,11 @@
                         const result = await security.createRecoveryBackup({
                             sb, userId: currentUserId, rows
                         });
-                        status.textContent = 'Backup saved. Your recovery kit is shown once below. Store it somewhere safe; FreeUpper cannot retrieve it.';
+                        status.textContent = 'Backup saved. Keep both the backup ID and recovery kit somewhere safe. FreeUpper cannot retrieve your recovery kit.';
+                        const backupIdLabel = document.createElement('div');
+                        backupIdLabel.style.cssText = 'margin-top:8px;font-size:12px;overflow-wrap:anywhere;';
+                        backupIdLabel.textContent = 'Backup ID: ' + result.backupId;
+                        status.appendChild(backupIdLabel);
                         const kitBox = document.createElement('textarea');
                         kitBox.readOnly = true;
                         kitBox.value = result.recoveryKit;
