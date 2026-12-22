@@ -47,7 +47,7 @@ test('wrong recovery kit, tampering, and account or version substitution fail cl
   const bundle = encodeE2EERecoveryBundle({ schema: 1, test: 'opaque' });
   const envelope = await encryptE2EERecoveryBundle({ secret, bundle, context });
   await assert.rejects(decryptE2EERecoveryBundle({ secret: wrong, envelope, expectedContext: context }));
-  const damaged = { ...envelope, ciphertext: envelope.ciphertext.slice(0, -1) + (envelope.ciphertext.endsWith('A') ? 'B' : 'A') };
+  const damaged = { ...envelope, ciphertext: (envelope.ciphertext[0] === 'A' ? 'B' : 'A') + envelope.ciphertext.slice(1) };
   await assert.rejects(decryptE2EERecoveryBundle({ secret, envelope: damaged, expectedContext: context }));
   await assert.rejects(decryptE2EERecoveryBundle({
     secret, envelope, expectedContext: { ...context, keyVersion: 2 }
