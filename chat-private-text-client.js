@@ -7,6 +7,7 @@ import { encryptPrivateText, decryptPrivateText } from './chat-private-text-cryp
 import { signPrivateTextPayload, verifyPrivateTextPayload } from './chat-private-text-signatures.js';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE } from './chat-private-media-device-client.js';
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
+import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey } from './chat-private-text-history-backup.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
@@ -114,7 +115,8 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
     // encrypted, never reveal those legacy rows in its encrypted view.
     return rows.map(row => ({ ...row, text: '', decryption_error: true }));
   }
-  const identity = await localIdentity(sb, userId);
+  let identity = null;
+  try { identity = await localIdentity(sb, userId); } catch { /* recovered history keys can decrypt history while this device awaits approval */ }
   const devices = await directoryFor(sb, userId, conversationId);
   const output = [];
   for (const row of rows) {
@@ -138,12 +140,30 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
         signedPayload, context, payload.signature, sender.signing_public_key_jwk
       );
       if (!valid) throw new Error('Encrypted message signature verification failed');
-      const text = await decryptPrivateText(payload, context, {
-        accountId: userId, deviceId: identity.id,
-        keyVersion: devices.find(item => item.account_id === userId &&
-          item.device_id === identity.id)?.key_version,
-        privateKey: identity.privateKey
-      });
+      let text;
+      let ordinaryError = null;
+      if (identity) {
+        try {
+          text = await decryptPrivateText(payload, context, {
+            accountId: userId, deviceId: identity.id,
+            keyVersion: devices.find(item => item.account_id === userId &&
+              item.device_id === identity.id)?.key_version,
+            privateKey: identity.privateKey
+          });
+        } catch (error) { ordinaryError = error; }
+      }
+      if (text === undefined) {
+        const historyKey = await loadRestoredPrivateTextHistoryKey({ accountId: userId, context });
+        if (!historyKey) throw ordinaryError || new Error('No local device key or restored history key is available');
+        const authenticatedSenderKeys = devices
+          .filter(item => item.account_id === row.sender_id && item.status === 'trusted' &&
+            item.signing_public_key_jwk && item.signing_fingerprint)
+          .map(item => ({ accountId: item.account_id, fingerprint: item.signing_fingerprint,
+            publicKeyJwk: item.signing_public_key_jwk, status: item.status }));
+        text = await decryptWithRestoredPrivateTextHistoryKey({
+          row, restoredRecord: { context, historyKey }, authenticatedSenderKeys
+        });
+      }
       output.push({ ...row, text, decryption_error: false });
     } catch {
       output.push({ ...row, text: '', decryption_error: true });
