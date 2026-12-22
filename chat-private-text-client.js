@@ -294,12 +294,17 @@ export async function restoreStoredPrivateTextHistoryBackup({
     const directoriesForConversations = await Promise.all([...new Set(conversationIds)].map(async conversationId => ({
       conversationId, devices: await directoryFor(sb, userId, conversationId)
     })));
-    const authenticatedSenderKeys = directoriesForConversations.flatMap(({ devices }) =>
-      devices.filter(device => device.status === 'trusted' && device.signing_public_key_jwk &&
-        device.signing_fingerprint).map(device => ({
+    const authenticatedSenderKeys = directoriesForConversations.flatMap(({ devices }) => [
+      ...devices.filter(device => device.signing_public_key_jwk && device.signing_fingerprint)
+        .map(device => ({
           accountId: device.account_id, fingerprint: device.signing_fingerprint,
           publicKeyJwk: device.signing_public_key_jwk, status: device.status
-        })));
+        })),
+      ...(devices.historicalSigningKeys || []).map(device => ({
+        accountId: device.account_id, fingerprint: device.fingerprint,
+        publicKeyJwk: device.public_key_jwk, status: 'historical'
+      }))
+    ]);
     const unique = new Map();
     for (const item of authenticatedSenderKeys)
       unique.set(item.accountId + ':' + item.fingerprint, item);
