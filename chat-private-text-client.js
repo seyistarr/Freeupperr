@@ -211,17 +211,29 @@ export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, con
     throw new TypeError('Valid conversation IDs and page size are required');
   }
   const rows = [];
+  const seen = new Set();
   for (const conversationId of [...new Set(conversationIds)]) {
     let offset = 0;
     for (;;) {
+      // Page the complete conversation timeline, not only rows already marked
+      // encrypted. If any legacy/plaintext row remains in an E2EE conversation,
+      // fail closed instead of silently producing a backup that looks complete.
       const { data, error } = await sb.from('messages').select('*')
-        .eq('conversation_id', conversationId).eq('encryption_version', 1)
+        .eq('conversation_id', conversationId)
         .order('created_at', { ascending: true })
         .order('id', { ascending: true })
         .range(offset, offset + pageSize - 1);
       if (error) throw error;
       const page = data || [];
-      rows.push(...page);
+      for (const row of page) {
+        if (row?.encryption_version !== 1 || row?.text != null ||
+            row?.encrypted_payload == null) {
+          throw new Error('Complete recovery is unavailable: this conversation contains a message that is not stored as encrypted-only ciphertext');
+        }
+        if (seen.has(row.id)) throw new Error('Encrypted history paging returned a duplicate message');
+        seen.add(row.id);
+        rows.push(row);
+      }
       if (page.length < pageSize) break;
       offset += page.length;
     }
