@@ -371,10 +371,20 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const readTrustedDevices=async userId=>db.from("e2ee_devices")
         .select("device_id,public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,signing_key_version,key_version,status")
         .eq("account_id",userId).eq("status","trusted").order("created_at",{ascending:true});
-      const [ownResult,peerResult]=await Promise.all([
-        readTrustedDevices(accountId),readTrustedDevices(peerId)
+      const readHistoricalSigningKeys=async userId=>Promise.all([
+        db.from("e2ee_devices")
+          .select("device_id,signing_public_key_jwk,signing_fingerprint,signing_key_version,status")
+          .eq("account_id",userId),
+        db.from("e2ee_device_key_history")
+          .select("device_id,signing_public_key_jwk,signing_fingerprint,signing_key_version")
+          .eq("account_id",userId)
       ]);
-      if(ownResult.error||peerResult.error)
+      const [ownResult,peerResult,ownSigningResults,peerSigningResults]=await Promise.all([
+        readTrustedDevices(accountId),readTrustedDevices(peerId),
+        readHistoricalSigningKeys(accountId),readHistoricalSigningKeys(peerId)
+      ]);
+      if(ownResult.error||peerResult.error||ownSigningResults.some(result=>result.error)||
+         peerSigningResults.some(result=>result.error))
         return json(503,{error:"Recipient device directory unavailable"},cors);
       const validDevice=row=>row&&DEVICE.test(row.device_id||"")&&
         publicJwk(row.public_key_jwk)&&publicJwk(row.signing_public_key_jwk)&&
@@ -383,10 +393,35 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       if(!ownResult.data?.length||!peerResult.data?.length||
          [...ownResult.data,...peerResult.data].some(row=>!validDevice(row)))
         return json(409,{error:"Both participants need an approved trusted device before private messaging"},cors);
+      // Historical signing public keys remain available to verify signatures on
+      // old ciphertext after a sender device is revoked or its signing key rotates.
+      // They are never returned as recipient encryption devices.
+      const historicalSigningKeys=[];
+      for(const [ownerId,current,history] of [
+        [accountId,ownSigningResults[0].data||[],ownSigningResults[1].data||[]],
+        [peerId,peerSigningResults[0].data||[],peerSigningResults[1].data||[]]
+      ]) {
+        for(const row of current) {
+          if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
+             FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
+             row.signing_key_version>0)
+            historicalSigningKeys.push({account_id:ownerId,device_id:row.device_id,
+              public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
+              key_version:row.signing_key_version,status:row.status});
+        }
+        for(const row of history) {
+          if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
+             FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
+             row.signing_key_version>0)
+            historicalSigningKeys.push({account_id:ownerId,device_id:row.device_id,
+              public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
+              key_version:row.signing_key_version,status:"historical"});
+        }
+      }
       return json(200,{conversationId,devices:[
         ...ownResult.data.map(row=>({...row,account_id:accountId})),
         ...peerResult.data.map(row=>({...row,account_id:peerId}))
-      ]},cors);
+      ],historicalSigningKeys},cors);
     }
     if(body.action==="list") {
       const {data,error}=await db.from("e2ee_devices")
