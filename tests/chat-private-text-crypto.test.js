@@ -88,7 +88,7 @@ test('ECDSA signatures authenticate ciphertext, envelopes and message context', 
   const payload = await encryptPrivateText('signed private text', context, [sender, recipient]);
   const signature = await signPrivateTextPayload(payload, context, signing.privateKey);
   assert.equal(await verifyPrivateTextPayload(payload, context, signature, signing.publicKeyJwk), true);
-  const tampered = { ...payload, ciphertext: payload.ciphertext.slice(0, -2) + 'AA' };
+  const tampered = { ...payload, ciphertext: (payload.ciphertext[0] === 'A' ? 'B' : 'A') + payload.ciphertext.slice(1) };
   assert.equal(await verifyPrivateTextPayload(tampered, context, signature, signing.publicKeyJwk), false);
   assert.equal(await verifyPrivateTextPayload(payload,
     { ...context, messageId: '66666666-6666-4666-8666-666666666666' },
