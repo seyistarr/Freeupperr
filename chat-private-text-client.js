@@ -7,7 +7,9 @@ import { encryptPrivateText, decryptPrivateText } from './chat-private-text-cryp
 import { signPrivateTextPayload, verifyPrivateTextPayload } from './chat-private-text-signatures.js';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE } from './chat-private-media-device-client.js';
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
-import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey } from './chat-private-text-history-backup.js';
+import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js';
+import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js';
+import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups } from './chat-private-media-device-client.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
@@ -170,4 +172,97 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
     }
   }
   return output;
+}
+
+
+/**
+ * Create and upload a recovery-kit-encrypted history backup from the complete
+ * encrypted rows supplied by the caller. The recovery kit is returned once and
+ * is never sent to the server. Callers must page all encrypted history before
+ * invoking this function; a partial row set is not represented as complete.
+ */
+export async function createAndStorePrivateTextHistoryBackup({ sb, userId, rows }) {
+  if (!Array.isArray(rows) || rows.length === 0)
+    throw new TypeError('Complete encrypted message history is required');
+  if (rows.some(row => row?.encryption_version !== 1))
+    throw new Error('History backup requires encrypted-only message rows');
+  const session = await sessionFor(sb, userId);
+  const identity = await localIdentity(sb, userId);
+  const conversationIds = [...new Set(rows.map(row => row.conversation_id))];
+  if (conversationIds.some(id => !UUID.test(id || '')))
+    throw new Error('Encrypted history contains an invalid conversation ID');
+  const trustedDevicesByConversation = await Promise.all(conversationIds.map(async conversationId => ({
+    conversationId, devices: await directoryFor(sb, userId, conversationId)
+  })));
+  const { kit, secret } = generateE2EERecoveryKit();
+  const backupId = crypto.randomUUID();
+  const keyVersion = 1;
+  try {
+    const envelope = await createPrivateTextHistoryBackup({
+      accountId: userId, backupId, keyVersion, recoverySecret: secret,
+      rows, trustedDevicesByConversation, localDeviceId: identity.id,
+      localPrivateKey: identity.privateKey
+    });
+    await storeE2EERecoveryBackup({
+      accessToken: session.access_token, backupId, keyVersion, envelope
+    });
+    return Object.freeze({
+      backupId, keyVersion, recoveryKit: kit,
+      encryptedMessageCount: rows.length,
+      uploaded: true,
+      warning: 'Store this recovery kit securely. It cannot be retrieved from FreeUpper.'
+    });
+  } finally {
+    secret.fill(0);
+  }
+}
+
+/**
+ * Restore a previously uploaded history backup. Conversation IDs must come
+ * from the caller's authenticated conversation history so every sender key is
+ * checked against the current trusted-device directory before local storage.
+ */
+export async function restoreStoredPrivateTextHistoryBackup({
+  sb, userId, backupId, keyVersion = 1, recoveryKit, conversationIds
+}) {
+  if (!UUID.test(backupId || '') || !Array.isArray(conversationIds) ||
+      !conversationIds.length || conversationIds.some(id => !UUID.test(id || '')))
+    throw new TypeError('Backup ID and authenticated conversation IDs are required');
+  const session = await sessionFor(sb, userId);
+  const result = await fetchE2EERecoveryBackup({
+    accessToken: session.access_token, backupId
+  });
+  const envelope = result?.envelope || result?.backup?.envelope;
+  if (!envelope) throw new Error('Encrypted recovery backup was not found');
+  const secret = parseE2EERecoveryKit(recoveryKit);
+  try {
+    const directoriesForConversations = await Promise.all([...new Set(conversationIds)].map(async conversationId => ({
+      conversationId, devices: await directoryFor(sb, userId, conversationId)
+    })));
+    const authenticatedSenderKeys = directoriesForConversations.flatMap(({ devices }) =>
+      devices.filter(device => device.status === 'trusted' && device.signing_public_key_jwk &&
+        device.signing_fingerprint).map(device => ({
+          accountId: device.account_id, fingerprint: device.signing_fingerprint,
+          publicKeyJwk: device.signing_public_key_jwk, status: device.status
+        })));
+    const unique = new Map();
+    for (const item of authenticatedSenderKeys)
+      unique.set(item.accountId + ':' + item.fingerprint, item);
+    const records = await restorePrivateTextHistoryBackup({
+      accountId: userId, backupId, keyVersion, recoverySecret: secret,
+      encryptedBackup: envelope, authenticatedSenderKeys: [...unique.values()]
+    });
+    const stored = await persistRestoredPrivateTextHistoryKeys({ accountId: userId, records });
+    return Object.freeze({
+      status: 'history_restored', restoredMessageCount: stored.stored,
+      deviceApprovalStillRequired: true
+    });
+  } finally {
+    secret.fill(0);
+  }
+}
+
+export async function listStoredPrivateTextHistoryBackups({ sb, userId }) {
+  const session = await sessionFor(sb, userId);
+  return listE2EERecoveryBackups({ accessToken: session.access_token });
 }
