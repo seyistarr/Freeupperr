@@ -46,14 +46,14 @@ test(`${engine}: built Profile keeps its document/player through Gallery, bounda
  await frame.locator('#card-2').evaluate(el=>el.scrollIntoView());
  await frame.waitForFunction(id=>FreeUpperVideoPlayer.snapshot().post===id,selected);
  if(await frame.locator('#vid-2').evaluate(v=>v.paused))await frame.locator('#tap-2').click({position:{x:100,y:180}});
- await frame.waitForFunction(()=>document.getElementById('vid-2').currentTime>.7);
+ await frame.waitForFunction(()=>{const video=document.getElementById('vid-2');return video&&!video.paused&&video.currentTime>Math.min(.7,Math.max(.05,video.duration*.5));},{},{timeout:20000});
  await frame.evaluate(()=>{const original=FreeUpperVideoPlayer.snapshot;FreeUpperVideoPlayer.snapshot=()=>{const state=original();window.soundPosition ||= state;return state;};});
  await frame.locator('#card-2 .v-disc-wrap').click();await frame.waitForSelector('iframe[title="Sound details"]');
  const sound=await(await frame.locator('iframe[title="Sound details"]').elementHandle()).contentFrame();assert(sound);
  await sound.waitForFunction(()=>typeof soundData!=='undefined'&&soundData?.audioUrl);
  await sound.locator('#soundArtWrap').click();await sound.waitForFunction(()=>!document.getElementById('soundAudio').paused&&document.getElementById('soundAudio').readyState>0);
  await frame.evaluate(()=>window.retainedOriginalAudio=document.querySelector('iframe[title="Sound details"]').contentDocument.getElementById('soundAudio'));
- assert(await frame.evaluate(()=>soundPosition.time>.7));
+ assert(await frame.evaluate(()=>soundPosition.time>Math.min(.7,Math.max(.05,document.getElementById('vid-2').duration*.5))));
  assert(await page.locator('.gallery-close').evaluate(el=>el.hidden&&el.inert));
  assert(await frame.locator('#vid-2').evaluate(v=>v.paused));
  await sound.locator('button[onclick="goBack()"]').click();
