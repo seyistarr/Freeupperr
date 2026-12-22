@@ -181,11 +181,15 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
       if (text === undefined) {
         const historyKey = await loadRestoredPrivateTextHistoryKey({ accountId: userId, context });
         if (!historyKey) throw ordinaryError || new Error('No local device key or restored history key is available');
-        const authenticatedSenderKeys = devices
-          .filter(item => item.account_id === row.sender_id && item.status === 'trusted' &&
+        const authenticatedSenderKeys = [
+          ...devices.filter(item => item.account_id === row.sender_id &&
             item.signing_public_key_jwk && item.signing_fingerprint)
-          .map(item => ({ accountId: item.account_id, fingerprint: item.signing_fingerprint,
-            publicKeyJwk: item.signing_public_key_jwk, status: item.status }));
+            .map(item => ({ accountId: item.account_id, fingerprint: item.signing_fingerprint,
+              publicKeyJwk: item.signing_public_key_jwk, status: item.status })),
+          ...(devices.historicalSigningKeys || []).filter(item => item.account_id === row.sender_id)
+            .map(item => ({ accountId: item.account_id, fingerprint: item.fingerprint,
+              publicKeyJwk: item.public_key_jwk, status: 'historical' }))
+        ];
         text = await decryptWithRestoredPrivateTextHistoryKey({
           row, restoredRecord: { context, historyKey }, authenticatedSenderKeys
         });
