@@ -134,7 +134,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
     if(sessionError||recentSession!==true)
       return json(401,{error:"Recent authentication required"},cors);
     const raw=await req.text();
-    if(raw.length>24_000)return json(413,{error:"Request too large"},cors);
+    if(raw.length>6_100_000)return json(413,{error:"Request too large"},cors);
     const body=JSON.parse(raw);
     if(!body||typeof body!=="object"||Array.isArray(body))return json(400,{error:"Invalid request"},cors);
 
@@ -280,6 +280,59 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(200,{status:"rotated",keyVersion:data},cors);
       }
       return json(400,{error:"Challenge operation mismatch"},cors);
+    }
+    if(body.action==="recovery-backup-put") {
+      const envelope=body.envelope;
+      if(!envelope||typeof envelope!=="object"||Array.isArray(envelope))
+        return json(400,{error:"Invalid encrypted recovery backup"},cors);
+      const backupId=body.backupId, keyVersion=body.keyVersion;
+      if(typeof backupId!=="string"||!UUID.test(backupId)||
+         !Number.isSafeInteger(keyVersion)||keyVersion<1||
+         envelope.format!=="freeupper-e2ee-backup"||envelope.version!==1||
+         envelope.accountId!==accountId||envelope.backupId!==backupId||
+         envelope.keyVersion!==keyVersion||envelope.kdf!=="HKDF-SHA-256"||
+         envelope.cipher!=="AES-256-GCM"||
+         typeof envelope.salt!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(envelope.salt)||
+         typeof envelope.nonce!=="string"||!/^[A-Za-z0-9_-]{16}$/.test(envelope.nonce)||
+         typeof envelope.ciphertext!=="string"||!/^[A-Za-z0-9_-]+$/.test(envelope.ciphertext))
+        return json(400,{error:"Invalid encrypted recovery backup"},cors);
+      const serialized=JSON.stringify(envelope);
+      if(enc.encode(serialized).byteLength>6_000_000)
+        return json(413,{error:"Encrypted recovery backup is too large"},cors);
+      const {data,error}=await db.rpc("e2ee_store_recovery_backup",{
+        p_account_id:accountId,p_backup_id:backupId,p_key_version:keyVersion,
+        p_envelope:envelope,p_envelope_bytes:enc.encode(serialized).byteLength
+      });
+      if(error||data!==true)return json(409,{error:"Encrypted recovery backup could not be stored"},cors);
+      return json(200,{stored:true,backupId,keyVersion},cors);
+    }
+    if(body.action==="recovery-backup-get") {
+      const backupId=body.backupId;
+      if(typeof backupId!=="string"||!UUID.test(backupId))
+        return json(400,{error:"Invalid recovery backup identity"},cors);
+      const {data,error}=await db.from("e2ee_recovery_backups")
+        .select("backup_id,key_version,envelope,created_at,updated_at")
+        .eq("account_id",accountId).eq("backup_id",backupId).maybeSingle();
+      if(error)return json(503,{error:"Recovery backup unavailable"},cors);
+      if(!data)return json(404,{error:"Recovery backup not found"},cors);
+      return json(200,{backupId:data.backup_id,keyVersion:data.key_version,
+        envelope:data.envelope,updatedAt:data.updated_at},cors);
+    }
+    if(body.action==="recovery-backup-list") {
+      const {data,error}=await db.from("e2ee_recovery_backups")
+        .select("backup_id,key_version,created_at,updated_at")
+        .eq("account_id",accountId).order("updated_at",{ascending:false}).limit(10);
+      if(error)return json(503,{error:"Recovery backup directory unavailable"},cors);
+      return json(200,{backups:data||[]},cors);
+    }
+    if(body.action==="recovery-backup-delete") {
+      const backupId=body.backupId;
+      if(typeof backupId!=="string"||!UUID.test(backupId))
+        return json(400,{error:"Invalid recovery backup identity"},cors);
+      const {data,error}=await db.from("e2ee_recovery_backups")
+        .delete().eq("account_id",accountId).eq("backup_id",backupId).select("backup_id");
+      if(error)return json(503,{error:"Recovery backup deletion failed"},cors);
+      return json(200,{deleted:Array.isArray(data)&&data.length===1},cors);
     }
     if(body.action==="consent-conversation") {
       const conversationId=body.conversationId;
