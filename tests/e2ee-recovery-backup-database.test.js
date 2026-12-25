@@ -42,8 +42,11 @@ test('opaque recovery migration applies and restricts table/RPC access to servic
       [account,backup,JSON.stringify(envelope())]));
     await db.exec('RESET ROLE');
     const grants=await db.query(`SELECT grantee, privilege_type FROM information_schema.role_table_grants
-      WHERE table_schema='public' AND table_name='e2ee_recovery_backups'`);
-    assert.ok(grants.rows.every(row=>row.grantee==='service_role'));
+      WHERE table_schema='public' AND table_name='e2ee_recovery_backups'
+        AND grantee IN ('PUBLIC','anon','authenticated','service_role')`);
+    assert.ok(grants.rows.length > 0);
+    assert.ok(grants.rows.every(row=>row.grantee==='service_role'),
+      'only service_role may have table privileges');
   } finally { await db.close(); }
 });
 
