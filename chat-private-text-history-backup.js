@@ -183,40 +183,101 @@ export async function decryptWithRestoredPrivateTextHistoryKey({
  * portable copy.
  */
 const HISTORY_DB = 'freeupper-e2ee-history-keys';
+const HISTORY_DB_VERSION = 2;
 const HISTORY_STORE = 'history-keys';
+const HISTORY_WRAPPING_STORE = 'history-key-wrapping-keys';
+const historyEncoder = new TextEncoder();
+const historyDecoder = new TextDecoder('utf-8', { fatal: true });
 function historyKeyId(accountId, context) {
   if (!UUID.test(accountId || '') ||
       ![context?.conversationId, context?.messageId, context?.senderId].every(value => UUID.test(value || '')))
     throw new TypeError('Invalid account or message context for recovered history key');
   return accountId + ':' + context.conversationId + ':' + context.messageId;
 }
+function encodeHistoryBytes(value) {
+  let binary = '';
+  for (const byte of new Uint8Array(value)) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+function decodeHistoryBytes(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value))
+    throw new TypeError('Invalid encrypted local history-key encoding');
+  const padded = value.replaceAll('-', '+').replaceAll('_', '/') +
+    '='.repeat((4 - value.length % 4) % 4);
+  return Uint8Array.from(atob(padded), character => character.charCodeAt(0));
+}
+function historyKeyAad(accountId, id) {
+  return historyEncoder.encode(['freeupper-e2ee-local-history-key-v1', accountId, id].join('|'));
+}
 function openHistoryDb(indexedDBImpl = globalThis.indexedDB) {
   if (!indexedDBImpl?.open) throw new Error('IndexedDB is unavailable for recovered message keys');
   return new Promise((resolve, reject) => {
-    const request = indexedDBImpl.open(HISTORY_DB, 1);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(HISTORY_STORE))
-        request.result.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
+    const request = indexedDBImpl.open(HISTORY_DB, HISTORY_DB_VERSION);
+    request.onupgradeneeded = event => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(HISTORY_STORE)) {
+        db.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
+      } else if (event.oldVersion < 2) {
+        // Version 1 stored raw content-key records. They were never production
+        // released; discard them rather than silently retaining plaintext keys.
+        request.transaction.objectStore(HISTORY_STORE).clear();
+      }
+      if (!db.objectStoreNames.contains(HISTORY_WRAPPING_STORE))
+        db.createObjectStore(HISTORY_WRAPPING_STORE, { keyPath: 'accountId' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('Unable to open recovered history-key storage'));
     request.onblocked = () => reject(new Error('Recovered history-key storage upgrade is blocked'));
   });
 }
+async function localHistoryWrappingKey(db, accountId) {
+  const generated = await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+  );
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(HISTORY_WRAPPING_STORE, 'readwrite');
+    const store = tx.objectStore(HISTORY_WRAPPING_STORE);
+    const get = store.get(accountId);
+    let selected = null;
+    get.onsuccess = () => {
+      if (get.result?.key) selected = get.result.key;
+      else {
+        selected = generated;
+        store.add({ accountId, key: generated, createdAt: Date.now() });
+      }
+    };
+    get.onerror = () => { try { tx.abort(); } catch {} };
+    tx.oncomplete = () => selected ? resolve(selected) : reject(new Error('Local history-key wrapper unavailable'));
+    tx.onerror = () => reject(tx.error || new Error('Unable to access local history-key wrapper'));
+    tx.onabort = () => reject(tx.error || new Error('Local history-key wrapper transaction aborted'));
+  });
+}
 export async function persistRestoredPrivateTextHistoryKeys({ accountId, records, indexedDBImpl } = {}) {
   if (!UUID.test(accountId || '') || !Array.isArray(records) || !records.length)
     throw new TypeError('Account and restored history-key records are required');
-  const prepared = records.map(item => {
+  const validated = records.map(item => {
     const id = historyKeyId(accountId, item?.context);
     const key = item?.historyKey;
     if (key?.purpose !== 'private-text-history-content-key' ||
         key.conversationId !== item.context.conversationId ||
         key.messageId !== item.context.messageId || key.senderId !== item.context.senderId)
       throw new Error('Recovered history key does not match its message context');
-    return { id, accountId, context: item.context, historyKey: key, savedAt: Date.now() };
+    return { id, accountId, historyKey: key };
   });
   const db = await openHistoryDb(indexedDBImpl);
   try {
+    const wrappingKey = await localHistoryWrappingKey(db, accountId);
+    const prepared = await Promise.all(validated.map(async item => {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ciphertext = await crypto.subtle.encrypt({
+        name: 'AES-GCM', iv, additionalData: historyKeyAad(accountId, item.id), tagLength: 128
+      }, wrappingKey, historyEncoder.encode(JSON.stringify(item.historyKey)));
+      return {
+        id: item.id, accountId, schemaVersion: 1,
+        iv: encodeHistoryBytes(iv), ciphertext: encodeHistoryBytes(ciphertext),
+        savedAt: Date.now()
+      };
+    }));
     await new Promise((resolve, reject) => {
       const tx = db.transaction(HISTORY_STORE, 'readwrite');
       const store = tx.objectStore(HISTORY_STORE);
@@ -225,19 +286,41 @@ export async function persistRestoredPrivateTextHistoryKeys({ accountId, records
       tx.onerror = () => reject(tx.error || new Error('Unable to persist recovered history keys'));
       tx.onabort = () => reject(tx.error || new Error('Recovered history-key transaction aborted'));
     });
+    return { stored: prepared.length };
   } finally { db.close(); }
-  return { stored: prepared.length };
 }
 export async function loadRestoredPrivateTextHistoryKey({ accountId, context, indexedDBImpl } = {}) {
   const id = historyKeyId(accountId, context);
   const db = await openHistoryDb(indexedDBImpl);
   try {
-    return await new Promise((resolve, reject) => {
+    const stored = await new Promise((resolve, reject) => {
       const tx = db.transaction(HISTORY_STORE, 'readonly');
       const request = tx.objectStore(HISTORY_STORE).get(id);
-      request.onsuccess = () => resolve(request.result?.historyKey || null);
+      request.onsuccess = () => resolve(request.result || null);
       request.onerror = () => reject(request.error || new Error('Unable to read recovered history key'));
     });
+    if (!stored) return null;
+    if (stored.accountId !== accountId || stored.id !== id || stored.schemaVersion !== 1)
+      throw new Error('Stored local history key has invalid account binding');
+    const wrappingKey = await new Promise((resolve, reject) => {
+      const tx = db.transaction(HISTORY_WRAPPING_STORE, 'readonly');
+      const request = tx.objectStore(HISTORY_WRAPPING_STORE).get(accountId);
+      request.onsuccess = () => resolve(request.result?.key || null);
+      request.onerror = () => reject(request.error || new Error('Unable to read local history-key wrapper'));
+    });
+    if (!wrappingKey || wrappingKey.type !== 'secret' || wrappingKey.extractable !== false ||
+        wrappingKey.algorithm?.name !== 'AES-GCM')
+      throw new Error('Local history-key wrapper is unavailable');
+    const plaintext = await crypto.subtle.decrypt({
+      name: 'AES-GCM', iv: decodeHistoryBytes(stored.iv),
+      additionalData: historyKeyAad(accountId, id), tagLength: 128
+    }, wrappingKey, decodeHistoryBytes(stored.ciphertext));
+    const record = JSON.parse(historyDecoder.decode(plaintext));
+    if (record?.purpose !== 'private-text-history-content-key' ||
+        record.conversationId !== context.conversationId ||
+        record.messageId !== context.messageId || record.senderId !== context.senderId)
+      throw new Error('Decrypted local history key does not match its message context');
+    return record;
   } finally { db.close(); }
 }
 export async function clearRestoredPrivateTextHistoryKeys({ accountId, indexedDBImpl } = {}) {
@@ -245,7 +328,7 @@ export async function clearRestoredPrivateTextHistoryKeys({ accountId, indexedDB
   const db = await openHistoryDb(indexedDBImpl);
   try {
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(HISTORY_STORE, 'readwrite');
+      const tx = db.transaction([HISTORY_STORE, HISTORY_WRAPPING_STORE], 'readwrite');
       const store = tx.objectStore(HISTORY_STORE);
       const request = store.openCursor();
       request.onsuccess = () => {
@@ -254,6 +337,7 @@ export async function clearRestoredPrivateTextHistoryKeys({ accountId, indexedDB
         if (cursor.value?.accountId === accountId) cursor.delete();
         cursor.continue();
       };
+      tx.objectStore(HISTORY_WRAPPING_STORE).delete(accountId);
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error || new Error('Unable to clear recovered history keys'));
       tx.onabort = () => reject(tx.error || new Error('Recovered history-key clear aborted'));
