@@ -4,6 +4,7 @@ import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './cha
 import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDeviceSigningIdentity,
   loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js';
 import { createDeviceSigningProof, generateDeviceSigningKeyPair } from './chat-private-device-signing.js';
+import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -165,6 +166,30 @@ export async function listE2EERecoveryBackups({ accessToken }) {
 export async function deleteE2EERecoveryBackup({ accessToken, backupId }) {
   assertSession(accessToken);
   return request(accessToken, { action: 'recovery-backup-delete', backupId });
+}
+
+
+/** Start a recovery challenge for a fresh local identity. The server returns a
+ * short-lived, account/backup/device/fingerprint/trust-epoch-bound transcript. */
+export async function createE2EERecoveryChallenge({ accessToken, backupId, deviceId,
+  ecdhPublicKeyJwk, ecdhFingerprint, signingPublicKeyJwk, signingFingerprint }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  if (typeof backupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(backupId) ||
+      !/^[a-f0-9]{64}$/.test(ecdhFingerprint || '') ||
+      !/^[a-f0-9]{64}$/.test(signingFingerprint || ''))
+    throw new TypeError('Invalid recovery challenge context');
+  return request(accessToken, { action:'recovery-challenge', backupId, deviceId,
+    ecdhPublicKeyJwk, ecdhFingerprint, signingPublicKeyJwk, signingFingerprint });
+}
+
+/** Prove recovery-kit possession; server creates a pending device only. */
+export async function finalizeE2EERecovery({ accessToken, challenge,
+  recoveryAuthorityPrivateKey, label = 'Recovered device' }) {
+  assertSession(accessToken);
+  const signature = await signE2EERecoveryChallenge(recoveryAuthorityPrivateKey, challenge);
+  return request(accessToken, { action:'recovery-finalize',
+    challengeId:challenge.challengeId, nonce:challenge.nonce, signature,
+    label:String(label).trim().slice(0,80) || 'Recovered device' });
 }
 
 export async function listE2EEDeviceAudit({ accessToken }) {
