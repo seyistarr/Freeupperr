@@ -1,6 +1,6 @@
 # FreeUpper E2EE Encrypted Backup and Secure Device Recovery
 
-Status: implementation specification; no production behavior changes.
+Status: implemented on the PR branch; production rollout remains disabled pending final review, two-account browser verification, and explicit production migration/deployment approval.
 
 ## Security invariants
 
@@ -58,8 +58,8 @@ Never bypass this by changing a pending device to trusted in SQL.
 3. Client downloads the opaque backup and validates manifest, version, account binding, and integrity.
 4. Client derives the wrapping key locally and decrypts the key bundle. A wrong phrase yields a generic failure and rate-limited attempts; the server cannot test guesses.
 5. Client imports the recovered identity/conversation keys as non-extractable runtime keys and verifies public-key fingerprints against the signed backup manifest.
-6. Client creates fresh device ECDH and ECDSA identities and signs a recovery challenge using a recovery-authorized key from the bundle. Server verifies proof and atomically establishes a new trust epoch, marks the new device trusted, revokes lost devices, and appends an immutable audit event.
-7. Each conversation peer receives a device/key-change notification. Existing conversation encryption remains paused until the peer's client verifies the new device set and re-establishes recipient key envelopes.
+6. Client creates fresh device ECDH and ECDSA identities and signs a recovery challenge using a recovery-authorized key from the bundle. Server verifies the recovery-kit proof, consumes the challenge once, records the new device as **pending**, and appends an audit event. Recovery-kit possession alone never trusts a device or revokes an existing device.
+7. An existing trusted device must separately approve the recovered pending device through the established two-proof approval protocol. Only after approval can the recovered device use its local restored history keys. Existing trusted devices are not automatically revoked; loss revocation is a separate authenticated action. Conversation encryption remains paused until peers verify the new device set and recipient key envelopes.
 8. Client confirms successful local key import and backup integrity before the server finalizes the recovery transaction. Recovery operations must be idempotent and replay-resistant.
 
 If the user has neither a trusted device nor a valid recovery kit, historical keys cannot be recovered. Offer a clearly labeled cryptographic reset that starts a new epoch; do not represent it as restoring old history.
@@ -69,7 +69,7 @@ If the user has neither a trusted device nor a valid recovery kit, historical ke
 - Service-role-only RPCs with narrowly scoped arguments and explicit EXECUTE revocation from PUBLIC, anon, and authenticated.
 - Verify Supabase JWT, account subject, session ID, recent-session status, recovery challenge expiry, nonce uniqueness, and proof signatures.
 - Bind challenge to account, current trust epoch, new device IDs, key fingerprints, backup generation, operation, and expiry.
-- Atomic transaction: consume challenge, validate epoch, revoke designated lost devices, register new device, rotate epoch, and append audit row.
+- Atomic transaction: consume challenge, validate authority/trust epoch, register recovered device as pending, and append audit row. Never promote a recovered device based only on recovery-kit proof; approval is a separate two-proof operation.
 - No arbitrary account IDs supplied by clients; derive account identity from verified JWT.
 - Rate-limit recovery attempts and alert on recovery/new-device events.
 - Do not log bearer tokens, recovery phrases, decrypted bundles, or message content.
@@ -88,8 +88,8 @@ Use short-lived scoped upload/download authorization or an authenticated Worker 
 1. Cryptographic primitives and recovery-kit format with deterministic test vectors.
 2. Client-side backup export/import and IndexedDB migration; no server trust changes.
 3. Opaque R2 storage and owner-scoped backup metadata.
-4. Recovery challenge/RPC and atomic trust-epoch transition.
-5. Conversation key-envelope refresh and peer notifications.
+4. Recovery-authority registration, single-use challenge/RPC, trust-epoch validation, and pending-device creation.
+5. Existing trusted-device approval, conversation key-envelope refresh, and peer notifications.
 6. Two-account, multi-device, lost-device, wrong-phrase, replay, tampering, stale-backup, and interrupted-recovery tests.
 7. Limited opt-in production canary; keep broad E2EE activation disabled until all gates pass.
 
