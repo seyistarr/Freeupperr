@@ -1891,8 +1891,8 @@
             modal.innerHTML = `
                 <div class="fu-confirm-card" role="dialog" aria-modal="true" aria-labelledby="fuDeviceApprovalTitle">
                     <h3 id="fuDeviceApprovalTitle">This device needs approval</h3>
-                    <p>This browser is a new encrypted-messaging device for your account. Choose how to trust it:</p>
-                    <p><strong>Approve on another device</strong> — open FreeUpper on a device you already use for encrypted chats, open a chat profile, and approve this device under “Devices awaiting approval”.</p>
+                    <p>This is a new device for encrypted chats on your account. Choose how to trust it:</p>
+                    <p><strong>Approve on another device</strong> — on a device you already use for encrypted chats, open Chat Info and approve this device.</p>
                     <div class="fu-confirm-actions" style="flex-direction:column;align-items:stretch">
                         <button type="button" id="fuDeviceApprovalRestore">Restore with recovery kit</button>
                         <button type="button" id="fuDeviceApprovalReset" class="fu-confirm-danger">Reset encryption on this device</button>
@@ -4967,14 +4967,14 @@
             if (!recoveryPanel) {
                 recoveryPanel = document.createElement('section');
                 recoveryPanel.id = recoveryPanelId;
-                recoveryPanel.style.cssText = 'margin:16px 0;padding:14px;border:1px solid var(--border-color,rgba(128,128,128,.25));border-radius:14px;';
+                recoveryPanel.style.cssText = 'margin:16px 0;padding:16px;border:1px solid var(--border-color,rgba(128,128,128,.25));border-radius:16px;text-align:left;';
                 recoveryPanel.innerHTML = `
-                  <div style="font-weight:650;margin-bottom:5px">Encrypted recovery</div>
-                  <div style="font-size:12px;opacity:.75;margin-bottom:10px">Create one recovery kit for the text history of all your end-to-end encrypted 1:1 chats. FreeUpper stores only the encrypted backup. Creating a new backup replaces the previous recovery kit. Photos, videos and View Once media are not included yet. Restoring with your recovery kit trusts this device right away, like a WhatsApp backup PIN. Devices that don't restore with a kit can still be approved below from a trusted device.</div>
-                  <button type="button" id="fuCreateE2EEBackup" class="fu-btn-primary" style="width:100%">Create encrypted backup</button>
-                  <button type="button" id="fuRestoreE2EEBackup" class="fu-btn-secondary" style="width:100%;margin-top:8px">Restore from recovery kit</button>
-                  <div id="fuE2EEPendingDevices" style="margin-top:12px"></div>
-                  <div id="fuE2EERecoveryStatus" role="status" style="font-size:12px;margin-top:9px"></div>`;
+                  <div style="font-size:15px;font-weight:700;letter-spacing:-.01em;margin-bottom:4px">Encrypted recovery</div>
+                  <div style="font-size:12.5px;line-height:1.5;opacity:.72;margin-bottom:14px">One recovery kit protects the text history of your encrypted chats. FreeUpper only stores the encrypted backup — media isn't included yet. Restoring with your kit trusts this device right away.</div>
+                  <button type="button" id="fuCreateE2EEBackup" class="fu-btn-primary" style="width:100%;padding:12px;border-radius:12px;font-size:14px;font-weight:650">Create encrypted backup</button>
+                  <button type="button" id="fuRestoreE2EEBackup" class="fu-btn-secondary" style="width:100%;margin-top:8px;padding:12px;border-radius:12px;font-size:14px;font-weight:600">Restore from recovery kit</button>
+                  <div id="fuE2EEPendingDevices"></div>
+                  <div id="fuE2EERecoveryStatus" role="status" style="font-size:12px;line-height:1.5;margin-top:10px"></div>`;
                 const subtext = document.getElementById('cpSubtext');
                 subtext?.insertAdjacentElement('afterend', recoveryPanel);
 
@@ -5006,19 +5006,25 @@
                         container.innerHTML = '';
                         if (!pending.length) return;
                         const heading = document.createElement('div');
-                        heading.style.cssText = 'font-weight:650;margin-bottom:6px';
-                        heading.textContent = 'Devices awaiting approval';
+                        heading.style.cssText = 'font-size:13px;font-weight:700;margin:16px 0 8px';
+                        heading.textContent = 'Devices awaiting approval (' + pending.length + ')';
                         container.appendChild(heading);
                         for (const item of pending) {
                             const row = document.createElement('div');
-                            row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:6px';
-                            const label = document.createElement('span');
-                            label.style.cssText = 'flex:1;font-size:12px;overflow-wrap:anywhere';
-                            label.textContent = (item.label || 'Recovered device') +
-                                ' · ' + String(item.fingerprint || '').slice(0, 12);
+                            row.style.cssText = 'display:flex;gap:12px;align-items:center;margin-top:8px;padding:12px;border:1px solid var(--border-color,rgba(128,128,128,.22));border-radius:14px;background:rgba(128,128,128,.07)';
+                            const info = document.createElement('div');
+                            info.style.cssText = 'flex:1 1 auto;min-width:0;text-align:left';
+                            const label = document.createElement('div');
+                            label.style.cssText = 'font-size:13.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+                            label.textContent = item.label || 'Recovered device';
+                            const fingerprint = document.createElement('div');
+                            fingerprint.style.cssText = 'font-size:11px;opacity:.6;margin-top:2px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+                            fingerprint.textContent = 'Key ' + String(item.fingerprint || '').slice(0, 16);
+                            info.append(label, fingerprint);
                             const approve = document.createElement('button');
                             approve.type = 'button';
                             approve.className = 'fu-btn-primary';
+                            approve.style.cssText = 'width:auto;flex:none;padding:9px 16px;border-radius:10px;font-size:13px;font-weight:650';
                             approve.textContent = 'Approve';
                             approve.onclick = async () => {
                                 approve.disabled = true;
@@ -5034,7 +5040,7 @@
                                     approve.disabled = false;
                                 }
                             };
-                            row.append(label, approve);
+                            row.append(info, approve);
                             container.appendChild(row);
                         }
                     } catch { /* Device list is best-effort in this panel. */ }
