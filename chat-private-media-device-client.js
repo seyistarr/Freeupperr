@@ -5,8 +5,188 @@ import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDe
   loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js';
 import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js';
 import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js';
-/** Register the recovery authority only after the encrypted backup is durable.
- * The trusted device's ECDH possession and bound ECDSA signature authorize it. */
+
+const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
+const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
+
+function assertSession(accessToken) {
+  if (typeof accessToken !== 'string' || accessToken.length < 20 || /\s/.test(accessToken))
+    throw new TypeError('A current authenticated access token is required');
+}
+function assertDeviceId(deviceId) {
+  if (typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId))
+    throw new TypeError('Invalid device ID');
+}
+async function request(accessToken, body) {
+  assertSession(accessToken);
+  const response = await fetch(ENDPOINT, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    body: JSON.stringify(body)
+  });
+  let result;
+  try { result = await response.json(); } catch { throw new Error('Device service returned an invalid response'); }
+  if (!response.ok) throw new Error(result?.error || 'Device operation unavailable');
+  return result;
+}
+async function prove(accessToken, challenge, privateKey) {
+  const proof = await createDeviceProofOfPossession({ privateKey, challenge });
+  return request(accessToken, { action: 'verify', proofs: [proof] });
+}
+async function trustedPrivateKey(deviceId) {
+  const key = await loadDevicePrivateKey(deviceId);
+  if (!key) throw new Error('This device private key is unavailable; re-register this device');
+  return key;
+}
+
+/** Register this browser. The first account device becomes the trust anchor;
+ * later devices remain pending until an already trusted device approves them. */
+async function reconcileRegisteredDevice({ accessToken, deviceId, fingerprint }) {
+  const { devices } = await listE2EEDevices({ accessToken });
+  const existing = devices?.find(item => item.device_id === deviceId);
+  if (!existing) return null;
+  if (existing.fingerprint !== fingerprint)
+    throw new Error('This device ID is already registered with a different key. Refusing to replace its identity.');
+  if (!['pending', 'trusted'].includes(existing.status))
+    throw new Error('This device identity is revoked or unavailable. It cannot be reactivated by registration retry.');
+  return existing;
+}
+
+/** Register or resume this browser using its one persisted device identity. */
+export async function registerE2EEDevice({ accessToken, deviceId, label = 'This device' }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  const identity = await ensureDeviceIdentity(deviceId, { label });
+  const signing = await ensureDeviceSigningIdentity(deviceId);
+  let challenge;
+  try {
+    ({ challenge } = await request(accessToken, { action: 'challenge', operation: 'register',
+      deviceId, publicKeyJwk: identity.publicKeyJwk, fingerprint: identity.fingerprint,
+      signingPublicKeyJwk: signing.publicKeyJwk }));
+  } catch (error) {
+    // A 409 means the server may already have committed a previous attempt.
+    // A transport error may also mean the response was lost after commit.
+    const existing = await reconcileRegisteredDevice({
+      accessToken, deviceId, fingerprint: identity.fingerprint
+    });
+    if (existing) {
+      if (existing.status === 'trusted' && !existing.signing_fingerprint)
+        await bindE2EEDeviceSigningKey({ accessToken, deviceId });
+      return { deviceId, fingerprint: identity.fingerprint,
+        status: existing.status, alreadyRegistered: true };
+    }
+    throw error;
+  }
+  const proof = await createDeviceProofOfPossession({ privateKey: identity.privateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: signing.privateKey,
+    publicKeyJwk: signing.publicKeyJwk, challenge });
+  try {
+    const result = await request(accessToken, { action: 'verify', proofs: [proof], label: identity.label });
+    return { ...result, deviceId, fingerprint: identity.fingerprint };
+  } catch (error) {
+    // Verify may have committed server-side even when the browser lost its response.
+    const existing = await reconcileRegisteredDevice({
+      accessToken, deviceId, fingerprint: identity.fingerprint
+    });
+    if (existing) {
+      if (existing.status === 'trusted' && !existing.signing_fingerprint)
+        await bindE2EEDeviceSigningKey({ accessToken, deviceId });
+      return { deviceId, fingerprint: identity.fingerprint,
+        status: existing.status, alreadyRegistered: true };
+    }
+    throw error;
+  }
+}
+
+/** Bind a legacy trusted ECDH identity once, using its persisted ECDH key
+ * and a newly persisted non-extractable ECDSA signing key. */
+export async function bindE2EEDeviceSigningKey({ accessToken, deviceId }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  const ecdhPrivateKey = await trustedPrivateKey(deviceId);
+  const signing = await ensureDeviceSigningIdentity(deviceId);
+  const { devices } = await listE2EEDevices({ accessToken });
+  const current = devices?.find(item => item.device_id === deviceId && item.status === 'trusted');
+  if (!current) throw new Error('A trusted device is required for one-time signing binding');
+  if (current.signing_fingerprint) {
+    if (current.signing_fingerprint !== signing.fingerprint)
+      throw new Error('Server and browser signing identities differ; refusing key replacement');
+    return { deviceId, status: 'already_bound' };
+  }
+  const { challenge } = await request(accessToken, { action: 'challenge', operation: 'bind-signing',
+    deviceId, signingPublicKeyJwk: signing.publicKeyJwk });
+  const proof = await createDeviceProofOfPossession({ privateKey: ecdhPrivateKey, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey: signing.privateKey,
+    publicKeyJwk: signing.publicKeyJwk, challenge });
+  return request(accessToken, { action: 'verify', proofs: [proof] });
+}
+
+export async function listE2EEDevices({ accessToken }) {
+  return request(accessToken, { action: 'list' });
+}
+/** Resolve every trusted sender and recipient device from the server-authorized
+ * private 1:1 conversation. The server derives the peer from the conversation
+ * row; callers cannot select an arbitrary account ID. */
+/** Record the signed-in participant's explicit opt-in. Encryption activates
+ * only after both conversation participants have consented and each has a
+ * trusted device. A false result means the other participant has not opted in. */
+export async function consentToPrivateConversationE2EE({ accessToken, conversationId }) {
+  assertSession(accessToken);
+  if (typeof conversationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId))
+    throw new TypeError('A valid private conversation ID is required');
+  return request(accessToken, { action: 'consent-conversation', conversationId });
+}
+
+export async function listConversationE2EEDevices({ accessToken, conversationId }) {
+  assertSession(accessToken);
+  if (typeof conversationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId))
+    throw new TypeError('A valid private conversation ID is required');
+  return request(accessToken, { action: 'conversation-devices', conversationId });
+}
+
+
+/** Store and retrieve only recovery-kit-encrypted opaque envelopes. */
+export async function storeE2EERecoveryBackup({ accessToken, backupId, keyVersion, envelope }) {
+  assertSession(accessToken);
+  if (typeof backupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(backupId) ||
+      !Number.isSafeInteger(keyVersion) || keyVersion < 1 ||
+      !envelope || envelope.format !== 'freeupper-e2ee-backup' ||
+      envelope.accountId == null || envelope.backupId !== backupId || envelope.keyVersion !== keyVersion)
+    throw new TypeError('Invalid encrypted recovery backup');
+  return request(accessToken, { action:'recovery-backup-put', backupId, keyVersion, envelope });
+}
+export async function fetchE2EERecoveryBackup({ accessToken, backupId }) {
+  assertSession(accessToken);
+  return request(accessToken, { action:'recovery-backup-get', backupId });
+}
+export async function listE2EERecoveryBackups({ accessToken }) {
+  assertSession(accessToken);
+  return request(accessToken, { action:'recovery-backup-list' });
+}
+export async function deleteE2EERecoveryBackup({ accessToken, backupId }) {
+  assertSession(accessToken);
+  return request(accessToken, { action:'recovery-backup-delete', backupId });
+}
+export async function createE2EERecoveryChallenge({ accessToken, backupId, deviceId,
+  ecdhPublicKeyJwk, ecdhFingerprint, signingPublicKeyJwk, signingFingerprint }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  if (typeof backupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(backupId) ||
+      !/^[a-f0-9]{64}$/.test(ecdhFingerprint || '') ||
+      !/^[a-f0-9]{64}$/.test(signingFingerprint || ''))
+    throw new TypeError('Invalid recovery challenge context');
+  return request(accessToken, { action:'recovery-challenge', backupId, deviceId,
+    ecdhPublicKeyJwk, ecdhFingerprint, signingPublicKeyJwk, signingFingerprint });
+}
+export async function finalizeE2EERecovery({ accessToken, challenge,
+  recoveryAuthorityPrivateKey, label = 'Recovered device' }) {
+  assertSession(accessToken);
+  const signature = await signE2EERecoveryChallenge(recoveryAuthorityPrivateKey, challenge);
+  return request(accessToken, { action:'recovery-finalize',
+    challengeId:challenge.challengeId, nonce:challenge.nonce, signature,
+    label:String(label).trim().slice(0,80) || 'Recovered device' });
+}
+/** Register recovery authority with a trusted-device ECDH + ECDSA proof. */
 export async function registerE2EERecoveryAuthority({ accessToken, deviceId, backupId,
   keyVersion, publicKeyJwk, fingerprint:recoveryFingerprint }) {
   assertSession(accessToken); assertDeviceId(deviceId);
