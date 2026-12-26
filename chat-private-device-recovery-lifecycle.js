@@ -117,6 +117,56 @@ async function persistNewIdentity(record, indexedDBImpl) {
  * keys or message history; never present it as full history recovery. Caller must
  * durably store the envelope and kit separately.
  */
+/** Create or load the account recovery authority on an already registered device.
+ * The private CryptoKey remains non-extractable; only its encrypted backup record
+ * is passed into the recovery-kit-encrypted history bundle. */
+export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl } = {}) {
+  if (typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId)) throw new TypeError('Valid device ID required');
+  const db = await openDb(indexedDBImpl);
+  try {
+    const existing = await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const request = tx.objectStore(STORE_NAME).get(deviceId);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+    if (!existing?.privateKey || !existing?.signingPrivateKey || !existing?.signingPublicKeyJwk)
+      throw new Error('A fully registered local device identity is required');
+    if (existing.recoveryAuthorityPrivateKey && existing.recoveryAuthorityPrivateKeyBackupRecord &&
+        existing.recoveryAuthorityPublicKeyJwk && existing.recoveryAuthorityFingerprint) {
+      return { privateKey: existing.recoveryAuthorityPrivateKey,
+        backupRecord: existing.recoveryAuthorityPrivateKeyBackupRecord,
+        publicKeyJwk: existing.recoveryAuthorityPublicKeyJwk,
+        fingerprint: existing.recoveryAuthorityFingerprint };
+    }
+    const authority = await generateRecoverableIdentityKeyPair('device-signing');
+    const publicKeyJwk = await crypto.subtle.exportKey('jwk', authority.publicKey);
+    const fingerprint = await fingerprintSigningPublicKey(publicKeyJwk);
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const get = store.get(deviceId);
+      let failure;
+      get.onsuccess = () => {
+        const current = get.result;
+        if (!current || current.recoveryAuthorityPrivateKey) {
+          failure = new Error('Recovery authority changed concurrently; reload device state');
+          tx.abort(); return;
+        }
+        store.put({ ...current, recoveryAuthorityPrivateKey: authority.privateKey,
+          recoveryAuthorityPrivateKeyBackupRecord: authority.backupRecord,
+          recoveryAuthorityPublicKeyJwk: publicKeyJwk,
+          recoveryAuthorityFingerprint: fingerprint, recoveryAuthorityCreatedAt: Date.now() });
+      };
+      get.onerror = () => { failure = get.error; tx.abort(); };
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(failure || tx.error || new Error('Unable to persist recovery authority'));
+      tx.onabort = () => reject(failure || tx.error || new Error('Unable to persist recovery authority'));
+    });
+    return { privateKey: authority.privateKey, backupRecord: authority.backupRecord, publicKeyJwk, fingerprint };
+  } finally { db.close(); }
+}
+
 export async function createRecoverableDeviceIdentity({
   deviceId, accountId, backupId, keyVersion = 1, label = 'This device',
   indexedDBImpl
