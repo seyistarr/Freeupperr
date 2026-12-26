@@ -328,7 +328,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       if(error||!row)return json(409,{error:"Recovery challenge unavailable"},cors);
       return json(200,{challengeId:row.challenge_id,nonce:row.nonce,
         expiresAt:new Date(row.expires_at).getTime(),recoveryPublicKeyJwk:row.recovery_public_key_jwk,
-        recoveryFingerprint:row.recovery_fingerprint,keyVersion:row.key_version},cors);
+        recoveryFingerprint:row.recovery_fingerprint,keyVersion:row.key_version,trustEpoch:row.trust_epoch},cors);
     }
     if(body.action==="recovery-finalize") {
       const {challengeId,nonce,signature,label}=body;
@@ -336,20 +336,20 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
          typeof signature!=="string"||!/^[A-Za-z0-9_-]{86}$/.test(signature))
         return json(400,{error:"Invalid recovery proof"},cors);
       const {data:challenge,error:challengeError}=await db.from("e2ee_recovery_challenges")
-        .select("id,account_id,backup_id,device_id,ecdh_fingerprint,signing_fingerprint,nonce,expires_at,consumed_at")
+        .select("id,account_id,backup_id,device_id,ecdh_fingerprint,signing_fingerprint,trust_epoch,nonce,expires_at,consumed_at")
         .eq("id",challengeId).eq("account_id",accountId).maybeSingle();
       if(challengeError||!challenge||challenge.consumed_at!==null||
          challenge.nonce!==nonce||new Date(challenge.expires_at).getTime()<=Date.now())
         return json(409,{error:"Recovery challenge unavailable"},cors);
       const {data:authority,error:authorityError}=await db.from("e2ee_recovery_authorities")
-        .select("public_key_jwk,fingerprint,backup_id")
+        .select("public_key_jwk,fingerprint,backup_id,trust_epoch")
         .eq("account_id",accountId).maybeSingle();
       if(authorityError||!authority||authority.backup_id!==challenge.backup_id)
         return json(403,{error:"Recovery authority unavailable"},cors);
       const recoveryTranscript=JSON.stringify(["freeupper-e2ee-recovery-v1",
         challenge.id,challenge.account_id,challenge.backup_id,challenge.device_id,
         challenge.nonce,String(new Date(challenge.expires_at).getTime()),
-        challenge.ecdh_fingerprint,challenge.signing_fingerprint,authority.fingerprint]);
+        challenge.ecdh_fingerprint,challenge.signing_fingerprint,authority.fingerprint,String(challenge.trust_epoch)]);
       const key=await crypto.subtle.importKey("jwk",authority.public_key_jwk,
         {name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
       const signatureBytes=Uint8Array.from(atob(signature.replaceAll("-","+").replaceAll("_","/")+"=="),
