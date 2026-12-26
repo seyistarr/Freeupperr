@@ -9,7 +9,8 @@ import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevic
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
 import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js';
 import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js';
-import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups } from './chat-private-media-device-client.js';
+import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery } from './chat-private-media-device-client.js';
+import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity } from './chat-private-device-recovery-lifecycle.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
@@ -269,14 +270,19 @@ export async function createAndStorePrivateTextHistoryBackup({ sb, userId, rows 
   const backupId = crypto.randomUUID();
   const keyVersion = 1;
   try {
+    const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id });
     const envelope = await createPrivateTextHistoryBackup({
       accountId: userId, backupId, keyVersion, recoverySecret: secret,
       rows, trustedDevicesByConversation, localDeviceId: identity.id,
-      localPrivateKey: identity.privateKey
+      localPrivateKey: identity.privateKey,
+      recoveryAuthorityPrivateKey: authority.backupRecord
     });
     await storeE2EERecoveryBackup({
       accessToken: session.access_token, backupId, keyVersion, envelope
     });
+    await registerE2EERecoveryAuthority({ accessToken:session.access_token,
+      deviceId:identity.id, backupId, keyVersion,
+      publicKeyJwk:authority.publicKeyJwk, fingerprint:authority.fingerprint });
     return Object.freeze({
       backupId, keyVersion, recoveryKit: kit,
       encryptedMessageCount: rows.length,
