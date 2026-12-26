@@ -371,8 +371,25 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         p_account_id:accountId,p_challenge_id:challengeId,p_nonce:nonce,
         p_signature_verified:true,p_label:typeof label==="string"?label.slice(0,80):"Recovered device"
       });
-      if(error||data!=="pending")return json(409,{error:"Recovery transition rejected"},cors);
-      return json(200,{status:"pending_approval",deviceId:challenge.device_id},cors);
+      // Kit possession (authority signature above) plus the recent-auth
+      // session enforced for every action trusts the recovered device,
+      // WhatsApp-PIN style. Accept the legacy 'pending' result during
+      // rollout skew so an older database never strands a restore.
+      if(error||(data!=="trusted"&&data!=="pending"))
+        return json(409,{error:"Recovery transition rejected"},cors);
+      return json(200,{status:data==="trusted"?"trusted":"pending_approval",
+        deviceId:challenge.device_id},cors);
+    }
+    if(body.action==="device-trust-reset") {
+      const {deviceId}=body;
+      if(!DEVICE.test(deviceId||""))
+        return json(400,{error:"Invalid device identity"},cors);
+      const {data,error}=await db.rpc("e2ee_reset_device_trust",{
+        p_account_id:accountId,p_device_id:deviceId
+      });
+      if(error||data!=="trusted")
+        return json(409,{error:"Device trust reset rejected"},cors);
+      return json(200,{status:"trusted",deviceId},cors);
     }
     if(body.action==="recovery-backup-put") {
       const envelope=body.envelope;

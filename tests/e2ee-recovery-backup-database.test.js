@@ -90,11 +90,12 @@ test('rejects malformed envelope, wrong account binding, oversized bytes and cro
 const trustMigration = readFileSync('supabase/migrations/20261215150000_e2ee_device_trust.sql','utf8');
 const signingMigration = readFileSync('supabase/migrations/20261216170000_e2ee_device_signing_binding.sql','utf8');
 const transitionMigration = readFileSync('supabase/migrations/20261226070000_e2ee_recovery_authorized_transition.sql','utf8');
+const whatsappTrustMigration = readFileSync('supabase/migrations/20261226220000_e2ee_whatsapp_style_trust.sql','utf8');
 const jwk = n => ({kty:'EC',crv:'P-256',x:String(n).repeat(43),y:String(9-n).repeat(43)});
 const fp = n => String(n).repeat(64);
 const device = n => 'device_identifier_' + String(n).padStart(8,'0');
 
-test('authorized recovery transition: pending only, replay rejected, superseded backups retired', async () => {
+test('kit restore trusts recovered device, replay rejected, superseded backups retired', async () => {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -107,6 +108,7 @@ test('authorized recovery transition: pending only, replay rejected, superseded 
     await db.exec(signingMigration);
     await db.exec(migration);
     await db.exec(transitionMigration);
+    await db.exec(whatsappTrustMigration);
 
     // Extra envelope fields (e.g. smuggled plaintext) are rejected.
     await assert.rejects(store(db,account,backup,1,{...envelope(),plaintext:'secret'}));
@@ -129,15 +131,15 @@ test('authorized recovery transition: pending only, replay rejected, superseded 
     assert.equal(challenge.key_version,1);
     assert.equal((await db.query(
       'SELECT e2ee_finalize_recovery($1,$2,$3,true,$4) AS status',
-      [account,challenge.challenge_id,nonce,'Recovered device'])).rows[0].status,'pending');
+      [account,challenge.challenge_id,nonce,'Recovered device'])).rows[0].status,'trusted');
     const recovered = (await db.query(
       'SELECT status FROM e2ee_devices WHERE account_id=$1 AND device_id=$2',
       [account,device(2)])).rows[0];
-    assert.equal(recovered.status,'pending','recovery alone must never trust a device');
+    assert.equal(recovered.status,'trusted','kit + recent session trusts the recovered device');
     const audit = (await db.query(
       "SELECT event FROM e2ee_device_audit WHERE account_id=$1 AND target_device_id=$2",
       [account,device(2)])).rows;
-    assert.deepEqual(audit.map(row=>row.event),['recovery_pending']);
+    assert.deepEqual(audit.map(row=>row.event),['recovery_trusted']);
     // Replay of the consumed challenge is rejected.
     await assert.rejects(db.query(
       'SELECT e2ee_finalize_recovery($1,$2,$3,true,$4)',
@@ -159,6 +161,59 @@ test('authorized recovery transition: pending only, replay rejected, superseded 
     await assert.rejects(db.query(
       'SELECT public.e2ee_finalize_recovery($1,$2,$3,true,$4)',
       [account,challenge.challenge_id,nonce,'x']));
+    await db.exec('RESET ROLE');
+  } finally { await db.close(); }
+});
+
+test('trust reset trusts pending target, revokes others, destroys recovery material', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+      CREATE SCHEMA auth;
+      CREATE TABLE auth.users(id uuid PRIMARY KEY);
+      INSERT INTO auth.users VALUES ('${account}'),('${other}');
+    `);
+    await db.exec(trustMigration);
+    await db.exec(signingMigration);
+    await db.exec(migration);
+    await db.exec(transitionMigration);
+    await db.exec(whatsappTrustMigration);
+
+    // First device trusted, second pending, backup + authority registered.
+    await db.query('SELECT e2ee_register_device_bound($1,$2,$3,$4,$5,$6,$7)',
+      [account,device(1),jwk(1),fp(1),jwk(2),fp(2),'trusted']);
+    await db.query('SELECT e2ee_register_device_bound($1,$2,$3,$4,$5,$6,$7)',
+      [account,device(2),jwk(4),fp(4),jwk(5),fp(5),'pending']);
+    await store(db,account,backup,1,envelope());
+    await db.query('SELECT e2ee_register_recovery_authority($1,$2,$3,$4,1,$5,$6)',
+      [account,device(1),fp(2),backup,jwk(3),fp(3)]);
+
+    // Reset rejects trusted and unknown devices.
+    await assert.rejects(db.query('SELECT e2ee_reset_device_trust($1,$2)',[account,device(1)]));
+    await assert.rejects(db.query('SELECT e2ee_reset_device_trust($1,$2)',[account,device(9)]));
+    await assert.rejects(db.query('SELECT e2ee_reset_device_trust($1,$2)',[other,device(2)]));
+
+    assert.equal((await db.query('SELECT e2ee_reset_device_trust($1,$2) AS status',
+      [account,device(2)])).rows[0].status,'trusted');
+    const devices=(await db.query(
+      'SELECT device_id,status,approved_at,revoked_at FROM e2ee_devices WHERE account_id=$1 ORDER BY device_id',
+      [account])).rows;
+    assert.equal(devices[0].status,'revoked'); assert.ok(devices[0].revoked_at);
+    assert.equal(devices[1].status,'trusted'); assert.ok(devices[1].approved_at);
+    for (const table of ['e2ee_recovery_backups','e2ee_recovery_authorities','e2ee_recovery_challenges']) {
+      const rows=(await db.query(`SELECT count(*)::int AS n FROM ${table} WHERE account_id=$1`,[account])).rows;
+      assert.equal(rows[0].n,0,table+' must be emptied by reset');
+    }
+    const audit=(await db.query(
+      'SELECT target_device_id,event FROM e2ee_device_audit WHERE account_id=$1 ORDER BY id',
+      [account])).rows;
+    assert.ok(audit.some(row=>row.target_device_id===device(1)&&row.event==='revoked'));
+    assert.ok(audit.some(row=>row.target_device_id===device(2)&&row.event==='trust_reset'));
+
+    // Reset RPC is service-role only.
+    await db.exec('SET ROLE authenticated');
+    await assert.rejects(db.query('SELECT public.e2ee_reset_device_trust($1,$2)',[account,device(2)]));
     await db.exec('RESET ROLE');
   } finally { await db.close(); }
 });
