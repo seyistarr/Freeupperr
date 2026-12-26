@@ -179,8 +179,9 @@ messaging.onBackgroundMessage(async (payload) => {
         actorAvatar,
 
       destination_url:
-        data.destination_url ||
-        "",
+        normalizeFreeUpperDestination(
+          data.destination_url
+        ),
 
       notification_type:
         data.notification_type ||
@@ -256,13 +257,18 @@ self.addEventListener(
     // 1. EXPLICIT DESTINATION
     // --------------------------------------------------------
 
+    const destinationUrl =
+      normalizeFreeUpperDestination(
+        data.destination_url
+      );
+
     if (
-      data.destination_url
+      destinationUrl
     ) {
 
       event.waitUntil(
         openFreeUpperUrl(
-          data.destination_url
+          destinationUrl
         )
       );
 
@@ -351,14 +357,102 @@ self.addEventListener(
 // OPEN / FOCUS FREEUPPER
 // ============================================================
 
+const FREEUPPER_ORIGIN =
+  "https://freeupper.com";
+
+function freeUpperBaseUrl() {
+
+  const hostname =
+    self.location.hostname;
+
+  // Keep local development on its own origin. Every deployed
+  // service worker, including one registered from a Vercel
+  // preview or legacy domain, opens the canonical site.
+  if (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1"
+  ) {
+    return self.location.origin;
+  }
+
+  return FREEUPPER_ORIGIN;
+
+}
+
+function normalizeFreeUpperDestination(value) {
+
+  if (!value) {
+    return "";
+  }
+
+  let url;
+
+  try {
+    url = new URL(
+      value,
+      freeUpperBaseUrl()
+    );
+  } catch {
+    return "";
+  }
+
+  const hostname =
+    url.hostname.toLowerCase();
+
+  const isLocal =
+    hostname === "localhost" ||
+    hostname === "127.0.0.1";
+
+  const isFreeUpper =
+    hostname === "freeupper.com" ||
+    hostname === "www.freeupper.com" ||
+    hostname === "freeupper.vercel.app" ||
+    (
+      hostname.startsWith("freeupper-") &&
+      hostname.endsWith(".vercel.app")
+    );
+
+  if (
+    !isLocal &&
+    !isFreeUpper
+  ) {
+    return "";
+  }
+
+  const path =
+    url.pathname === "/"
+      ? "/home"
+      : url.pathname;
+
+  const cleanPath =
+    self.FreeUpperRoutes?.href(
+      path + url.search + url.hash
+    ) ||
+    path + url.search + url.hash;
+
+  if (isLocal) {
+    return new URL(
+      cleanPath,
+      url.origin
+    ).href;
+  }
+
+  return new URL(
+    cleanPath,
+    FREEUPPER_ORIGIN
+  ).href;
+
+}
+
 async function openFreeUpperUrl(path) {
 
   const baseUrl =
-    self.location.origin;
+    freeUpperBaseUrl();
 
   const targetUrl =
+    normalizeFreeUpperDestination(path) ||
     new URL(
-      path,
+      "/home",
       baseUrl
     ).href;
 
