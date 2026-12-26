@@ -3,7 +3,8 @@ import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, lo
 import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
 import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDeviceSigningIdentity,
   loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js';
-import { createDeviceSigningProof, generateDeviceSigningKeyPair } from './chat-private-device-signing.js';
+import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js';
+import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -142,6 +143,71 @@ export async function listConversationE2EEDevices({ accessToken, conversationId 
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId))
     throw new TypeError('A valid private conversation ID is required');
   return request(accessToken, { action: 'conversation-devices', conversationId });
+}
+
+
+/** Store and retrieve only recovery-kit-encrypted opaque envelopes. */
+export async function storeE2EERecoveryBackup({ accessToken, backupId, keyVersion, envelope }) {
+  assertSession(accessToken);
+  if (typeof backupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(backupId) ||
+      !Number.isSafeInteger(keyVersion) || keyVersion < 1 ||
+      !envelope || envelope.format !== 'freeupper-e2ee-backup' ||
+      envelope.accountId == null || envelope.backupId !== backupId || envelope.keyVersion !== keyVersion)
+    throw new TypeError('Invalid encrypted recovery backup');
+  return request(accessToken, { action:'recovery-backup-put', backupId, keyVersion, envelope });
+}
+export async function fetchE2EERecoveryBackup({ accessToken, backupId }) {
+  assertSession(accessToken);
+  return request(accessToken, { action:'recovery-backup-get', backupId });
+}
+export async function listE2EERecoveryBackups({ accessToken }) {
+  assertSession(accessToken);
+  return request(accessToken, { action:'recovery-backup-list' });
+}
+export async function deleteE2EERecoveryBackup({ accessToken, backupId }) {
+  assertSession(accessToken);
+  return request(accessToken, { action:'recovery-backup-delete', backupId });
+}
+export async function createE2EERecoveryChallenge({ accessToken, backupId, deviceId,
+  ecdhPublicKeyJwk, ecdhFingerprint, signingPublicKeyJwk, signingFingerprint }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  if (typeof backupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(backupId) ||
+      !/^[a-f0-9]{64}$/.test(ecdhFingerprint || '') ||
+      !/^[a-f0-9]{64}$/.test(signingFingerprint || ''))
+    throw new TypeError('Invalid recovery challenge context');
+  return request(accessToken, { action:'recovery-challenge', backupId, deviceId,
+    ecdhPublicKeyJwk, ecdhFingerprint, signingPublicKeyJwk, signingFingerprint });
+}
+export async function finalizeE2EERecovery({ accessToken, challenge,
+  recoveryAuthorityPrivateKey, label = 'Recovered device' }) {
+  assertSession(accessToken);
+  const signature = await signE2EERecoveryChallenge(recoveryAuthorityPrivateKey, challenge);
+  return request(accessToken, { action:'recovery-finalize',
+    challengeId:challenge.challengeId, nonce:challenge.nonce, signature,
+    label:String(label).trim().slice(0,80) || 'Recovered device' });
+}
+/** Register recovery authority with a trusted-device ECDH + ECDSA proof. */
+export async function registerE2EERecoveryAuthority({ accessToken, deviceId, backupId,
+  keyVersion, publicKeyJwk, fingerprint:recoveryFingerprint }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  if (typeof backupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(backupId) ||
+      !Number.isSafeInteger(keyVersion) || keyVersion < 1 ||
+      !publicKeyJwk || publicKeyJwk.kty !== 'EC' || publicKeyJwk.crv !== 'P-256' ||
+      typeof publicKeyJwk.x !== 'string' || typeof publicKeyJwk.y !== 'string' ||
+      Object.hasOwn(publicKeyJwk, 'd') ||
+      await fingerprintSigningPublicKey(publicKeyJwk) !== recoveryFingerprint)
+    throw new TypeError('Invalid recovery authority registration');
+  const signing = await loadDeviceSigningIdentity(deviceId);
+  const ecdh = await trustedPrivateKey(deviceId);
+  if (!signing) throw new Error('Trusted device signing identity is unavailable');
+  const { challenge } = await request(accessToken, { action:'challenge',
+    operation:'recovery-authority-register', deviceId });
+  const proof = await createDeviceProofOfPossession({ privateKey:ecdh, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey:signing.privateKey,
+    publicKeyJwk:signing.publicKeyJwk, challenge });
+  return request(accessToken, { action:'verify', proofs:[proof],
+    recoveryAuthorityRegistration:true, backupId, keyVersion, publicKeyJwk,
+    fingerprint:recoveryFingerprint });
 }
 
 export async function listE2EEDeviceAudit({ accessToken }) {

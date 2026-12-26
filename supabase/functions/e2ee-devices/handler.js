@@ -134,7 +134,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
     if(sessionError||recentSession!==true)
       return json(401,{error:"Recent authentication required"},cors);
     const raw=await req.text();
-    if(raw.length>24_000)return json(413,{error:"Request too large"},cors);
+    if(raw.length>6_100_000)return json(413,{error:"Request too large"},cors);
     const body=JSON.parse(raw);
     if(!body||typeof body!=="object"||Array.isArray(body))return json(400,{error:"Invalid request"},cors);
 
@@ -157,11 +157,21 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         if(!publicJwk(body.signingPublicKeyJwk))return json(400,{error:"Invalid signing public key"},cors);
         const {data:legacy,error}=await db.from("e2ee_devices")
           .select("public_key_jwk,fingerprint,signing_public_key_jwk,status")
-          .eq("account_id",accountId).eq("device_id",deviceId).eq("status","trusted").maybeSingle();
+          .eq("account_id",accountId).eq("device_id",deviceId).in("status",["trusted","pending"]).maybeSingle();
         if(error||!legacy||legacy.signing_public_key_jwk)
           return json(409,{error:"Device is not eligible for one-time signing binding"},cors);
-        const challenge=await makeChallenge(db,{accountId,action:"bind-signing",deviceId,
+        const challenge=await makeChallenge(db,{accountId,action:op,deviceId,
           candidateJwk:legacy.public_key_jwk,candidateSigningJwk:body.signingPublicKeyJwk});
+        return json(200,{challenge},cors);
+      }
+      if(op==="recovery-authority-register") {
+        const {data:actor,error}=await db.from("e2ee_devices")
+          .select("public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,status")
+          .eq("account_id",accountId).eq("device_id",deviceId).eq("status","trusted").maybeSingle();
+        if(error||!actor||!actor.signing_public_key_jwk||!actor.signing_fingerprint)
+          return json(403,{error:"Trusted device with a bound signing key required"},cors);
+        const challenge=await makeChallenge(db,{accountId,action:op,deviceId,
+          candidateJwk:actor.public_key_jwk,candidateSigningJwk:actor.signing_public_key_jwk});
         return json(200,{challenge},cors);
       }
       if(["approve","revoke","rotate"].includes(op)) {
@@ -215,7 +225,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(409,{error:"Challenge unavailable"},cors);
       const first=rows[0];
       const validShape=rows.length===1
-        ? ["register","approve","revoke","bind-signing"].includes(first.action)
+        ? ["register","approve","revoke","bind-signing","recovery-authority-register"].includes(first.action)
         : rows.length===2&&first.action==="rotate-old"&&rows[1].action==="rotate-new"&&
           rows[0].device_id===rows[1].device_id&&
           rows[0].target_device_id===null&&rows[1].target_device_id===null;
@@ -252,7 +262,22 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         if(error)return json(409,{error:"Device registration rejected"},cors);
         return json(200,{status:data},cors);
       }
-      if(row.action==="bind-signing") {
+      if(row.action==="recovery-authority-register") {
+        const {publicKeyJwk,backupId,keyVersion,fingerprint:recoveryFingerprint}=body;
+        if(!UUID.test(backupId||"")||!Number.isSafeInteger(keyVersion)||keyVersion<1||
+           !publicJwk(publicKeyJwk)||!FP.test(recoveryFingerprint||"")||
+           await fingerprint(publicKeyJwk)!==recoveryFingerprint)
+          return json(400,{error:"Invalid recovery authority"},cors);
+        const {data,error}=await db.rpc("e2ee_register_recovery_authority",{
+          p_account_id:accountId,p_actor_device_id:row.device_id,
+          p_actor_signing_fingerprint:row.candidate_signing_fingerprint,
+          p_backup_id:backupId,p_key_version:keyVersion,
+          p_public_key_jwk:publicKeyJwk,p_fingerprint:recoveryFingerprint
+        });
+        if(error||data!==true)return json(409,{error:"Recovery authority registration rejected"},cors);
+        return json(200,{registered:true},cors);
+      }
+      if(row.action==="bind-signing"&&body.recoveryAuthorityRegistration!==true) {
         const {data,error}=await db.rpc("e2ee_bind_device_signing_key",{p_account_id:accountId,
           p_device_id:row.device_id,p_ecdh_fingerprint:row.candidate_fingerprint,
           p_signing_public_key_jwk:row.candidate_signing_public_key_jwk,
@@ -280,6 +305,117 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(200,{status:"rotated",keyVersion:data},cors);
       }
       return json(400,{error:"Challenge operation mismatch"},cors);
+    }
+    if(body.action==="recovery-challenge") {
+      const {deviceId,backupId,ecdhPublicKeyJwk,ecdhFingerprint,signingPublicKeyJwk,signingFingerprint}=body;
+      if(!DEVICE.test(deviceId||"")||!UUID.test(backupId||"")||
+         !publicJwk(ecdhPublicKeyJwk)||!publicJwk(signingPublicKeyJwk)||
+         !FP.test(ecdhFingerprint||"")||!FP.test(signingFingerprint||"")||
+         await fingerprint(ecdhPublicKeyJwk)!==ecdhFingerprint||
+         await fingerprint(signingPublicKeyJwk)!==signingFingerprint)
+        return json(400,{error:"Invalid recovery device identity"},cors);
+      const nonce=b64url(crypto.getRandomValues(new Uint8Array(32)));
+      const expiresAt=new Date(Date.now()+90_000).toISOString();
+      const {data,error}=await db.rpc("e2ee_create_recovery_challenge",{
+        p_account_id:accountId,p_backup_id:backupId,p_device_id:deviceId,
+        p_ecdh_public_key_jwk:ecdhPublicKeyJwk,p_ecdh_fingerprint:ecdhFingerprint,
+        p_signing_public_key_jwk:signingPublicKeyJwk,p_signing_fingerprint:signingFingerprint,
+        p_nonce:nonce,p_expires_at:expiresAt
+      });
+      const row=Array.isArray(data)?data[0]:data;
+      if(error||!row)return json(409,{error:"Recovery challenge unavailable"},cors);
+      return json(200,{challengeId:row.challenge_id,accountId,backupId,deviceId,
+        nonce:row.nonce,expiresAt:new Date(row.expires_at).getTime(),
+        ecdhFingerprint,signingFingerprint,recoveryPublicKeyJwk:row.recovery_public_key_jwk,
+        recoveryFingerprint:row.recovery_fingerprint,keyVersion:row.key_version,
+        trustEpoch:row.trust_epoch},cors);
+    }
+    if(body.action==="recovery-finalize") {
+      const {challengeId,nonce,signature,label}=body;
+      if(!UUID.test(challengeId||"")||typeof nonce!=="string"||
+         typeof signature!=="string"||!/^[A-Za-z0-9_-]{86}$/.test(signature))
+        return json(400,{error:"Invalid recovery proof"},cors);
+      const {data:challenge,error:challengeError}=await db.from("e2ee_recovery_challenges")
+        .select("id,account_id,backup_id,device_id,ecdh_fingerprint,signing_fingerprint,trust_epoch,nonce,expires_at,consumed_at")
+        .eq("id",challengeId).eq("account_id",accountId).maybeSingle();
+      if(challengeError||!challenge||challenge.consumed_at!==null||
+         challenge.nonce!==nonce||new Date(challenge.expires_at).getTime()<=Date.now())
+        return json(409,{error:"Recovery challenge unavailable"},cors);
+      const {data:authority,error:authorityError}=await db.from("e2ee_recovery_authorities")
+        .select("public_key_jwk,fingerprint,backup_id,trust_epoch")
+        .eq("account_id",accountId).maybeSingle();
+      if(authorityError||!authority||authority.backup_id!==challenge.backup_id)
+        return json(403,{error:"Recovery authority unavailable"},cors);
+      const recoveryTranscript=JSON.stringify(["freeupper-e2ee-recovery-v1",
+        challenge.id,challenge.account_id,challenge.backup_id,challenge.device_id,
+        challenge.nonce,String(new Date(challenge.expires_at).getTime()),
+        challenge.ecdh_fingerprint,challenge.signing_fingerprint,authority.fingerprint,String(challenge.trust_epoch)]);
+      const key=await crypto.subtle.importKey("jwk",authority.public_key_jwk,
+        {name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
+      const signatureBytes=Uint8Array.from(atob(signature.replaceAll("-","+").replaceAll("_","/")+"=="),
+        c=>c.charCodeAt(0));
+      const valid=await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,
+        signatureBytes,enc.encode(recoveryTranscript));
+      if(!valid)return json(403,{error:"Recovery kit proof rejected"},cors);
+      const {data,error}=await db.rpc("e2ee_finalize_recovery",{
+        p_account_id:accountId,p_challenge_id:challengeId,p_nonce:nonce,
+        p_signature_verified:true,p_label:typeof label==="string"?label.slice(0,80):"Recovered device"
+      });
+      if(error||data!=="pending")return json(409,{error:"Recovery transition rejected"},cors);
+      return json(200,{status:"pending_approval",deviceId:challenge.device_id},cors);
+    }
+    if(body.action==="recovery-backup-put") {
+      const envelope=body.envelope;
+      if(!envelope||typeof envelope!=="object"||Array.isArray(envelope))
+        return json(400,{error:"Invalid encrypted recovery backup"},cors);
+      const backupId=body.backupId, keyVersion=body.keyVersion;
+      if(typeof backupId!=="string"||!UUID.test(backupId)||
+         !Number.isSafeInteger(keyVersion)||keyVersion<1||
+         envelope.format!=="freeupper-e2ee-backup"||envelope.version!==1||
+         envelope.accountId!==accountId||envelope.backupId!==backupId||
+         envelope.keyVersion!==keyVersion||envelope.kdf!=="HKDF-SHA-256"||
+         envelope.cipher!=="AES-256-GCM"||
+         typeof envelope.salt!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(envelope.salt)||
+         typeof envelope.nonce!=="string"||!/^[A-Za-z0-9_-]{16}$/.test(envelope.nonce)||
+         typeof envelope.ciphertext!=="string"||!/^[A-Za-z0-9_-]+$/.test(envelope.ciphertext))
+        return json(400,{error:"Invalid encrypted recovery backup"},cors);
+      const serialized=JSON.stringify(envelope);
+      if(enc.encode(serialized).byteLength>6_000_000)
+        return json(413,{error:"Encrypted recovery backup is too large"},cors);
+      const {data,error}=await db.rpc("e2ee_store_recovery_backup",{
+        p_account_id:accountId,p_backup_id:backupId,p_key_version:keyVersion,
+        p_envelope:envelope,p_envelope_bytes:enc.encode(serialized).byteLength
+      });
+      if(error||data!==true)return json(409,{error:"Encrypted recovery backup could not be stored"},cors);
+      return json(200,{stored:true,backupId,keyVersion},cors);
+    }
+    if(body.action==="recovery-backup-get") {
+      const backupId=body.backupId;
+      if(typeof backupId!=="string"||!UUID.test(backupId))
+        return json(400,{error:"Invalid recovery backup identity"},cors);
+      const {data,error}=await db.from("e2ee_recovery_backups")
+        .select("backup_id,key_version,envelope,created_at,updated_at")
+        .eq("account_id",accountId).eq("backup_id",backupId).maybeSingle();
+      if(error)return json(503,{error:"Recovery backup unavailable"},cors);
+      if(!data)return json(404,{error:"Recovery backup not found"},cors);
+      return json(200,{backupId:data.backup_id,keyVersion:data.key_version,
+        envelope:data.envelope,updatedAt:data.updated_at},cors);
+    }
+    if(body.action==="recovery-backup-list") {
+      const {data,error}=await db.from("e2ee_recovery_backups")
+        .select("backup_id,key_version,created_at,updated_at")
+        .eq("account_id",accountId).order("updated_at",{ascending:false}).limit(10);
+      if(error)return json(503,{error:"Recovery backup directory unavailable"},cors);
+      return json(200,{backups:data||[]},cors);
+    }
+    if(body.action==="recovery-backup-delete") {
+      const backupId=body.backupId;
+      if(typeof backupId!=="string"||!UUID.test(backupId))
+        return json(400,{error:"Invalid recovery backup identity"},cors);
+      const {data,error}=await db.from("e2ee_recovery_backups")
+        .delete().eq("account_id",accountId).eq("backup_id",backupId).select("backup_id");
+      if(error)return json(503,{error:"Recovery backup deletion failed"},cors);
+      return json(200,{deleted:Array.isArray(data)&&data.length===1},cors);
     }
     if(body.action==="consent-conversation") {
       const conversationId=body.conversationId;
@@ -318,10 +454,20 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const readTrustedDevices=async userId=>db.from("e2ee_devices")
         .select("device_id,public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,signing_key_version,key_version,status")
         .eq("account_id",userId).eq("status","trusted").order("created_at",{ascending:true});
-      const [ownResult,peerResult]=await Promise.all([
-        readTrustedDevices(accountId),readTrustedDevices(peerId)
+      const readHistoricalSigningKeys=async userId=>Promise.all([
+        db.from("e2ee_devices")
+          .select("device_id,signing_public_key_jwk,signing_fingerprint,signing_key_version,status")
+          .eq("account_id",userId),
+        db.from("e2ee_device_key_history")
+          .select("device_id,signing_public_key_jwk,signing_fingerprint,signing_key_version")
+          .eq("account_id",userId)
       ]);
-      if(ownResult.error||peerResult.error)
+      const [ownResult,peerResult,ownSigningResults,peerSigningResults]=await Promise.all([
+        readTrustedDevices(accountId),readTrustedDevices(peerId),
+        readHistoricalSigningKeys(accountId),readHistoricalSigningKeys(peerId)
+      ]);
+      if(ownResult.error||peerResult.error||ownSigningResults.some(result=>result.error)||
+         peerSigningResults.some(result=>result.error))
         return json(503,{error:"Recipient device directory unavailable"},cors);
       const validDevice=row=>row&&DEVICE.test(row.device_id||"")&&
         publicJwk(row.public_key_jwk)&&publicJwk(row.signing_public_key_jwk)&&
@@ -330,10 +476,35 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       if(!ownResult.data?.length||!peerResult.data?.length||
          [...ownResult.data,...peerResult.data].some(row=>!validDevice(row)))
         return json(409,{error:"Both participants need an approved trusted device before private messaging"},cors);
+      // Historical signing public keys remain available to verify signatures on
+      // old ciphertext after a sender device is revoked or its signing key rotates.
+      // They are never returned as recipient encryption devices.
+      const historicalSigningKeys=[];
+      for(const [ownerId,current,history] of [
+        [accountId,ownSigningResults[0].data||[],ownSigningResults[1].data||[]],
+        [peerId,peerSigningResults[0].data||[],peerSigningResults[1].data||[]]
+      ]) {
+        for(const row of current) {
+          if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
+             FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
+             row.signing_key_version>0)
+            historicalSigningKeys.push({account_id:ownerId,device_id:row.device_id,
+              public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
+              key_version:row.signing_key_version,status:row.status});
+        }
+        for(const row of history) {
+          if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
+             FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
+             row.signing_key_version>0)
+            historicalSigningKeys.push({account_id:ownerId,device_id:row.device_id,
+              public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
+              key_version:row.signing_key_version,status:"historical"});
+        }
+      }
       return json(200,{conversationId,devices:[
         ...ownResult.data.map(row=>({...row,account_id:accountId})),
         ...peerResult.data.map(row=>({...row,account_id:peerId}))
-      ]},cors);
+      ],historicalSigningKeys},cors);
     }
     if(body.action==="list") {
       const {data,error}=await db.from("e2ee_devices")
