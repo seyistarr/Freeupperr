@@ -326,9 +326,11 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       });
       const row=Array.isArray(data)?data[0]:data;
       if(error||!row)return json(409,{error:"Recovery challenge unavailable"},cors);
-      return json(200,{challengeId:row.challenge_id,nonce:row.nonce,
-        expiresAt:new Date(row.expires_at).getTime(),recoveryPublicKeyJwk:row.recovery_public_key_jwk,
-        recoveryFingerprint:row.recovery_fingerprint,keyVersion:row.key_version,trustEpoch:row.trust_epoch},cors);
+      return json(200,{challengeId:row.challenge_id,accountId,backupId,deviceId,
+        nonce:row.nonce,expiresAt:new Date(row.expires_at).getTime(),
+        ecdhFingerprint,signingFingerprint,recoveryPublicKeyJwk:row.recovery_public_key_jwk,
+        recoveryFingerprint:row.recovery_fingerprint,keyVersion:row.key_version,
+        trustEpoch:row.trust_epoch},cors);
     }
     if(body.action==="recovery-finalize") {
       const {challengeId,nonce,signature,label}=body;
