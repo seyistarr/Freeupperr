@@ -4915,7 +4915,7 @@
                 recoveryPanel.style.cssText = 'margin:16px 0;padding:14px;border:1px solid var(--border-color,rgba(128,128,128,.25));border-radius:14px;';
                 recoveryPanel.innerHTML = `
                   <div style="font-weight:650;margin-bottom:5px">Encrypted recovery</div>
-                  <div style="font-size:12px;opacity:.75;margin-bottom:10px">Create a recovery kit for this conversation’s complete encrypted message history. FreeUpper stores only the encrypted backup.</div>
+                  <div style="font-size:12px;opacity:.75;margin-bottom:10px">Create one recovery kit for all your end-to-end encrypted 1:1 chats. FreeUpper stores only the encrypted backup. Creating a new backup replaces the previous recovery kit.</div>
                   <button type="button" id="fuCreateE2EEBackup" class="fu-btn-primary" style="width:100%">Create encrypted backup</button>
                   <button type="button" id="fuRestoreE2EEBackup" class="fu-btn-secondary" style="width:100%;margin-top:8px">Restore from recovery kit</button>
                   <div id="fuE2EERecoveryStatus" role="status" style="font-size:12px;margin-top:9px"></div>`;
@@ -4928,8 +4928,13 @@
                     status.textContent = 'Reading all encrypted messages…';
                     try {
                         const security = await privateTextApi();
+                        const recoveryConversationIds = conversations
+                            .filter(item => item.e2ee_enabled === true && !item.is_group && !item.is_note)
+                            .map(item => item.id);
+                        if (!recoveryConversationIds.includes(conv.id))
+                            throw new Error('The current conversation is not eligible for encrypted recovery.');
                         const rows = await security.fetchCompleteEncryptedHistory({
-                            sb, userId: currentUserId, conversationIds: [conv.id]
+                            sb, userId: currentUserId, conversationIds: recoveryConversationIds
                         });
                         const result = await security.createRecoveryBackup({
                             sb, userId: currentUserId, rows
@@ -4968,9 +4973,14 @@
                     status.textContent = 'Decrypting and validating the backup…';
                     try {
                         const security = await privateTextApi();
+                        const recoveryConversationIds = conversations
+                            .filter(item => item.e2ee_enabled === true && !item.is_group && !item.is_note)
+                            .map(item => item.id);
+                        if (!recoveryConversationIds.includes(conv.id))
+                            throw new Error('The current conversation is not eligible for encrypted recovery.');
                         const result = await security.restoreRecoveryBackup({
                             sb, userId: currentUserId, backupId,
-                            recoveryKit, conversationIds: [conv.id]
+                            recoveryKit, conversationIds: recoveryConversationIds
                         });
                         status.textContent = `Restored ${result.restoredMessageCount} historical message keys locally. This device is pending approval by an existing trusted device.`;
                         await loadMessages(conv.id);
