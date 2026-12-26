@@ -110,8 +110,11 @@ BEGIN
  VALUES(p_account_id,p_backup_id,p_device_id,p_ecdh_public_key_jwk,p_ecdh_fingerprint,
    p_signing_public_key_jwk,p_signing_fingerprint,a.trust_epoch,p_nonce,p_expires_at)
  RETURNING id,public.e2ee_recovery_challenges.nonce,public.e2ee_recovery_challenges.expires_at,
-   a.public_key_jwk,a.fingerprint,a.key_version,public.e2ee_recovery_challenges.trust_epoch
- INTO challenge_id,nonce,expires_at,recovery_public_key_jwk,recovery_fingerprint,key_version,trust_epoch;
+   public.e2ee_recovery_challenges.trust_epoch
+ INTO challenge_id,nonce,expires_at,trust_epoch;
+ recovery_public_key_jwk:=a.public_key_jwk;
+ recovery_fingerprint:=a.fingerprint;
+ key_version:=a.key_version;
  RETURN NEXT;
 END; $$;
 
