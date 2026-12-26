@@ -55,6 +55,9 @@
     EXPLORATION_SLOT_LIMIT: 35,
     MAX_CREATOR_IN_WINDOW: 2,
     CREATOR_WINDOW: 10,
+    // MMR only needs a shortlist per position. This bounds phone CPU
+    // when candidate retrieval grows beyond the current feed size.
+    MMR_CANDIDATE_LIMIT: 80,
     FRESHNESS_HALF_LIFE_HOURS: 18,
     JITTER_POINTS: 1.5,
     PENALTIES: {
@@ -470,6 +473,7 @@
     score = clamp(score, 0, 100);
 
     const reasons = reasonsFor(post, components, options);
+    const topics = getTopics(post);
     return {
       post,
       score,
@@ -477,7 +481,8 @@
       penalties,
       jitter,
       reasons,
-      topics: getTopics(post),
+      topics,
+      topicSet: new Set(topics),
       eligible: true
     };
   }
@@ -508,11 +513,14 @@
     let sim = 0;
     if (a.post.user_id && a.post.user_id === b.post.user_id) sim += 0.55;
 
-    const aTopics = new Set(a.topics || []);
-    const bTopics = new Set(b.topics || []);
+    const aTopics = a.topicSet || new Set(a.topics || []);
+    const bTopics = b.topicSet || new Set(b.topics || []);
     if (aTopics.size && bTopics.size) {
-      const intersection = [...aTopics].filter(t => bTopics.has(t)).length;
-      const union = new Set([...aTopics, ...bTopics]).size;
+      let intersection = 0;
+      const smaller = aTopics.size <= bTopics.size ? aTopics : bTopics;
+      const larger = smaller === aTopics ? bTopics : aTopics;
+      smaller.forEach(topic => { if (larger.has(topic)) intersection += 1; });
+      const union = aTopics.size + bTopics.size - intersection;
       sim += 0.30 * (intersection / union);
     }
 
@@ -523,8 +531,17 @@
 
   function mmrRank(scored, options) {
     const lambda = options.mmrLambda !== undefined ? clamp(num(options.mmrLambda), 0, 1) : CONFIG.MMR_LAMBDA;
-    const remaining = scored.slice();
+    const candidateLimit = Math.max(1, Math.floor(num(options.mmrCandidateLimit, CONFIG.MMR_CANDIDATE_LIMIT)));
+    // Score order is the shortlist order; MMR then chooses for diversity
+    // inside that shortlist instead of scanning every candidate at
+    // every position.
+    const remaining = scored.slice().sort((a, b) => b.score - a.score);
     const selected = [];
+    const remainingByCreator = new Map();
+    remaining.forEach(entry => {
+      const creator = entry.post.user_id || '__unknown__';
+      remainingByCreator.set(creator, (remainingByCreator.get(creator) || 0) + 1);
+    });
 
     while (remaining.length) {
       const position = selected.length;
@@ -536,11 +553,6 @@
       // Dominant-creator lookahead: if one creator has more posts left
       // than all other creators combined, those posts must start being
       // interleaved now or adjacency becomes unavoidable later.
-      const remainingByCreator = new Map();
-      remaining.forEach(entry => {
-        const creator = entry.post.user_id || '__unknown__';
-        remainingByCreator.set(creator, (remainingByCreator.get(creator) || 0) + 1);
-      });
       let dominantCreator = null;
       let dominantCount = 0;
       remainingByCreator.forEach((count, creator) => {
@@ -552,13 +564,15 @@
         dominantCreator !== lastCreator &&
         dominantCount >= (remaining.length - dominantCount) + 1;
 
-      let pool = remaining;
+      let pool = remaining.slice(0, candidateLimit);
       if (urgentDominant) {
-        pool = remaining.filter(entry => (entry.post.user_id || '__unknown__') === dominantCreator);
+        pool = remaining
+          .filter(entry => (entry.post.user_id || '__unknown__') === dominantCreator)
+          .slice(0, candidateLimit);
       } else if (explorationSlot) {
         const qualifying = remaining.filter(entry =>
           entry.components.exploration >= 0.55 && entry.score >= 35);
-        if (qualifying.length) pool = qualifying;
+        if (qualifying.length) pool = qualifying.slice(0, candidateLimit);
       }
 
       // Hard adjacency guardrail: never place the same creator twice in
@@ -570,25 +584,34 @@
         } else {
           // An exploration slot must not force an adjacent repeat when
           // another creator is available outside the qualifying pool.
-          const fallback = remaining.filter(entry => entry.post.user_id !== lastCreator);
+          const fallback = remaining
+            .filter(entry => entry.post.user_id !== lastCreator)
+            .slice(0, candidateLimit);
           if (fallback.length) pool = fallback;
         }
       }
+
+      // Only the latest picks matter for diversity. Computing these once
+      // per position keeps ranking O(n^2) instead of O(n^3).
+      const recent = selected.slice(-(CONFIG.CREATOR_WINDOW - 1));
+      const recentCounts = new Map();
+      recent.forEach(entry => {
+        const creator = entry.post.user_id || '__unknown__';
+        recentCounts.set(creator, (recentCounts.get(creator) || 0) + 1);
+      });
+      const recentCount = entry => recentCounts.get(entry.post.user_id || '__unknown__') || 0;
+      const allBreakWindow = pool.every(entry => recentCount(entry) >= CONFIG.MAX_CREATOR_IN_WINDOW);
 
       let best = null;
       let bestObjective = -Infinity;
 
       pool.forEach(entry => {
         // Creator-window guardrail, relaxed only if every candidate breaks it.
-        const recent = selected.slice(-(CONFIG.CREATOR_WINDOW - 1));
-        const sameCreatorRecent = recent.filter(s => s.post.user_id === entry.post.user_id).length;
-        const breaksWindow = sameCreatorRecent >= CONFIG.MAX_CREATOR_IN_WINDOW;
-        const allBreakWindow = pool.every(candidate =>
-          recent.filter(s => s.post.user_id === candidate.post.user_id).length >= CONFIG.MAX_CREATOR_IN_WINDOW);
+        const breaksWindow = recentCount(entry) >= CONFIG.MAX_CREATOR_IN_WINDOW;
         if (breaksWindow && !allBreakWindow && !urgentDominant) return;
 
         const maxSimilarity = selected.length
-          ? Math.max.apply(null, selected.map(s => similarity(entry, s)))
+          ? Math.max.apply(null, recent.map(s => similarity(entry, s)))
           : 0;
         let objective = lambda * (entry.score / 100) - (1 - lambda) * maxSimilarity;
 
@@ -606,6 +629,8 @@
       if (!best) best = remaining[0];
       selected.push(best);
       remaining.splice(remaining.indexOf(best), 1);
+      const bestCreator = best.post.user_id || '__unknown__';
+      remainingByCreator.set(bestCreator, (remainingByCreator.get(bestCreator) || 1) - 1);
     }
 
     return selected;

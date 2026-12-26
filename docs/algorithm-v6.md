@@ -228,6 +228,11 @@ Sequence guardrails:
 
 This is what makes the feed *feel* smooth: relevance stays high, but the sequence breathes.
 
+For phone CPU, similarity is compared only with the latest 9 picks and MMR
+chooses from an 80-post score shortlist at each position. That keeps the
+diversity behaviour where users notice it without cubic growth as candidate
+pools get larger.
+
 ## 7. Smooth scrolling and pagination
 
 Ranking quality is only half of “smooth”. The other half is stability and rendering:
@@ -235,13 +240,14 @@ Ranking quality is only half of “smooth”. The other half is stability and re
 1. Create one ranked snapshot per feed session.
 2. Paginate by cursor/index into that snapshot; never re-sort visible items.
 3. Prefetch the next page before the sentinel is reached.
-4. When realtime announces a new post, show a “New posts” pill or append to the unseen tail. Do not insert above the user's current position.
+4. When realtime announces a new post, show a “New posts” pill or append to the unseen tail. Do not insert above the user's current position. The viewer's own newly published post is the exception: it goes on top so publishing gives immediate confirmation.
 5. When more candidates load, rank only the new candidates and merge them into the unseen tail.
-6. Reserve media aspect-ratio space before images/videos load to prevent layout shift.
-7. Preload only the next video/poster, not the whole page.
-8. Keep the current page size if rendering is heavy; increase candidate pool size, not DOM size.
+6. A deliberate Home refresh/shuffle creates a new frozen order; the next render must keep that order instead of ranking again. A changed feed `sessionId` also starts a new snapshot.
+7. Reserve media aspect-ratio space before images/videos load to prevent layout shift.
+8. Preload only the next video/poster, not the whole page.
+9. Keep the current page size if rendering is heavy; increase candidate pool size, not DOM size.
 
-The prototype exposes `createSnapshot()`, `getSnapshotPage()`, and `appendToSnapshot()` for this contract.
+The implementation exposes `createSnapshot()`, `getSnapshotPage()`, and `appendToSnapshot()` for this contract.
 
 ## 8. Data to start recording now
 

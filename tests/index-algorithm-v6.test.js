@@ -241,3 +241,136 @@ test('v6 is wired into the home feed in load order', () => {
   assert.match(feed, /appendToSnapshot/);
   assert.match(feed, /getRankingOptions/);
 });
+
+function loadForYouHarness() {
+  let allPosts = [];
+  let sessionId = 'session-1';
+  let shuffleOnce = false;
+  const window = {
+    console,
+    FreeUpperAlgorithm: Algorithm,
+    FreeUpperFeed: {
+      getProfile: () => profile,
+      getCreatorScores: () => new Map(),
+      getRankingOptions: () => ({
+        viewerId: 'viewer-1',
+        sessionId,
+        followingIds: new Set(),
+        blockedIds: new Set(),
+        hiddenIds: new Set(),
+        recentlySeenIds: new Set()
+      })
+    },
+    getCurrentUser: () => ({ id: 'viewer-1', isLoggedIn: true }),
+    getHiddenPostsSet: () => new Set(),
+    getBlockedSet: () => new Set(),
+    getCategoryFilter: () => '',
+    getSortMethod: () => 'foryou',
+    getSearchQuery: () => '',
+    shouldShuffleHomeOnce: () => {
+      const value = shuffleOnce;
+      shuffleOnce = false;
+      return value;
+    },
+    getFeedShuffleSeed: () => 1,
+    getFollowingSet: () => new Set(),
+    getAllPosts: () => allPosts
+  };
+  const context = vm.createContext({
+    window,
+    console,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    document: {
+      getElementById: () => null,
+      createElement: () => ({ style: {}, classList: { add() {}, remove() {} } })
+    },
+    IntersectionObserver: class { observe() {} disconnect() {} unobserve() {} },
+    requestAnimationFrame: callback => callback(),
+    Date,
+    Math,
+    Set,
+    Map,
+    Object,
+    Array,
+    Number,
+    String,
+    Boolean,
+    JSON
+  });
+  const source = fs.readFileSync(path.join(__dirname, '..', 'foryou.js'), 'utf8')
+    .replace('window.renderForYouTab = renderForYouTab;',
+      'window.renderForYouTab = renderForYouTab; window.__getFilteredSortedPosts = getFilteredSortedPosts;');
+  vm.runInContext(source, context, { filename: 'foryou.js' });
+  return {
+    getPosts: () => window.__getFilteredSortedPosts(),
+    setPosts: posts => { allPosts = posts; },
+    setSessionId: value => { sessionId = value; },
+    shuffleNext: () => { shuffleOnce = true; }
+  };
+}
+
+test('For You snapshot: own new post tops, shuffle freezes, session refresh re-ranks', () => {
+  const harness = loadForYouHarness();
+  const base = [
+    post({ id: 'base-a', user_id: 'creator-a', category: 'comedy', tags: ['comedy'], title: 'Comedy', content: 'Comedy' }),
+    post({ id: 'base-b', user_id: 'creator-b', category: 'sports', tags: ['sports'], title: 'Sports', content: 'Sports' }),
+    post({ id: 'base-c', user_id: 'creator-c', category: 'travel', tags: ['travel'], title: 'Travel', content: 'Travel' })
+  ];
+  harness.setPosts(clone(base));
+  const first = harness.getPosts().map(p => p.id);
+  assert.equal(first.length, 3);
+
+  const mine = post({
+    id: 'mine-new',
+    user_id: 'viewer-1',
+    timestamp: new Date(Date.now() + 1000).toISOString()
+  });
+  harness.setPosts(clone([...base, mine]));
+  const withMine = harness.getPosts().map(p => p.id);
+  assert.equal(withMine[0], 'mine-new', 'own newly published post should go on top');
+  assert.deepEqual(withMine.slice(1), first, 'existing order must not move');
+
+  harness.shuffleNext();
+  const shuffled = harness.getPosts().map(p => p.id);
+  const shuffledAgain = harness.getPosts().map(p => p.id);
+  assert.deepEqual(shuffledAgain, shuffled, 'shuffled order must stay frozen on the next render');
+
+  const strongNew = post({
+    id: 'strong-new',
+    user_id: 'creator-strong',
+    timestamp: new Date(Date.now() - HOUR).toISOString(),
+    views: 1000,
+    likes: 350,
+    comments: 60,
+    shareCount: 90,
+    bookmarkCount: 80,
+    repostCount: 40,
+    rankingSignals: { impressions: 1000, watchCompletionRate: 0.9, avgDwellMs: 15000 }
+  });
+  harness.setPosts(clone([...base, mine, strongNew]));
+  const appended = harness.getPosts().map(p => p.id);
+  assert.equal(appended[appended.length - 1], 'strong-new',
+    'other new posts join the tail inside the same session');
+
+  harness.setSessionId('session-2');
+  const refreshed = harness.getPosts().map(p => p.id);
+  assert.notEqual(refreshed[refreshed.length - 1], 'strong-new',
+    'a new feed session should re-rank instead of keeping the old tail position');
+});
+
+test('ranking 500 candidates stays complete and unique', () => {
+  const posts = Array.from({ length: 500 }, (_, i) => post({
+    id: 'bulk-' + i,
+    user_id: 'bulk-creator-' + (i % 80),
+    category: ['music', 'comedy', 'sports', 'travel', 'gaming'][i % 5],
+    tags: [],
+    title: 'Bulk post ' + i,
+    content: 'Bulk post ' + i,
+    views: 100 + i,
+    likes: i % 97,
+    rankingSignals: { impressions: 100 + i, watchCompletionRate: (i % 10) / 10, avgDwellMs: 1000 + i }
+  }));
+  const ranked = Algorithm.rank(clone(posts), profile, new Map(), options);
+  assert.equal(ranked.length, 500);
+  assert.equal(new Set(ranked.map(p => p.id)).size, 500);
+});

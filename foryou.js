@@ -66,14 +66,15 @@
         });
     }
 
-    function profileSignature(profile, currentUser) {
+    function profileSignature(profile, currentUser, sessionId) {
         // Identity + profile-loaded state only. Interest strengths
         // change as the user interacts; including them here would
         // rebuild the snapshot and move visible posts mid-session.
         // Learned changes apply to appended posts and the next refresh.
         return [
             (currentUser && currentUser.id) || 'guest',
-            (profile && profile.id) || 'no-profile'
+            (profile && profile.id) || 'no-profile',
+            sessionId || ''
         ].join('|');
     }
 
@@ -92,11 +93,20 @@
             return algorithm.rank(posts, profile, creatorScores, options);
         }
 
-        const key = profileSignature(profile, currentUser);
+        const key = profileSignature(profile, currentUser, options.sessionId);
         if (!rankedSnapshot || rankedSnapshotKey !== key) {
             rankedSnapshot = algorithm.createSnapshot(posts, profile, creatorScores, options);
             rankedSnapshotKey = key;
         } else if (typeof algorithm.appendToSnapshot === 'function') {
+            // A post the viewer published after this snapshot was taken
+            // goes on top; everything else joins the tail.
+            const known = new Set(rankedSnapshot.postIds);
+            const since = Date.parse(rankedSnapshot.createdAt);
+            const mine = posts.filter(post => !known.has(post.id) &&
+                post.user_id === options.viewerId &&
+                Date.parse(post.timestamp || post.created_at || post.date) >= since);
+            rankedSnapshot.posts.unshift(...mine);
+            rankedSnapshot.postIds.unshift(...mine.map(post => post.id));
             algorithm.appendToSnapshot(rankedSnapshot, posts, profile, creatorScores, options);
         }
 
@@ -135,9 +145,16 @@
         if (currentSortMethod === 'trending') p.sort((a, b) => (b.views || 0) - (a.views || 0));
         else if (currentSortMethod === 'foryou') {
             if (window.shouldShuffleHomeOnce()) {
-                rankedSnapshot = null;
-                rankedSnapshotKey = '';
                 p = shuffleArray(p);
+                // Freeze the shuffled order so the next render keeps it.
+                const options = getRankingOptions(currentUser, hiddenPostsSet, blockedSet);
+                const profile = window.FreeUpperFeed && window.FreeUpperFeed.getProfile();
+                rankedSnapshot = {
+                    createdAt: new Date().toISOString(),
+                    posts: p.slice(),
+                    postIds: p.map(post => post.id)
+                };
+                rankedSnapshotKey = profileSignature(profile, currentUser, options.sessionId);
             } else if (window.FreeUpperAlgorithm && window.FreeUpperFeed) {
                 // Search/category views rank directly so they do not
                 // pollute the main feed snapshot.
