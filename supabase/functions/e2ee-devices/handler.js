@@ -154,14 +154,24 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(200,{challenge},cors);
       }
       if(op==="bind-signing") {
-        if(body.recoveryAuthorityRegistration!==true&&!publicJwk(body.signingPublicKeyJwk))return json(400,{error:"Invalid signing public key"},cors);
+        if(!publicJwk(body.signingPublicKeyJwk))return json(400,{error:"Invalid signing public key"},cors);
         const {data:legacy,error}=await db.from("e2ee_devices")
           .select("public_key_jwk,fingerprint,signing_public_key_jwk,status")
-          .eq("account_id",accountId).eq("device_id",deviceId).eq("status","trusted").maybeSingle();
-        if(error||!legacy||(body.recoveryAuthorityRegistration===true?!legacy.signing_public_key_jwk:!!legacy.signing_public_key_jwk))
+          .eq("account_id",accountId).eq("device_id",deviceId).in("status",["trusted","pending"]).maybeSingle();
+        if(error||!legacy||legacy.signing_public_key_jwk)
           return json(409,{error:"Device is not eligible for one-time signing binding"},cors);
         const challenge=await makeChallenge(db,{accountId,action:op,deviceId,
-          candidateJwk:legacy.public_key_jwk,candidateSigningJwk:body.recoveryAuthorityRegistration===true?legacy.signing_public_key_jwk:body.signingPublicKeyJwk});
+          candidateJwk:legacy.public_key_jwk,candidateSigningJwk:body.signingPublicKeyJwk});
+        return json(200,{challenge},cors);
+      }
+      if(op==="recovery-authority-register") {
+        const {data:actor,error}=await db.from("e2ee_devices")
+          .select("public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,status")
+          .eq("account_id",accountId).eq("device_id",deviceId).eq("status","trusted").maybeSingle();
+        if(error||!actor||!actor.signing_public_key_jwk||!actor.signing_fingerprint)
+          return json(403,{error:"Trusted device with a bound signing key required"},cors);
+        const challenge=await makeChallenge(db,{accountId,action:op,deviceId,
+          candidateJwk:actor.public_key_jwk,candidateSigningJwk:actor.signing_public_key_jwk});
         return json(200,{challenge},cors);
       }
       if(["approve","revoke","rotate"].includes(op)) {
@@ -215,7 +225,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(409,{error:"Challenge unavailable"},cors);
       const first=rows[0];
       const validShape=rows.length===1
-        ? ["register","approve","revoke","bind-signing"].includes(first.action)
+        ? ["register","approve","revoke","bind-signing","recovery-authority-register"].includes(first.action)
         : rows.length===2&&first.action==="rotate-old"&&rows[1].action==="rotate-new"&&
           rows[0].device_id===rows[1].device_id&&
           rows[0].target_device_id===null&&rows[1].target_device_id===null;
