@@ -89,7 +89,7 @@ BEGIN
  SELECT * INTO a FROM public.e2ee_recovery_authorities WHERE account_id=p_account_id FOR UPDATE;
  SELECT * INTO b FROM public.e2ee_recovery_backups WHERE account_id=p_account_id
   AND backup_id=p_backup_id FOR SHARE;
- IF NOT FOUND OR a.backup_id<>p_backup_id OR a.key_version<>b.key_version
+ IF a.account_id IS NULL OR b.account_id IS NULL OR a.backup_id<>p_backup_id OR a.key_version<>b.key_version
    OR p_expires_at<=clock_timestamp() OR p_expires_at>clock_timestamp()+interval '2 minutes'
    OR p_nonce !~ '^[A-Za-z0-9_-]{43}$'
    OR p_device_id !~ '^[A-Za-z0-9_-]{16,128}$'
