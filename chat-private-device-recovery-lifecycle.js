@@ -266,8 +266,16 @@ export async function restoreRecoverableDeviceIdentity({
     await persistNewIdentity(record, indexedDBImpl);
     return {
       deviceId, fingerprint: fresh.fingerprint,
+      publicKeyJwk: fresh.publicKeyJwk,
       signingFingerprint: fresh.signingFingerprint,
+      signingPublicKeyJwk: fresh.signingPublicKeyJwk,
       recoveryAuthorityPrivateKey,
+      recoveryAuthorityPublicKeyJwk: {
+        kty: decoded.recoveryAuthorityPrivateKey.privateJwk.kty,
+        crv: decoded.recoveryAuthorityPrivateKey.privateJwk.crv,
+        x: decoded.recoveryAuthorityPrivateKey.privateJwk.x,
+        y: decoded.recoveryAuthorityPrivateKey.privateJwk.y
+      },
       status: 'fresh_identity_pending_approval', identityRotated: true,
       historyRestored: false, requiresConversationKeyRestore: true
     };
