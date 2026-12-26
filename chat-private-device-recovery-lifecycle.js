@@ -195,7 +195,7 @@ export async function restoreRecoverableDeviceIdentity({
     decoded = decodeE2EERecoveryBundle(plaintext);
     if (!decoded || decoded.schema !== 2 || decoded.accountId !== accountId ||
         decoded.backupId !== backupId || decoded.keyVersion !== keyVersion ||
-        decoded.purpose !== 'device-recovery-authorization-v1' ||
+        !['device-recovery-authorization-v1', 'private-text-history-and-device-recovery-v1'].includes(decoded.purpose) ||
         !decoded.recoveryAuthorityPrivateKey)
       throw new Error('Recovery bundle does not match the expected recovery format');
     const fresh = await generateFreshDeviceIdentity();
