@@ -132,16 +132,28 @@ export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl } = 
     });
     if (!existing?.privateKey || !existing?.signingPrivateKey || !existing?.signingPublicKeyJwk)
       throw new Error('A fully registered local device identity is required');
-    if (existing.recoveryAuthorityPrivateKey && existing.recoveryAuthorityPrivateKeyBackupRecord &&
+    if (existing.recoveryAuthorityPrivateKey && existing.recoveryAuthorityBackupCiphertext &&
+        existing.recoveryAuthorityBackupIv && existing.recoveryAuthorityWrapKey &&
         existing.recoveryAuthorityPublicKeyJwk && existing.recoveryAuthorityFingerprint) {
-      return { privateKey: existing.recoveryAuthorityPrivateKey,
-        backupRecord: existing.recoveryAuthorityPrivateKeyBackupRecord,
-        publicKeyJwk: existing.recoveryAuthorityPublicKeyJwk,
-        fingerprint: existing.recoveryAuthorityFingerprint };
+      const plaintext = await crypto.subtle.decrypt({
+        name:'AES-GCM', iv:existing.recoveryAuthorityBackupIv,
+        additionalData:encoder.encode('freeupper-e2ee-recovery-authority-local-v1|' + deviceId)
+      }, existing.recoveryAuthorityWrapKey, existing.recoveryAuthorityBackupCiphertext);
+      return { privateKey:existing.recoveryAuthorityPrivateKey,
+        backupRecord:JSON.parse(new TextDecoder().decode(plaintext)),
+        publicKeyJwk:existing.recoveryAuthorityPublicKeyJwk,
+        fingerprint:existing.recoveryAuthorityFingerprint };
     }
     const authority = await generateRecoverableIdentityKeyPair('device-signing');
     const publicKeyJwk = await crypto.subtle.exportKey('jwk', authority.publicKey);
     const fingerprint = await fingerprintSigningPublicKey(publicKeyJwk);
+    const wrapKey = await crypto.subtle.generateKey(
+      {name:'AES-GCM',length:256}, false, ['encrypt','decrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const backupCiphertext = await crypto.subtle.encrypt({
+      name:'AES-GCM',iv,
+      additionalData:encoder.encode('freeupper-e2ee-recovery-authority-local-v1|' + deviceId)
+    }, wrapKey, encoder.encode(JSON.stringify(authority.backupRecord)));
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
@@ -153,17 +165,18 @@ export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl } = 
           failure = new Error('Recovery authority changed concurrently; reload device state');
           tx.abort(); return;
         }
-        store.put({ ...current, recoveryAuthorityPrivateKey: authority.privateKey,
-          recoveryAuthorityPrivateKeyBackupRecord: authority.backupRecord,
-          recoveryAuthorityPublicKeyJwk: publicKeyJwk,
-          recoveryAuthorityFingerprint: fingerprint, recoveryAuthorityCreatedAt: Date.now() });
+        store.put({ ...current, recoveryAuthorityPrivateKey:authority.privateKey,
+          recoveryAuthorityWrapKey:wrapKey, recoveryAuthorityBackupIv:iv,
+          recoveryAuthorityBackupCiphertext,
+          recoveryAuthorityPublicKeyJwk:publicKeyJwk,
+          recoveryAuthorityFingerprint:fingerprint, recoveryAuthorityCreatedAt:Date.now() });
       };
       get.onerror = () => { failure = get.error; tx.abort(); };
       tx.oncomplete = resolve;
       tx.onerror = () => reject(failure || tx.error || new Error('Unable to persist recovery authority'));
       tx.onabort = () => reject(failure || tx.error || new Error('Unable to persist recovery authority'));
     });
-    return { privateKey: authority.privateKey, backupRecord: authority.backupRecord, publicKeyJwk, fingerprint };
+    return { privateKey:authority.privateKey, backupRecord:authority.backupRecord, publicKeyJwk, fingerprint };
   } finally { db.close(); }
 }
 
