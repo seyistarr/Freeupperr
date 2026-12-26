@@ -276,6 +276,12 @@ export async function restoreRecoverableDeviceIdentity({
         x: decoded.recoveryAuthorityPrivateKey.privateJwk.x,
         y: decoded.recoveryAuthorityPrivateKey.privateJwk.y
       },
+      recoveryAuthorityFingerprint: await fingerprintSigningPublicKey({
+        kty: decoded.recoveryAuthorityPrivateKey.privateJwk.kty,
+        crv: decoded.recoveryAuthorityPrivateKey.privateJwk.crv,
+        x: decoded.recoveryAuthorityPrivateKey.privateJwk.x,
+        y: decoded.recoveryAuthorityPrivateKey.privateJwk.y
+      }),
       status: 'fresh_identity_pending_approval', identityRotated: true,
       historyRestored: false, requiresConversationKeyRestore: true
     };
