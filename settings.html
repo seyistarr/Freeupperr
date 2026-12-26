@@ -2742,8 +2742,8 @@
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="global.js?v=clean-urls-v1"></script>
-    <script src="auth.js?v=interaction-sounds-v4"></script>
-    <script src="settings.js?v=interaction-sounds-v4"></script>
+    <script src="auth.js?v=profile-setup-v1"></script>
+    <script src="settings.js?v=profile-setup-v1"></script>
 
     <script>
         (function() {
@@ -3075,13 +3075,18 @@
                 var user = getCurrentUser();
                 if (!user || !user.id) throw new Error('No user logged in');
 
+                // Profile location is display-only. DOB is locked; gender is private RPC data.
+                if (updates.gender) {
+                    var genderResult = await sb.rpc('update_my_gender', { p_gender: updates.gender });
+                    if (genderResult.error) throw genderResult.error;
+                }
                 var payload = {
                     display_name: updates.displayName,
                     username: updates.username,
                     bio: updates.bio,
-                    gender: updates.gender || '',
                     country: updates.country || '',
-                    dob: updates.dob || '',
+                    profile_country_code: updates.countryCode || null,
+                    profile_region: updates.region || null,
                     tags: updates.tags || [],
                     avatar_url: updates.avatar || ''
                 };
@@ -3896,16 +3901,20 @@
 
                     sessions = (rawSessions || []).map(function(s) {
                         var isCurrent = s.id === currentSessionId;
-                        var isPhone = /mobile/i.test(s.user_agent || '');
-                        var location = s.city ?
-                            (s.city + ', ' + (s.country || '')) :
-                            (s.location || 'Unknown location');
+                        var isPhone = s.device_type === 'ios' || s.device_type === 'android' || /mobile/i.test(s.user_agent || '');
+                        var countryName = s.country || '';
+                        if (!countryName && s.country_code) {
+                            try { countryName = new Intl.DisplayNames(['en'], {type:'region'}).of(s.country_code) || s.country_code; } catch (_) { countryName = s.country_code; }
+                        }
+                        var location = [s.city, s.region, countryName].filter(Boolean).join(', ') || s.location || 'Unknown location';
+                        var device = [s.device_label, s.browser_name].filter(Boolean).join(' · ') || (isPhone ? 'Phone' : 'Computer');
                         return {
                             id: s.id,
                             isCurrent: isCurrent,
                             isPhone: isPhone,
+                            device: device,
                             location: location,
-                            lastActive: s.updated_at || null
+                            lastActive: s.last_seen_at || s.updated_at || null
                         };
                     });
 
@@ -3961,9 +3970,10 @@
                     '<div class="sess-card-top">' +
                     '<div class="sess-dev-ico" style="font-size:20px;background:var(--pdim);border-color:var(--pbrd)">' + icon + '</div>' +
                     '<div class="sess-dev-info">' +
-                    '<div class="sess-dev-name">' + s.location +
+                    '<div class="sess-dev-name">' + s.device +
                     (s.isCurrent ? ' <span class="sess-curr-badge">Current Session</span>' : '') +
                     '</div>' +
+                    '<div class="sess-dev-detail">' + s.location + '</div>' +
                     '<div class="sess-dev-detail">Last Active · ' + lastActive + '</div>' +
                     '</div></div>' +
                     (!s.isCurrent ? '<button class="sess-logout-btn" onclick="askSessLogout(\'' + s.id + '\')">Sign Out</button>' :
