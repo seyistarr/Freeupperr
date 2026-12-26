@@ -1881,7 +1881,55 @@
     window.focusSidebarSearch = function() { if (selectedConversationId) window.closeChatView(); if (chatTab !== 'all' && chatTab !== 'groups') window.setChatTab('all'); convSearch.focus(); };
     window.openMyProfile = function() { if (currentUserId && window.Router && window.Router.openProfile) window.Router.openProfile(currentUserId); };
 
-    window.enablePrivateChatE2EE = async function() {
+
+    function showDeviceApprovalSheet() {
+        let modal = document.getElementById('fuDeviceApprovalModal');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'fuDeviceApprovalModal';
+            modal.className = 'fu-confirm-modal';
+            modal.innerHTML = `
+                <div class="fu-confirm-card" role="dialog" aria-modal="true" aria-labelledby="fuDeviceApprovalTitle">
+                    <h3 id="fuDeviceApprovalTitle">This device needs approval</h3>
+                    <p>This browser is a new encrypted-messaging device for your account. Choose how to trust it:</p>
+                    <p><strong>Approve on another device</strong> — open FreeUpper on a device you already use for encrypted chats, open a chat profile, and approve this device under “Devices awaiting approval”.</p>
+                    <div class="fu-confirm-actions" style="flex-direction:column;align-items:stretch">
+                        <button type="button" id="fuDeviceApprovalRestore">Restore with recovery kit</button>
+                        <button type="button" id="fuDeviceApprovalReset" class="fu-confirm-danger">Reset encryption on this device</button>
+                        <button type="button" id="fuDeviceApprovalClose">Not now</button>
+                    </div>
+                    <p id="fuDeviceApprovalStatus" role="status" style="font-size:12px"></p>
+                </div>`;
+            document.body.appendChild(modal);
+            modal.querySelector('#fuDeviceApprovalClose').onclick = () => modal.classList.remove('open');
+            modal.querySelector('#fuDeviceApprovalRestore').onclick = () => {
+                modal.classList.remove('open');
+                window.openChatProfile();
+                showToast('Use “Restore from recovery kit” in Encrypted recovery. Restoring trusts this device.', 'g');
+            };
+            modal.querySelector('#fuDeviceApprovalReset').onclick = async () => {
+                const status = modal.querySelector('#fuDeviceApprovalStatus');
+                if (!window.confirm('Reset encryption on this device?\n\nOld encrypted history will be unreadable on this device. Your other devices will lose encryption trust and need approval again. Your old recovery kit will stop working, so create a new encrypted backup afterwards.')) return;
+                const button = modal.querySelector('#fuDeviceApprovalReset');
+                button.disabled = true;
+                status.textContent = 'Resetting encryption trust…';
+                try {
+                    const security = await privateTextApi();
+                    await security.resetDeviceTrust({ sb, userId: currentUserId });
+                    modal.classList.remove('open');
+                    showToast('This device is now trusted for encryption. Create a new encrypted backup soon.', 'g');
+                    await window.enablePrivateChatE2EE(true);
+                } catch (error) {
+                    status.textContent = /load failed|failed to fetch|network/i.test(error?.message || '')
+                        ? 'Network problem — check your connection and try again.'
+                        : 'Reset failed: ' + (error?.message || 'Unknown error');
+                } finally { button.disabled = false; }
+            };
+        }
+        modal.classList.add('open');
+    }
+
+    window.enablePrivateChatE2EE = async function(retryAfterReset = false) {
         const convId = selectedConversationId;
         const conv = conversations.find(item => item.id === convId);
         if (!conv || conv.is_group || conv.is_note) {
@@ -1912,7 +1960,14 @@
             }
         } catch (error) {
             console.error('Private E2EE activation failed:', error);
-            showToast('Could not enable encryption: ' + (error.message || 'device security unavailable'), 'r');
+            if (!retryAfterReset && (error?.code === 'device_pending_approval' ||
+                /awaiting approval|revoked/i.test(error?.message || ''))) {
+                showDeviceApprovalSheet();
+            } else if (/load failed|failed to fetch|network/i.test(error?.message || '')) {
+                showToast('Network problem — check your connection and try again.', 'r');
+            } else {
+                showToast('Could not enable encryption: ' + (error.message || 'device security unavailable'), 'r');
+            }
         } finally {
             if (button) button.disabled = false;
         }
@@ -4908,14 +4963,14 @@
         // currently rendered message window as a partial backup.
         const recoveryPanelId = 'fuE2EERecoveryPanel';
         let recoveryPanel = document.getElementById(recoveryPanelId);
-        if (conv.e2ee_enabled === true && !conv.is_group && !conv.is_note) {
+        if (!conv.is_group && !conv.is_note) {
             if (!recoveryPanel) {
                 recoveryPanel = document.createElement('section');
                 recoveryPanel.id = recoveryPanelId;
                 recoveryPanel.style.cssText = 'margin:16px 0;padding:14px;border:1px solid var(--border-color,rgba(128,128,128,.25));border-radius:14px;';
                 recoveryPanel.innerHTML = `
                   <div style="font-weight:650;margin-bottom:5px">Encrypted recovery</div>
-                  <div style="font-size:12px;opacity:.75;margin-bottom:10px">Create one recovery kit for the text history of all your end-to-end encrypted 1:1 chats. FreeUpper stores only the encrypted backup. Creating a new backup replaces the previous recovery kit. Photos, videos and View Once media are not included yet. A restored device stays pending until an existing trusted device approves it below.</div>
+                  <div style="font-size:12px;opacity:.75;margin-bottom:10px">Create one recovery kit for the text history of all your end-to-end encrypted 1:1 chats. FreeUpper stores only the encrypted backup. Creating a new backup replaces the previous recovery kit. Photos, videos and View Once media are not included yet. Restoring with your recovery kit trusts this device right away, like a WhatsApp backup PIN. Devices that don't restore with a kit can still be approved below from a trusted device.</div>
                   <button type="button" id="fuCreateE2EEBackup" class="fu-btn-primary" style="width:100%">Create encrypted backup</button>
                   <button type="button" id="fuRestoreE2EEBackup" class="fu-btn-secondary" style="width:100%;margin-top:8px">Restore from recovery kit</button>
                   <div id="fuE2EEPendingDevices" style="margin-top:12px"></div>
@@ -4992,8 +5047,8 @@
                     try {
                         const security = await privateTextApi();
                         const recoveryConversationIds = await fetchRecoveryConversationIds();
-                        if (!recoveryConversationIds.includes(conv.id))
-                            throw new Error('The current conversation is not eligible for encrypted recovery.');
+                        if (!recoveryConversationIds.length)
+                            throw new Error('No encrypted chats to back up yet. Enable encryption in a chat first.');
                         const rows = await security.fetchCompleteEncryptedHistory({
                             sb, userId: currentUserId, conversationIds: recoveryConversationIds
                         });
@@ -5035,13 +5090,15 @@
                     try {
                         const security = await privateTextApi();
                         const recoveryConversationIds = await fetchRecoveryConversationIds();
-                        if (!recoveryConversationIds.includes(conv.id))
-                            throw new Error('The current conversation is not eligible for encrypted recovery.');
+                        if (!recoveryConversationIds.length)
+                            throw new Error('No encrypted chats were found for this account.');
                         const result = await security.restoreRecoveryBackup({
                             sb, userId: currentUserId, backupId,
                             recoveryKit, conversationIds: recoveryConversationIds
                         });
-                        status.textContent = `Restored ${result.restoredMessageCount} historical message keys locally. This device is pending approval by an existing trusted device.`;
+                        status.textContent = result.deviceApprovalStillRequired
+                            ? `Restored ${result.restoredMessageCount} historical message keys locally. This device is pending approval by an existing trusted device.`
+                            : `History restored and this device is now trusted for encryption (${result.restoredMessageCount} historical message keys).`;
                         await loadMessages(conv.id);
                     } catch (error) {
                         status.textContent = 'Restore failed: ' + (error?.message || 'Unknown error');

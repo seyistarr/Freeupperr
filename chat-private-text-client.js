@@ -5,7 +5,7 @@
  */
 import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js';
 import { signPrivateTextPayload, verifyPrivateTextPayload } from './chat-private-text-signatures.js';
-import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice } from './chat-private-media-device-client.js';
+import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice, resetE2EEDeviceTrust } from './chat-private-media-device-client.js';
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
 import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js';
 import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js';
@@ -41,8 +41,11 @@ async function localIdentity(sb, userId) {
     const registration = await registerE2EEDevice({
       accessToken: session.access_token, deviceId: id, label: 'This device'
     });
-    if (registration.status !== 'trusted')
-      throw new Error('This device is awaiting approval by an existing trusted device');
+    if (registration.status !== 'trusted') {
+      const pending = new Error('This device is awaiting approval by an existing trusted device');
+      pending.code = 'device_pending_approval';
+      throw pending;
+    }
     const [privateKey, signing] = await Promise.all([
       loadDevicePrivateKey(id), loadDeviceSigningIdentity(id)
     ]);
@@ -369,16 +372,18 @@ export async function restoreStoredPrivateTextHistoryBackup({
       recoveryAuthorityPrivateKey: recovered.recoveryAuthorityPrivateKey,
       label: 'Recovered device'
     });
-    if (finalized.status !== 'pending_approval')
-      throw new Error('Recovered device did not enter pending approval');
+    // Kit + recent sign-in trusts the recovered device (WhatsApp-style).
+    // Tolerate the legacy pending_approval result during rollout skew.
+    if (finalized.status !== 'trusted' && finalized.status !== 'pending_approval')
+      throw new Error('Recovered device was not trusted');
     localStorage.setItem(DEVICE_KEY + userId, recoveredDeviceId);
     identityPromises.delete(userId);
     directories.clear();
     const stored = await persistRestoredPrivateTextHistoryKeys({ accountId: userId, records });
     return Object.freeze({
-      status: 'pending_approval', deviceId: recoveredDeviceId,
+      status: finalized.status, deviceId: recoveredDeviceId,
       restoredMessageCount: stored.stored,
-      deviceApprovalStillRequired: true,
+      deviceApprovalStillRequired: finalized.status !== 'trusted',
       recoveryFinalized: true
     });
   } finally {
@@ -404,4 +409,39 @@ export async function approvePrivateTextDevice({ sb, userId, targetDeviceId }) {
   });
   directories.clear();
   return result;
+}
+
+/**
+ * Reset encryption trust to this device when neither a recovery kit nor a
+ * trusted device is available. The server revokes every other device and
+ * destroys the old recovery backup/kit; old encrypted history stays
+ * unreadable here and a new backup must be created afterwards.
+ */
+export async function resetPrivateTextDeviceTrust({ sb, userId }) {
+  const session = await sessionFor(sb, userId);
+  let id = deviceId(userId);
+  let registration;
+  try {
+    registration = await registerE2EEDevice({
+      accessToken: session.access_token, deviceId: id, label: 'This device'
+    });
+  } catch (error) {
+    // A device revoked by a reset elsewhere can never be reactivated;
+    // rotate to a fresh local identity and reset trust to that instead.
+    if (!/revoked/i.test(error?.message || '')) throw error;
+    id = crypto.randomUUID().replaceAll('-', '');
+    localStorage.setItem(DEVICE_KEY + userId, id);
+    identityPromises.delete(userId);
+    registration = await registerE2EEDevice({
+      accessToken: session.access_token, deviceId: id, label: 'This device'
+    });
+  }
+  if (registration.status === 'trusted') return { status: 'trusted', deviceId: id };
+  const result = await resetE2EEDeviceTrust({
+    accessToken: session.access_token, deviceId: id
+  });
+  if (result.status !== 'trusted') throw new Error('Device trust reset was rejected');
+  identityPromises.delete(userId);
+  directories.clear();
+  return { status: 'trusted', deviceId: id };
 }

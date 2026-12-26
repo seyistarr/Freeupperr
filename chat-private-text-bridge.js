@@ -3,7 +3,8 @@ import {
   preparePrivateTextDevice, consentPrivateChat,
   createAndStorePrivateTextHistoryBackup, fetchCompleteEncryptedPrivateTextHistory,
   restoreStoredPrivateTextHistoryBackup,
-  listStoredPrivateTextHistoryBackups, listPrivateTextDevices, approvePrivateTextDevice
+  listStoredPrivateTextHistoryBackups, listPrivateTextDevices, approvePrivateTextDevice,
+  resetPrivateTextDeviceTrust
 } from './chat-private-text-client.js';
 
 const api = {
@@ -32,6 +33,9 @@ const api = {
   },
   async approveDevice({ sb, userId, targetDeviceId }) {
     return approvePrivateTextDevice({ sb, userId, targetDeviceId });
+  },
+  async resetDeviceTrust({ sb, userId }) {
+    return resetPrivateTextDeviceTrust({ sb, userId });
   }
 };
 window.FreeUpperPrivateText = api;

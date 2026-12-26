@@ -186,6 +186,13 @@ export async function finalizeE2EERecovery({ accessToken, challenge,
     challengeId:challenge.challengeId, nonce:challenge.nonce, signature,
     label:String(label).trim().slice(0,80) || 'Recovered device' });
 }
+/** Reset device trust to this pending device (no kit, no trusted device).
+ * The server revokes every other device and destroys the old recovery
+ * material; a fresh backup/kit must be created afterwards. */
+export async function resetE2EEDeviceTrust({ accessToken, deviceId }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  return request(accessToken, { action:'device-trust-reset', deviceId });
+}
 /** Register recovery authority with a trusted-device ECDH + ECDSA proof. */
 export async function registerE2EERecoveryAuthority({ accessToken, deviceId, backupId,
   keyVersion, publicKeyJwk, fingerprint:recoveryFingerprint }) {

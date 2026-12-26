@@ -1,13 +1,13 @@
 # FreeUpper E2EE Encrypted Backup and Secure Device Recovery
 
-Status: implemented on the PR branch, including pending-device approval in the chat profile panel and a fresh recovery authority per backup generation. Production rollout requires the two recovery migrations and the updated `e2ee-devices` Edge Function to be applied/deployed before the frontend merges, followed by two-account, multi-device verification. Text history only: photos, videos and View Once media are not backed up yet.
+Status: WhatsApp-style device trust (approved by Mia 2026-12-26). Restoring with the recovery kit plus a recent authenticated session trusts the recovered device immediately, like a WhatsApp backup PIN; approval from an existing trusted device remains the path for linked devices without a kit; an explicit reset covers having neither. Production rollout requires the WhatsApp-style trust migration and the updated `e2ee-devices` Edge Function before the frontend merges, followed by two-account, multi-device verification. Text history only: photos, videos and View Once media are not backed up yet.
 
 ## Security invariants
 
 1. Message plaintext and private key material are encrypted/decrypted only on trusted clients.
 2. Supabase, Cloudflare Workers, R2, operators, and backup jobs never receive plaintext messages, raw recovery secrets, or unwrapped private keys.
 3. A backup is an opaque, authenticated ciphertext object. Its metadata contains only the minimum required for versioning, integrity, and retrieval.
-4. Account authentication alone (email, SMS, OAuth, or a fresh session) never grants access to historical message keys and never silently promotes a device to trusted.
+4. Account authentication alone (email, SMS, OAuth, or a fresh session) never grants access to historical message keys. A device becomes trusted only as the account's first device, by restoring with the recovery kit under a recent authenticated session, by approval from an existing trusted device, or by an explicit user-confirmed trust reset. The reset path is the one exception where fresh authentication plus explicit confirmation trusts a device without historical keys — and it revokes every other device and destroys the old recovery material, so it can never be silent.
 5. Recovery requires proof of possession of a user-held recovery secret (or a previously trusted device). Lost-device revocation is separately authenticated and audited.
 6. No silent plaintext fallback. If keys cannot be restored or recipient devices cannot be verified, private sending fails closed.
 7. Recovery never claims to restore history that was not backed up. Unrecoverable old ciphertext remains inaccessible.
@@ -58,18 +58,18 @@ Never bypass this by changing a pending device to trusted in SQL.
 3. Client downloads the opaque backup and validates manifest, version, account binding, and integrity.
 4. Client derives the wrapping key locally and decrypts the key bundle. A wrong phrase yields a generic failure and rate-limited attempts; the server cannot test guesses.
 5. Client imports the recovered identity/conversation keys as non-extractable runtime keys and verifies public-key fingerprints against the signed backup manifest.
-6. Client creates fresh device ECDH and ECDSA identities and signs a recovery challenge using a recovery-authorized key from the bundle. Server verifies the recovery-kit proof, consumes the challenge once, records the new device as **pending**, and appends an audit event. Recovery-kit possession alone never trusts a device or revokes an existing device.
-7. An existing trusted device must separately approve the recovered pending device through the established two-proof approval protocol. Only after approval can the recovered device use its local restored history keys. Existing trusted devices are not automatically revoked; loss revocation is a separate authenticated action. Conversation encryption remains paused until peers verify the new device set and recipient key envelopes.
+6. Client creates fresh device ECDH and ECDSA identities and signs a recovery challenge using a recovery-authorized key from the bundle. Server verifies the recovery-kit proof, consumes the challenge once, records the new device as **trusted**, and appends a `recovery_trusted` audit event. Kit possession plus the recent authenticated session is the trust proof, as with a WhatsApp backup PIN; existing trusted devices are not revoked and can revoke the recovered device if the restore was not theirs.
+7. A device that does not restore with a kit stays **pending** until an existing trusted device approves it through the established two-proof approval protocol (linked-device path). Only trusted devices can use restored history keys or send encrypted messages.
 8. Client confirms successful local key import and backup integrity before the server finalizes the recovery transaction. Recovery operations must be idempotent and replay-resistant.
 
-If the user has neither a trusted device nor a valid recovery kit, historical keys cannot be recovered. Offer a clearly labeled cryptographic reset that starts a new epoch; do not represent it as restoring old history.
+If the user has neither a trusted device nor a valid recovery kit, historical keys cannot be recovered. The implemented reset (`e2ee_reset_device_trust`, recent authenticated session required) trusts the current pending device, revokes every other device, and deletes the recovery backups/authorities/challenges so the old kit stops working. Old encrypted history stays unreadable on the reset device, other devices must be approved again, and a new encrypted backup/kit must be created. Never represent reset as restoring old history.
 
 ## Required server-side controls
 
 - Service-role-only RPCs with narrowly scoped arguments and explicit EXECUTE revocation from PUBLIC, anon, and authenticated.
 - Verify Supabase JWT, account subject, session ID, recent-session status, recovery challenge expiry, nonce uniqueness, and proof signatures.
 - Bind challenge to account, current trust epoch, new device IDs, key fingerprints, backup generation, operation, and expiry.
-- Atomic transaction: consume challenge, validate authority/trust epoch, register recovered device as pending, and append audit row. Never promote a recovered device based only on recovery-kit proof; approval is a separate two-proof operation.
+- Atomic transaction: consume challenge, validate authority/trust epoch, register recovered device as trusted, and append a `recovery_trusted` audit row. The kit proof must be a valid authority signature over the single-use challenge; a stolen session without the kit cannot use this path.
 - No arbitrary account IDs supplied by clients; derive account identity from verified JWT.
 - Rate-limit recovery attempts and alert on recovery/new-device events.
 - Do not log bearer tokens, recovery phrases, decrypted bundles, or message content.
@@ -88,8 +88,8 @@ Use short-lived scoped upload/download authorization or an authenticated Worker 
 1. Cryptographic primitives and recovery-kit format with deterministic test vectors.
 2. Client-side backup export/import and IndexedDB migration; no server trust changes.
 3. Opaque R2 storage and owner-scoped backup metadata.
-4. Recovery-authority registration, single-use challenge/RPC, trust-epoch validation, and pending-device creation.
-5. Existing trusted-device approval, conversation key-envelope refresh, and peer notifications.
+4. Recovery-authority registration, single-use challenge/RPC, trust-epoch validation, and kit-trusted device creation.
+5. Existing trusted-device approval for linked devices, explicit trust reset, conversation key-envelope refresh, and peer notifications.
 6. Two-account, multi-device, lost-device, wrong-phrase, replay, tampering, stale-backup, and interrupted-recovery tests.
 7. Limited opt-in production canary; keep broad E2EE activation disabled until all gates pass.
 
