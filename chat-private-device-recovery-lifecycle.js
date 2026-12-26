@@ -20,6 +20,25 @@ const STORE_NAME = 'device-keys';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
 const encoder = new TextEncoder();
+function base64url(bytes) { let s=''; for(const b of new Uint8Array(bytes))s+=String.fromCharCode(b); return btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/g,''); }
+function recoveryTranscript(challenge) {
+  if(!challenge||typeof challenge.challengeId!=='string'||typeof challenge.accountId!=='string'||
+     typeof challenge.backupId!=='string'||typeof challenge.deviceId!=='string'||
+     typeof challenge.nonce!=='string'||!Number.isSafeInteger(challenge.expiresAt)||
+     typeof challenge.ecdhFingerprint!=='string'||typeof challenge.signingFingerprint!=='string'||
+     typeof challenge.recoveryFingerprint!=='string') throw new TypeError('Invalid recovery challenge');
+  return JSON.stringify(['freeupper-e2ee-recovery-v1',challenge.challengeId,challenge.accountId,
+    challenge.backupId,challenge.deviceId,challenge.nonce,String(challenge.expiresAt),
+    challenge.ecdhFingerprint,challenge.signingFingerprint,challenge.recoveryFingerprint]);
+}
+export async function signE2EERecoveryChallenge(privateKey, challenge) {
+  if(!privateKey||privateKey.type!=='private'||privateKey.algorithm?.name!=='ECDSA')
+    throw new TypeError('Recovery authority private key required');
+  if(challenge.expiresAt<=Date.now()) throw new Error('Recovery challenge expired');
+  const signature=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,
+    encoder.encode(recoveryTranscript(challenge)));
+  return base64url(signature);
+}
 
 function assertInputs({ deviceId, accountId, backupId, keyVersion }) {
   if (typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId) ||
@@ -116,6 +135,7 @@ export async function createRecoverableDeviceIdentity({
 
   const agreement = await generateRecoverableIdentityKeyPair('device-agreement');
   const signing = await generateRecoverableIdentityKeyPair('device-signing');
+  const recoveryAuthority = await generateRecoverableIdentityKeyPair('device-signing');
   const publicKeyJwk = await crypto.subtle.exportKey('jwk', agreement.publicKey);
   const signingPublicKeyJwk = await crypto.subtle.exportKey('jwk', signing.publicKey);
   const fingerprint = await fingerprintEcdh(publicKeyJwk);
@@ -127,12 +147,14 @@ export async function createRecoverableDeviceIdentity({
     // restored device must receive a fresh identity and be independently approved.
     const bundle = encodeE2EERecoveryBundle({
       schema: 2, accountId, backupId, keyVersion,
-      purpose: 'device-recovery-authorization-only'
+      purpose: 'device-recovery-authorization-v1',
+      recoveryAuthorityPrivateKey: recoveryAuthority.backupRecord
     });
     const envelope = await encryptE2EERecoveryBundle({ secret, bundle, context });
     await persistNewIdentity({
       deviceId, privateKey: agreement.privateKey, publicKeyJwk, fingerprint,
       signingPrivateKey: signing.privateKey, signingPublicKeyJwk, signingFingerprint,
+      recoveryAuthorityPublicKeyJwk: await crypto.subtle.exportKey('jwk', recoveryAuthority.publicKey),
       signingKeyVersion: 1, keyAlgorithm: 'ECDH-P256', schemaVersion: 2,
       label: String(label).trim().slice(0, 80) || 'This device',
       registrationState: 'pending', recoveryBackupId: backupId,
@@ -140,7 +162,10 @@ export async function createRecoverableDeviceIdentity({
       savedAt: Date.now()
     }, indexedDBImpl);
     return Object.freeze({
-      deviceId, fingerprint, signingFingerprint, recoveryKit: kit,
+      deviceId, fingerprint, signingFingerprint,
+      recoveryAuthorityPublicKeyJwk: await crypto.subtle.exportKey('jwk', recoveryAuthority.publicKey),
+      recoveryAuthorityFingerprint: await fingerprintSigningPublicKey(await crypto.subtle.exportKey('jwk', recoveryAuthority.publicKey)),
+      recoveryKit: kit,
       encryptedBackup: envelope, backupId, keyVersion,
       privateKeysNonExtractable: true
     });
@@ -170,15 +195,18 @@ export async function restoreRecoverableDeviceIdentity({
     decoded = decodeE2EERecoveryBundle(plaintext);
     if (!decoded || decoded.schema !== 2 || decoded.accountId !== accountId ||
         decoded.backupId !== backupId || decoded.keyVersion !== keyVersion ||
-        decoded.purpose !== 'device-recovery-authorization-only')
+        decoded.purpose !== 'device-recovery-authorization-v1' ||
+        !decoded.recoveryAuthorityPrivateKey)
       throw new Error('Recovery bundle does not match the expected recovery format');
     const fresh = await generateFreshDeviceIdentity();
+    const recoveryAuthorityPrivateKey = await importRecoverableIdentityPrivateKey(decoded.recoveryAuthorityPrivateKey);
     const record = {
       deviceId, privateKey: fresh.privateKey, publicKeyJwk: fresh.publicKeyJwk,
       fingerprint: fresh.fingerprint,
       signingPrivateKey: fresh.signingPrivateKey,
       signingPublicKeyJwk: fresh.signingPublicKeyJwk,
       signingFingerprint: fresh.signingFingerprint,
+      recoveryAuthorityPrivateKey,
       signingKeyVersion: 1, keyAlgorithm: 'ECDH-P256',
       schemaVersion: 2, label: String(label).trim().slice(0, 80) || 'Recovered device',
       registrationState: 'pending', recoveryBackupId: backupId,
@@ -189,6 +217,7 @@ export async function restoreRecoverableDeviceIdentity({
     return {
       deviceId, fingerprint: fresh.fingerprint,
       signingFingerprint: fresh.signingFingerprint,
+      recoveryAuthorityPrivateKey,
       status: 'fresh_identity_pending_approval', identityRotated: true,
       historyRestored: false, requiresConversationKeyRestore: true
     };
