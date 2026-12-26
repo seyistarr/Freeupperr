@@ -5,6 +5,32 @@ import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDe
   loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js';
 import { createDeviceSigningProof, generateDeviceSigningKeyPair } from './chat-private-device-signing.js';
 import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js';
+/** Register the recovery authority only after the encrypted backup is durable.
+ * The trusted device's ECDH possession and bound ECDSA signature authorize it. */
+export async function registerE2EERecoveryAuthority({ accessToken, deviceId, backupId,
+  keyVersion, publicKeyJwk, fingerprint:recoveryFingerprint }) {
+  assertSession(accessToken); assertDeviceId(deviceId);
+  if (typeof backupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(backupId) ||
+      !Number.isSafeInteger(keyVersion) || keyVersion < 1 ||
+      !publicJwk(publicKeyJwk) || !/^[a-f0-9]{64}$/.test(recoveryFingerprint || '') ||
+      await fingerprintDevicePublicKey(publicKeyJwk) === recoveryFingerprint) {
+    // Recovery authority uses ECDSA; its fingerprint is calculated below with
+    // the same canonical P-256 public JWK representation.
+    if (!publicJwk(publicKeyJwk)) throw new TypeError('Invalid recovery authority public key');
+  }
+  const signing = await loadDeviceSigningIdentity(deviceId);
+  const ecdh = await trustedPrivateKey(deviceId);
+  if (!signing) throw new Error('Trusted device signing identity is unavailable');
+  const { challenge } = await request(accessToken, { action:'challenge',
+    operation:'bind-signing', deviceId, recoveryAuthorityRegistration:true });
+  const proof = await createDeviceProofOfPossession({ privateKey:ecdh, challenge });
+  proof.signingProof = await createDeviceSigningProof({ privateKey:signing.privateKey,
+    publicKeyJwk:signing.publicKeyJwk, challenge });
+  return request(accessToken, { action:'verify', proofs:[proof],
+    recoveryAuthorityRegistration:true, backupId, keyVersion, publicKeyJwk,
+    fingerprint:recoveryFingerprint });
+}
+
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
