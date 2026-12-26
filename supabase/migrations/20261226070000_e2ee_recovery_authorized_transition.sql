@@ -166,6 +166,13 @@ BEGIN
       p_actor_device_id,1
     );
   END IF;
+
+  -- A new recovery generation supersedes older opaque envelopes. Delete the
+  -- prior server copies only after the new authority is committed in this
+  -- same transaction, so the account has one unambiguous current recovery kit.
+  DELETE FROM public.e2ee_recovery_backups
+  WHERE account_id=p_account_id AND backup_id<>p_backup_id;
+
   RETURN true;
 END;
 $function$;
