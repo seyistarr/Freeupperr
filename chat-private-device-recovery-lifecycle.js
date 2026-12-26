@@ -26,10 +26,10 @@ function recoveryTranscript(challenge) {
      typeof challenge.backupId!=='string'||typeof challenge.deviceId!=='string'||
      typeof challenge.nonce!=='string'||!Number.isSafeInteger(challenge.expiresAt)||
      typeof challenge.ecdhFingerprint!=='string'||typeof challenge.signingFingerprint!=='string'||
-     typeof challenge.recoveryFingerprint!=='string') throw new TypeError('Invalid recovery challenge');
+     typeof challenge.recoveryFingerprint!=='string'||!Number.isSafeInteger(challenge.trustEpoch)||challenge.trustEpoch<1) throw new TypeError('Invalid recovery challenge');
   return JSON.stringify(['freeupper-e2ee-recovery-v1',challenge.challengeId,challenge.accountId,
     challenge.backupId,challenge.deviceId,challenge.nonce,String(challenge.expiresAt),
-    challenge.ecdhFingerprint,challenge.signingFingerprint,challenge.recoveryFingerprint]);
+    challenge.ecdhFingerprint,challenge.signingFingerprint,challenge.recoveryFingerprint,String(challenge.trustEpoch)]);
 }
 export async function signE2EERecoveryChallenge(privateKey, challenge) {
   if(!privateKey||privateKey.type!=='private'||privateKey.algorithm?.name!=='ECDSA')
