@@ -105,12 +105,14 @@ BEGIN
  IF (SELECT count(*) FROM public.e2ee_recovery_challenges c
    WHERE c.account_id=p_account_id AND c.consumed_at IS NULL AND c.expires_at>clock_timestamp())>=5
    THEN RAISE EXCEPTION 'Too many active recovery challenges' USING ERRCODE='54000'; END IF;
- RETURN QUERY INSERT INTO public.e2ee_recovery_challenges(account_id,backup_id,device_id,
+ INSERT INTO public.e2ee_recovery_challenges(account_id,backup_id,device_id,
    ecdh_public_key_jwk,ecdh_fingerprint,signing_public_key_jwk,signing_fingerprint,trust_epoch,nonce,expires_at)
  VALUES(p_account_id,p_backup_id,p_device_id,p_ecdh_public_key_jwk,p_ecdh_fingerprint,
    p_signing_public_key_jwk,p_signing_fingerprint,a.trust_epoch,p_nonce,p_expires_at)
- RETURNING id,e2ee_recovery_challenges.nonce,e2ee_recovery_challenges.expires_at,
-   a.public_key_jwk,a.fingerprint,a.key_version,e2ee_recovery_challenges.trust_epoch;
+ RETURNING id,public.e2ee_recovery_challenges.nonce,public.e2ee_recovery_challenges.expires_at,
+   a.public_key_jwk,a.fingerprint,a.key_version,public.e2ee_recovery_challenges.trust_epoch
+ INTO challenge_id,nonce,expires_at,recovery_public_key_jwk,recovery_fingerprint,key_version,trust_epoch;
+ RETURN NEXT;
 END; $$;
 
 CREATE OR REPLACE FUNCTION public.e2ee_finalize_recovery(
