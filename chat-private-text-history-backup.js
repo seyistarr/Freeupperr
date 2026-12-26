@@ -131,7 +131,15 @@ export async function restorePrivateTextHistoryBackup({
     expectedContext: { accountId, backupId, keyVersion }
   });
   const bundle = decodeE2EERecoveryBundle(plaintext);
-  if (!bundle || bundle.schema !== 1 || bundle.purpose !== 'private-text-history-backup' ||
+  if (!bundle || ![1, 2].includes(bundle.schema) ||
+      (bundle.schema === 1 && bundle.purpose !== 'private-text-history-backup') ||
+      (bundle.schema === 2 && (bundle.purpose !== 'private-text-history-and-device-recovery-v1' ||
+        !bundle.recoveryAuthorityPrivateKey ||
+        bundle.recoveryAuthorityPrivateKey.type !== 'ec-identity-private-jwk' ||
+        bundle.recoveryAuthorityPrivateKey.purpose !== 'device-signing' ||
+        bundle.recoveryAuthorityPrivateKey.algorithm !== 'ECDSA' ||
+        bundle.recoveryAuthorityPrivateKey.namedCurve !== 'P-256' ||
+        typeof bundle.recoveryAuthorityPrivateKey.privateJwk?.d !== 'string')) ||
       bundle.accountId !== accountId || bundle.backupId !== backupId ||
       bundle.keyVersion !== keyVersion || !Array.isArray(bundle.records) ||
       bundle.records.length < 1 || bundle.records.length > 100000) {
