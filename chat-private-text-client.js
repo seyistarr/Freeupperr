@@ -304,7 +304,7 @@ export async function createAndStorePrivateTextHistoryBackup({ sb, userId, rows 
  * checked against the current trusted-device directory before local storage.
  */
 export async function restoreStoredPrivateTextHistoryBackup({
-  sb, userId, backupId, keyVersion = 1, recoveryKit, conversationIds
+  sb, userId, backupId, keyVersion, recoveryKit, conversationIds
 }) {
   if (!UUID.test(backupId || '') || !Array.isArray(conversationIds) ||
       !conversationIds.length || conversationIds.some(id => !UUID.test(id || '')))
@@ -315,6 +315,10 @@ export async function restoreStoredPrivateTextHistoryBackup({
   });
   const envelope = result?.envelope || result?.backup?.envelope;
   if (!envelope) throw new Error('Encrypted recovery backup was not found');
+  const resolvedKeyVersion = keyVersion ?? result.keyVersion ?? envelope.keyVersion;
+  if (!Number.isSafeInteger(resolvedKeyVersion) || resolvedKeyVersion < 1 ||
+      envelope.keyVersion !== resolvedKeyVersion)
+    throw new Error('Recovery backup key version is invalid');
   const secret = parseE2EERecoveryKit(recoveryKit);
   try {
     const directoriesForConversations = await Promise.all([...new Set(conversationIds)].map(async conversationId => ({
@@ -335,7 +339,7 @@ export async function restoreStoredPrivateTextHistoryBackup({
     for (const item of authenticatedSenderKeys)
       unique.set(item.accountId + ':' + item.fingerprint, item);
     const records = await restorePrivateTextHistoryBackup({
-      accountId: userId, backupId, keyVersion, recoverySecret: secret,
+      accountId: userId, backupId, keyVersion:resolvedKeyVersion, recoverySecret: secret,
       encryptedBackup: envelope, authenticatedSenderKeys: [...unique.values()]
     });
     const authorityRecord = records.recoveryAuthorityPrivateKey;
@@ -344,7 +348,7 @@ export async function restoreStoredPrivateTextHistoryBackup({
     const recoveredDeviceId = crypto.randomUUID().replaceAll('-', '');
     localStorage.setItem(DEVICE_KEY + userId, recoveredDeviceId);
     const recovered = await restoreRecoverableDeviceIdentity({
-      deviceId: recoveredDeviceId, accountId: userId, backupId, keyVersion,
+      deviceId: recoveredDeviceId, accountId: userId, backupId, keyVersion:resolvedKeyVersion,
       recoveryKit, encryptedBackup: envelope, label: 'Recovered device'
     });
     const challenge = await createE2EERecoveryChallenge({
@@ -357,7 +361,7 @@ export async function restoreStoredPrivateTextHistoryBackup({
     if (challenge.accountId !== userId || challenge.backupId !== backupId ||
         challenge.deviceId !== recoveredDeviceId ||
         challenge.recoveryFingerprint !== recovered.recoveryAuthorityFingerprint ||
-        challenge.keyVersion !== keyVersion)
+        challenge.keyVersion !== resolvedKeyVersion)
       throw new Error('Recovery authority does not match the server-registered backup');
     const finalized = await finalizeE2EERecovery({
       accessToken: session.access_token, challenge,
