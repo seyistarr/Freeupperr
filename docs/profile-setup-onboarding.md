@@ -50,3 +50,26 @@ Existing Supabase function secrets `SUPABASE_URL` and
 - DOB correction workflow for locked dates of birth.
 - Session/IP retention cleanup job.
 - Removing legacy `profiles.dob/gender/country` after all readers migrate.
+
+## Mock-up redo + hidden location (follow-up PR)
+
+- The 3 screens follow Mia's UI/UX mock-up code (CSS variables, waves,
+  brand, progress, avatar, fields, DOB wheel picker, gender cards, safe
+  line). Missing mock-up image assets are inline SVG art in the same
+  layout box.
+- Detected country/state/IP are never shown in onboarding and never
+  supplied by the client. `save_onboarding_dob(p_dob)` saves DOB alone;
+  trusted completion sets the locked home location from the first
+  detected signup location. Profile-settings country selection remains
+  display-only and cannot change it.
+- Recommendations blend locked home location with currently detected
+  session location client-side, matched only against authors' public
+  display location. Server-side candidate pools by private home/current
+  location, viral breakout, and teen-safe classification remain future
+  work.
+- Active Sessions shows the session's current detected location, falling
+  back to the first detected signup location, plus device label/browser.
+  Raw IP is never returned.
+- Rollout order for this follow-up: apply
+  `20261226193000_hidden_location_onboarding.sql` first, deploy
+  `manage-sessions`, then merge/deploy the frontend.

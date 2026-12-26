@@ -374,3 +374,18 @@ test('ranking 500 candidates stays complete and unique', () => {
   assert.equal(ranked.length, 500);
   assert.equal(new Set(ranked.map(p => p.id)).size, 500);
 });
+
+test('location blend mixes home and current public author location', () => {
+  const homePost = post({ id: 'home-post', profile: { profile_country_code: 'NG', profile_region: 'Lagos' } });
+  const currentPost = post({ id: 'current-post', profile: { profile_country_code: 'GH', profile_region: 'Accra' } });
+  const farPost = post({ id: 'far-post', profile: { profile_country_code: 'US', profile_region: 'Texas' } });
+  const opts = { ...options, viewerLocations: {
+    home: { countryCode: 'NG', region: 'Lagos' },
+    current: { countryCode: 'GH', region: 'Accra' }
+  } };
+  const homeScore = Algorithm.explain(clone([homePost])[0], profile, new Map(), opts).components.context;
+  const currentScore = Algorithm.explain(clone([currentPost])[0], profile, new Map(), opts).components.context;
+  const farScore = Algorithm.explain(clone([farPost])[0], profile, new Map(), opts).components.context;
+  assert.ok(homeScore > farScore, 'home location should outrank far location');
+  assert.ok(currentScore > farScore, 'current location should blend in, not be ignored');
+});
