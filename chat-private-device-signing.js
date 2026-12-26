@@ -39,7 +39,7 @@ export function canonicalDeviceSigningTranscript(challenge, signingFingerprint) 
       typeof signingFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(signingFingerprint)) {
     throw new Error('Invalid or expired signing-binding challenge');
   }
-  return JSON.stringify([
+  const transcript = [
     'freeupper-device-signing-binding-v1',
     challenge.challengeId,
     challenge.accountId,
@@ -50,7 +50,22 @@ export function canonicalDeviceSigningTranscript(challenge, signingFingerprint) 
     String(challenge.expiresAt),
     challenge.ecdhFingerprint,
     signingFingerprint
-  ]);
+  ];
+  // Recovery-authority registration must bind the exact authority payload the
+  // trusted device is authorizing, not just the challenge. A captured proof
+  // pair can therefore never register a substituted backup or authority key.
+  if (challenge.operation === 'recovery-authority-register') {
+    const authority = challenge.recoveryAuthority;
+    if (!authority || typeof authority.backupId !== 'string' ||
+        !/^[0-9a-f-]{36}$/i.test(authority.backupId) ||
+        !Number.isSafeInteger(authority.keyVersion) || authority.keyVersion < 1 ||
+        typeof authority.fingerprint !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(authority.fingerprint)) {
+      throw new Error('Recovery authority payload must be bound to the signing proof');
+    }
+    transcript.push(authority.backupId, String(authority.keyVersion), authority.fingerprint);
+  }
+  return JSON.stringify(transcript);
 }
 function base64url(bytes) {
   let binary = '';

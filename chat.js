@@ -4903,6 +4903,155 @@
     async function populateChatProfileModal() {
         const conv = currentConv();
         if (!conv) return;
+        // Recovery controls are shown only for an already-encrypted private chat.
+        // The backup action pages the full encrypted history; it never uses the
+        // currently rendered message window as a partial backup.
+        const recoveryPanelId = 'fuE2EERecoveryPanel';
+        let recoveryPanel = document.getElementById(recoveryPanelId);
+        if (conv.e2ee_enabled === true && !conv.is_group && !conv.is_note) {
+            if (!recoveryPanel) {
+                recoveryPanel = document.createElement('section');
+                recoveryPanel.id = recoveryPanelId;
+                recoveryPanel.style.cssText = 'margin:16px 0;padding:14px;border:1px solid var(--border-color,rgba(128,128,128,.25));border-radius:14px;';
+                recoveryPanel.innerHTML = `
+                  <div style="font-weight:650;margin-bottom:5px">Encrypted recovery</div>
+                  <div style="font-size:12px;opacity:.75;margin-bottom:10px">Create one recovery kit for the text history of all your end-to-end encrypted 1:1 chats. FreeUpper stores only the encrypted backup. Creating a new backup replaces the previous recovery kit. Photos, videos and View Once media are not included yet. A restored device stays pending until an existing trusted device approves it below.</div>
+                  <button type="button" id="fuCreateE2EEBackup" class="fu-btn-primary" style="width:100%">Create encrypted backup</button>
+                  <button type="button" id="fuRestoreE2EEBackup" class="fu-btn-secondary" style="width:100%;margin-top:8px">Restore from recovery kit</button>
+                  <div id="fuE2EEPendingDevices" style="margin-top:12px"></div>
+                  <div id="fuE2EERecoveryStatus" role="status" style="font-size:12px;margin-top:9px"></div>`;
+                const subtext = document.getElementById('cpSubtext');
+                subtext?.insertAdjacentElement('afterend', recoveryPanel);
+
+                const fetchRecoveryConversationIds = async () => {
+                    const ids = [];
+                    for (let offset = 0; ; offset += 500) {
+                        const { data, error } = await sb.from('conversations')
+                            .select('id')
+                            .eq('e2ee_enabled', true).eq('is_group', false).eq('is_note', false)
+                            .or(`user1_id.eq.${currentUserId},user2_id.eq.${currentUserId}`)
+                            .order('id', { ascending: true })
+                            .range(offset, offset + 499);
+                        if (error) throw error;
+                        ids.push(...(data || []).map(item => item.id));
+                        if (!data || data.length < 500) break;
+                    }
+                    return ids;
+                };
+                const refreshPendingDevices = recoveryPanel.__refreshPendingDevices = async () => {
+                    const container = recoveryPanel.querySelector('#fuE2EEPendingDevices');
+                    if (!container) return;
+                    try {
+                        const security = await privateTextApi();
+                        const { devices, ownDeviceId } = await security.listDevices({
+                            sb, userId: currentUserId
+                        });
+                        const pending = (devices || []).filter(item =>
+                            item.status === 'pending' && item.device_id !== ownDeviceId);
+                        container.innerHTML = '';
+                        if (!pending.length) return;
+                        const heading = document.createElement('div');
+                        heading.style.cssText = 'font-weight:650;margin-bottom:6px';
+                        heading.textContent = 'Devices awaiting approval';
+                        container.appendChild(heading);
+                        for (const item of pending) {
+                            const row = document.createElement('div');
+                            row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:6px';
+                            const label = document.createElement('span');
+                            label.style.cssText = 'flex:1;font-size:12px;overflow-wrap:anywhere';
+                            label.textContent = (item.label || 'Recovered device') +
+                                ' · ' + String(item.fingerprint || '').slice(0, 12);
+                            const approve = document.createElement('button');
+                            approve.type = 'button';
+                            approve.className = 'fu-btn-primary';
+                            approve.textContent = 'Approve';
+                            approve.onclick = async () => {
+                                approve.disabled = true;
+                                const status = recoveryPanel.querySelector('#fuE2EERecoveryStatus');
+                                try {
+                                    await security.approveDevice({
+                                        sb, userId: currentUserId, targetDeviceId: item.device_id
+                                    });
+                                    status.textContent = 'Device approved. It can now use its restored encrypted history.';
+                                    await refreshPendingDevices();
+                                } catch (error) {
+                                    status.textContent = 'Approval failed: ' + (error?.message || 'Unknown error');
+                                    approve.disabled = false;
+                                }
+                            };
+                            row.append(label, approve);
+                            container.appendChild(row);
+                        }
+                    } catch { /* Device list is best-effort in this panel. */ }
+                };
+                recoveryPanel.querySelector('#fuCreateE2EEBackup').onclick = async () => {
+                    const status = recoveryPanel.querySelector('#fuE2EERecoveryStatus');
+                    const button = recoveryPanel.querySelector('#fuCreateE2EEBackup');
+                    button.disabled = true;
+                    status.textContent = 'Reading all encrypted messages…';
+                    try {
+                        const security = await privateTextApi();
+                        const recoveryConversationIds = await fetchRecoveryConversationIds();
+                        if (!recoveryConversationIds.includes(conv.id))
+                            throw new Error('The current conversation is not eligible for encrypted recovery.');
+                        const rows = await security.fetchCompleteEncryptedHistory({
+                            sb, userId: currentUserId, conversationIds: recoveryConversationIds
+                        });
+                        const result = await security.createRecoveryBackup({
+                            sb, userId: currentUserId, rows
+                        });
+                        status.textContent = 'Backup saved. Keep both the backup ID and recovery kit somewhere safe. FreeUpper cannot retrieve your recovery kit.';
+                        const backupIdLabel = document.createElement('div');
+                        backupIdLabel.style.cssText = 'margin-top:8px;font-size:12px;overflow-wrap:anywhere;';
+                        backupIdLabel.textContent = 'Backup ID: ' + result.backupId;
+                        status.appendChild(backupIdLabel);
+                        const kitBox = document.createElement('textarea');
+                        kitBox.readOnly = true;
+                        kitBox.value = result.recoveryKit;
+                        kitBox.setAttribute('aria-label', 'Your one-time E2EE recovery kit');
+                        kitBox.style.cssText = 'width:100%;min-height:76px;margin-top:8px;padding:10px;border-radius:8px;user-select:all;';
+                        status.appendChild(kitBox);
+                        const copy = document.createElement('button');
+                        copy.type = 'button'; copy.textContent = 'Copy recovery kit';
+                        copy.style.cssText = 'width:100%;margin-top:6px;';
+                        copy.onclick = async () => {
+                            try { await navigator.clipboard.writeText(result.recoveryKit); copy.textContent = 'Copied'; }
+                            catch { kitBox.focus(); kitBox.select(); status.append(' Select and copy the kit manually.'); }
+                        };
+                        status.appendChild(copy);
+                    } catch (error) {
+                        status.textContent = 'Backup failed: ' + (error?.message || 'Unknown error');
+                    } finally { button.disabled = false; }
+                };
+                recoveryPanel.querySelector('#fuRestoreE2EEBackup').onclick = async () => {
+                    const backupId = window.prompt('Enter the backup ID from your recovery record:');
+                    if (!backupId) return;
+                    const recoveryKit = window.prompt('Enter your recovery kit. It is never sent to FreeUpper:');
+                    if (!recoveryKit) return;
+                    const status = recoveryPanel.querySelector('#fuE2EERecoveryStatus');
+                    const button = recoveryPanel.querySelector('#fuRestoreE2EEBackup');
+                    button.disabled = true;
+                    status.textContent = 'Decrypting and validating the backup…';
+                    try {
+                        const security = await privateTextApi();
+                        const recoveryConversationIds = await fetchRecoveryConversationIds();
+                        if (!recoveryConversationIds.includes(conv.id))
+                            throw new Error('The current conversation is not eligible for encrypted recovery.');
+                        const result = await security.restoreRecoveryBackup({
+                            sb, userId: currentUserId, backupId,
+                            recoveryKit, conversationIds: recoveryConversationIds
+                        });
+                        status.textContent = `Restored ${result.restoredMessageCount} historical message keys locally. This device is pending approval by an existing trusted device.`;
+                        await loadMessages(conv.id);
+                    } catch (error) {
+                        status.textContent = 'Restore failed: ' + (error?.message || 'Unknown error');
+                    } finally { button.disabled = false; }
+                };
+            }
+            recoveryPanel.__refreshPendingDevices?.();
+        } else {
+            recoveryPanel?.remove();
+        }
         // ═══ CHANGE J2: refresh saved + starred counts ═══
         updateSavedCount();
         // ═══ end CHANGE J2 ═══

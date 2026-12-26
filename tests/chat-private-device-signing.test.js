@@ -43,3 +43,25 @@ test('private JWK material and extractable signing keys are rejected', async () 
     /public P-256 ECDSA JWK/);
   assert.doesNotThrow(() => assertSigningPublicJwk(pair.publicKeyJwk));
 });
+
+test('recovery-authority proof binds backup ID, key version and authority fingerprint', async () => {
+  const pair = await generateDeviceSigningKeyPair();
+  const authority = { backupId:'22222222-2222-4222-8222-222222222222',
+    keyVersion:3, fingerprint:'b'.repeat(64) };
+  const binding = { ...challenge(), operation:'recovery-authority-register',
+    recoveryAuthority:authority };
+  const proof = await createDeviceSigningProof({ ...pair, challenge:binding });
+  assert.equal(await verifyDeviceSigningProof(
+    { publicKeyJwk:pair.publicKeyJwk, challenge:binding, proof }), true);
+  for (const altered of [
+    { ...authority, backupId:'33333333-3333-4333-8333-333333333333' },
+    { ...authority, keyVersion:4 },
+    { ...authority, fingerprint:'c'.repeat(64) }
+  ]) {
+    assert.equal(await verifyDeviceSigningProof({ publicKeyJwk:pair.publicKeyJwk,
+      challenge:{ ...binding, recoveryAuthority:altered }, proof }), false);
+  }
+  // The payload context is mandatory for this operation.
+  await assert.rejects(createDeviceSigningProof({ ...pair,
+    challenge:{ ...challenge(), operation:'recovery-authority-register' } }));
+});
