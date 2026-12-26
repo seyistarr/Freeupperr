@@ -79,7 +79,7 @@ CREATE OR REPLACE FUNCTION public.e2ee_create_recovery_challenge(
  p_ecdh_fingerprint text,p_signing_public_key_jwk jsonb,p_signing_fingerprint text,
  p_nonce text,p_expires_at timestamptz
 ) RETURNS TABLE(challenge_id uuid,nonce text,expires_at timestamptz,recovery_public_key_jwk jsonb,
- recovery_fingerprint text,key_version integer)
+ recovery_fingerprint text,key_version integer,trust_epoch bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=''
 AS $$
 DECLARE a public.e2ee_recovery_authorities%ROWTYPE; b public.e2ee_recovery_backups%ROWTYPE;
