@@ -4969,10 +4969,10 @@
                     try {
                         const security = await privateTextApi();
                         const result = await security.restoreRecoveryBackup({
-                            sb, userId: currentUserId, backupId, keyVersion: 1,
+                            sb, userId: currentUserId, backupId,
                             recoveryKit, conversationIds: [conv.id]
                         });
-                        status.textContent = `Restored ${result.restoredMessageCount} historical message keys locally. This device still requires normal trusted-device approval.`;
+                        status.textContent = `Restored ${result.restoredMessageCount} historical message keys locally. This device is pending approval by an existing trusted device.`;
                         await loadMessages(conv.id);
                     } catch (error) {
                         status.textContent = 'Restore failed: ' + (error?.message || 'Unknown error');
