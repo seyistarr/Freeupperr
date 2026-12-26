@@ -31,6 +31,21 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === '/api/geo') {
+      // Display-only detected location for the signup screens. The saved
+      // detected location comes from the trusted gateway path, never from
+      // values the browser sends back.
+      if (request.method !== 'GET') return unavailable(405, 'Method not allowed', { Allow: 'GET' });
+      const cf = request.cf || {};
+      return Response.json({
+        country_code: cf.country || null,
+        region: cf.region || null,
+        city: cf.city || null
+      }, { headers: {
+        'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow',
+        'X-Content-Type-Options': 'nosniff'
+      } });
+    }
     if (path === '/api/post-media') return postMedia(request);
     if (path === '/__migration/health') return releaseHealth(env);
     if (disabled.has(path)) {

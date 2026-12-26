@@ -114,7 +114,13 @@
   }
 
   // ─── SHOW ONBOARDING ──────────────────────────────────────────────────────
-  async function showOnboarding() {
+  async function showOnboarding(options) {
+    if (!options || !options.force) {
+      if (window.FreeUpperSetup && typeof window.FreeUpperSetup.readyForInterests === 'function') {
+        var ready = await window.FreeUpperSetup.readyForInterests();
+        if (!ready) { await window.FreeUpperSetup.ensureSetup(); return; }
+      }
+    }
     const overlay = document.getElementById('onboardingOverlay');
     const grid = document.getElementById('interestGrid');
     const nextBtn = document.getElementById('onboardingContinueBtn');

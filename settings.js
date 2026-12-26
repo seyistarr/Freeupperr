@@ -133,9 +133,11 @@
     if (updates.username !== undefined) payload.username = updates.username;
     if (updates.bio !== undefined) payload.bio = updates.bio;
     if (updates.website !== undefined) payload.website = updates.website;
-    if (updates.gender !== undefined) payload.gender = updates.gender;
+    // DOB/gender are private profile_setup data. Gender goes through RPC below;
+    // DOB is read-only after signup and is never written from settings.
     if (updates.country !== undefined) payload.country = updates.country;
-    if (updates.dob !== undefined) payload.dob = updates.dob;
+    if (updates.countryCode !== undefined) payload.profile_country_code = updates.countryCode || null;
+    if (updates.region !== undefined) payload.profile_region = updates.region || null;
     if (updates.avatar !== undefined) payload.avatar_url = updates.avatar;
     if (updates.tags !== undefined) payload.tags = updates.tags;
     if (updates.showInSuggestions !== undefined) payload.show_in_suggestions = updates.showInSuggestions;
@@ -144,6 +146,10 @@
     if (updates.city !== undefined) payload.city = updates.city;
     if (updates.hideAllPosts !== undefined) payload.hide_all_posts = updates.hideAllPosts;
 
+    if (updates.gender) {
+      var genderResult = await sb.rpc('update_my_gender', { p_gender: updates.gender });
+      if (genderResult.error) throw genderResult.error;
+    }
     var { data, error } = await sb.from('profiles').update(payload).eq('id', user.id).select('id').single();
     if (error) throw error;
     if (!data || data.id !== user.id) throw new Error('Settings were not saved. Please try again.');
@@ -178,10 +184,9 @@
       bio: bio || '',
       tags: window._pendingPills || [],
       gender: window._selGender || '',
-      country: window._selCountry || '',
-      dob: window._dobSel && window._dobSel.month && window._dobSel.day && window._dobSel.year
-        ? new Date(window._dobSel.year, window._dobSel.month - 1, window._dobSel.day).toISOString()
-        : null,
+      country: window._selCountryName || window._selCountry || '',
+      countryCode: window._selCountryCode || '',
+      region: window._selRegion || '',
     };
 
     try {

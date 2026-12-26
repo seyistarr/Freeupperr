@@ -51,6 +51,7 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
   const soundNeutral=bytes
    .replace(/^[ \t]*window\.FUSound\?\.interaction\?\.\('[a-z]+'\);\n/gm,'')
    .replace('    <script src="/ui-sounds.js?v=4" data-fu-sounds></script>\n','')
+   .replace('auth.js?v=profile-setup-v1','auth.js')
    .replace('auth.js?v=interaction-sounds-v4','auth.js')
    .replace('side-nav.js?v=interaction-sounds-v4','side-nav.js?v=sidebar-v1')
    .replace('bottom-nav.js?v=interaction-sounds-v4','bottom-nav.js?v=sidebar-v1');

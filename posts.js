@@ -298,7 +298,11 @@
       avatar_url: profile.avatar_url || '',
       verified: !!profile.verified,
       verified_status: profile.verified_status || 'none',
-      is_private: !!profile.is_private
+      is_private: !!profile.is_private,
+      // Public display location only (editable in profile settings).
+      // Private first-signup/home location is never selected here.
+      profile_country_code: profile.profile_country_code || null,
+      profile_region: profile.profile_region || null
     };
   }
 
@@ -453,7 +457,9 @@
     avatar_url,
     verified,
     verified_status,
-    is_private
+    is_private,
+    profile_country_code,
+    profile_region
   `;
 
   const POST_SELECT = `

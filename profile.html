@@ -2457,18 +2457,19 @@
             </div>
             <div class="form-group">
                 <div class="form-lbl" data-i18n="Date of Birth">Date of Birth</div>
-                <button class="form-inp" id="eDOBBtn" onclick="openDOBModal()" style="text-align:left;display:flex;align-items:center;justify-content:space-between;cursor:pointer;background:var(--inp);border:1.5px solid var(--brd);color:var(--text)">
+                <button class="form-inp" id="eDOBBtn" type="button" aria-readonly="true" title="Date of birth is locked after signup. Contact support to request a correction." style="text-align:left;display:flex;align-items:center;justify-content:space-between;cursor:pointer;background:var(--inp);border:1.5px solid var(--brd);color:var(--text)">
                     <span id="eDOBDisplay" style="color:var(--muted2)" data-i18n="Select date of birth">Select date of birth</span>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                 </button>
-                <div id="dobAgeHint" style="font-size:12px;color:var(--muted)"></div>
+                <div id="dobAgeHint" style="font-size:12px;color:var(--muted)"></div><div style="font-size:12px;color:var(--muted)">Locked after signup. Contact support to request a correction.</div>
             </div>
             <div class="form-group">
-                <div class="form-lbl" data-i18n="Country">Country</div>
+                <div class="form-lbl">Profile location</div><div style="font-size:12px;color:var(--muted);margin-bottom:6px">This changes what people see on your profile. It does not change your home recommendations.</div>
                 <button class="form-inp" id="eCountryBtn" onclick="openCountryModal()" style="text-align:left;display:flex;align-items:center;justify-content:space-between;cursor:pointer;background:var(--inp);border:1.5px solid var(--brd);color:var(--text)">
                     <span id="eCountryDisplay" style="color:var(--muted2)" data-i18n="Select country">Select country</span>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
                 </button>
+                <input class="form-inp" id="eRegionInp" type="text" placeholder="State or region (profile display)" maxlength="80" style="margin-top:8px">
             </div>
             <button class="save-btn" onclick="saveProfile()" data-i18n="Save Changes">Save Changes</button>
         </div>
@@ -2533,12 +2534,12 @@
                 <div style="font-size:13px;color:var(--muted)" data-i18n="Choose the option that best describes you">Choose the option that best describes you</div>
             </div>
             <div style="overflow-y:auto;flex:1;padding:10px clamp(10px,4vw,18px) max(env(safe-area-inset-bottom),28px);display:flex;flex-direction:column;gap:8px;-webkit-overflow-scrolling:touch">
-                <div class="gen-opt" data-val="" onclick="pickGender(this)"><div class="gen-ico" style="background:var(--inp)">⊘</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Prefer not to say">Prefer not to say</div><div class="gen-sub" data-i18n="Keep your gender private">Keep your gender private</div></div></div>
-                <div class="gen-opt" data-val="Male" onclick="pickGender(this)"><div class="gen-ico" style="background:rgba(96,165,250,.15);color:#60a5fa">♂</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Male">Male</div><div class="gen-sub" data-i18n="He / Him">He / Him</div></div></div>
-                <div class="gen-opt" data-val="Female" onclick="pickGender(this)"><div class="gen-ico" style="background:rgba(244,114,182,.15);color:#f472b6">♀</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Female">Female</div><div class="gen-sub" data-i18n="She / Her">She / Her</div></div></div>
-                <div class="gen-opt" data-val="Non-binary" onclick="pickGender(this)"><div class="gen-ico" style="background:rgba(167,139,250,.15);color:#a78bfa">⚧</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Non-binary">Non-binary</div><div class="gen-sub" data-i18n="They / Them">They / Them</div></div></div>
-                <div class="gen-opt" data-val="Genderfluid" onclick="pickGender(this)"><div class="gen-ico" style="background:rgba(74,222,128,.1);color:#4ade80;font-size:18px;font-weight:900">≈</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Genderfluid">Genderfluid</div><div class="gen-sub" data-i18n="Gender varies over time">Gender varies over time</div></div></div>
-                <div class="gen-opt" data-val="Other" onclick="pickGender(this)"><div class="gen-ico" style="background:var(--pdim);color:var(--pl);font-size:18px">✦</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Other">Other</div><div class="gen-sub" data-i18n="Not listed above">Not listed above</div></div></div>
+                <div class="gen-opt" data-val="prefer_not_to_say" onclick="pickGender(this)"><div class="gen-ico" style="background:var(--inp)">⊘</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Prefer not to say">Prefer not to say</div><div class="gen-sub" data-i18n="Keep your gender private">Keep your gender private</div></div></div>
+                <div class="gen-opt" data-val="male" onclick="pickGender(this)"><div class="gen-ico" style="background:rgba(96,165,250,.15);color:#60a5fa">♂</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Male">Male</div><div class="gen-sub" data-i18n="He / Him">He / Him</div></div></div>
+                <div class="gen-opt" data-val="female" onclick="pickGender(this)"><div class="gen-ico" style="background:rgba(244,114,182,.15);color:#f472b6">♀</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Female">Female</div><div class="gen-sub" data-i18n="She / Her">She / Her</div></div></div>
+                <div class="gen-opt" data-val="other" onclick="pickGender(this)"><div class="gen-ico" style="background:rgba(167,139,250,.15);color:#a78bfa">⚧</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Non-binary">Non-binary</div><div class="gen-sub" data-i18n="They / Them">They / Them</div></div></div>
+                <div class="gen-opt" data-val="other" onclick="pickGender(this)"><div class="gen-ico" style="background:rgba(74,222,128,.1);color:#4ade80;font-size:18px;font-weight:900">≈</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Genderfluid">Genderfluid</div><div class="gen-sub" data-i18n="Gender varies over time">Gender varies over time</div></div></div>
+                <div class="gen-opt" data-val="other" onclick="pickGender(this)"><div class="gen-ico" style="background:var(--pdim);color:var(--pl);font-size:18px">✦</div><div class="gen-txt"><div class="gen-lbl" data-i18n="Other">Other</div><div class="gen-sub" data-i18n="Not listed above">Not listed above</div></div></div>
             </div>
         </div>
     </div>
@@ -2587,14 +2588,14 @@
     <!-- ===== SCRIPTS ===== -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="/global.js?v=clean-urls-v1"></script>
-    <script src="/auth.js?v=interaction-sounds-v4"></script>
+    <script src="/auth.js?v=profile-setup-v1"></script>
     <script src="/posts.js?v=notes-gallery-v1" data-fu-quotes></script>
     <script src="/protected-media-client.js?v=clean-urls-v1"></script>
     <script src="/listings.js"></script>
     <script src="/gallery-api.js?v=gallery-v1"></script><script src="/gallery-preview.js?v=gallery-v1"></script><script src="/profile-content.js?v=gallery-v1"></script>
 <script src="/profile-detail.js?v=clean-urls-v1"></script>
     <script src="/profile-cache.js?v=3"></script>
-    <script src="/settings.js?v=interaction-sounds-v4"></script>
+    <script src="/settings.js?v=profile-setup-v1"></script>
     <script src="/bottom-nav.js?v=interaction-sounds-v4" defer></script>
     <script src="/side-nav.js?v=interaction-sounds-v4" defer></script>
 
@@ -2787,7 +2788,7 @@
             var activeTab = ['posts','love','share','star','market'].includes(new URLSearchParams(location.search).get('tab')) ? new URLSearchParams(location.search).get('tab') : 'posts';
             var viewerIsBlockedByPrivacy = false;
             var selAvIdx = -1;
-            var selCountry = '';
+            var selCountry = ''; var selCountryName = '';
             var selGender = '';
             var pendingPills = [];
             var dobSel = { month: null, day: null, year: null };
@@ -5210,7 +5211,7 @@
             };
 
             function syncEdit() {
-                var user = targetUser;
+                var user = Object.assign({}, targetUser || {}, getCurrentUser() || {});
                 document.getElementById('eDN').value = user.display_name || '';
                 document.getElementById('eUN').value = user.display_username || user.username || '';
                 setUsernameStatus('', 'var(--muted)');
@@ -5221,10 +5222,13 @@
                 renderPillsEd();
                 var gd = document.getElementById('eGenderDisplay');
                 if (user.gender) {
-                    var icons = { '': '', 'Male': '♂', 'Female': '♀', 'Non-binary': '⚧', 'Genderfluid': '≈', 'Other': '✦' };
-                    gd.textContent = (icons[user.gender] || '') + ' ' + (user.gender || 'Prefer not to say');
+                    var canonicalGender = String(user.gender).toLowerCase().replace(/[\s-]+/g,'_');
+                    if (!['female','male','other','prefer_not_to_say'].includes(canonicalGender)) canonicalGender = 'other';
+                    var icons = { male: '♂', female: '♀', other: '✦', prefer_not_to_say: '⊘' };
+                    var labels = { male: 'Male', female: 'Female', other: 'Other', prefer_not_to_say: 'Prefer not to say' };
+                    gd.textContent = (icons[canonicalGender] || '') + ' ' + labels[canonicalGender];
                     gd.style.color = 'var(--text)';
-                    selGender = user.gender;
+                    selGender = canonicalGender;
                 }
                 if (user.dob) {
                     var d = new Date(user.dob);
@@ -5234,14 +5238,15 @@
                     var age = new Date().getFullYear() - d.getFullYear();
                     document.getElementById('dobAgeHint').textContent = 'Age: ' + age + ' years old';
                 }
-                if (user.country) {
-                    var c = COUNTRIES.find(function(c) { return c.n === user.country; });
-                    if (c) {
-                        document.getElementById('eCountryDisplay').textContent = c.f + ' ' + c.n;
-                        document.getElementById('eCountryDisplay').style.color = 'var(--text)';
-                        selCountry = c.n;
-                    }
+                var profileCountryCode = user.profile_country_code || user.countryCode || '';
+                var c = COUNTRIES.find(function(c) { return c.c === profileCountryCode || c.n === user.country; });
+                if (c) {
+                    document.getElementById('eCountryDisplay').textContent = c.f + ' ' + c.n;
+                    document.getElementById('eCountryDisplay').style.color = 'var(--text)';
+                    selCountry = c.c; selCountryName = c.n;
                 }
+                var regionInput = document.getElementById('eRegionInp');
+                if (regionInput) regionInput.value = user.profile_region || user.region || '';
             }
 
             function renderPillsEd() {
@@ -5303,19 +5308,19 @@
                 var updates = {
                     display_name: dn,
                     username: canonical,
-                    // Completion is recorded on an explicit, validated profile save.
-                    profile_setup_completed_at: new Date().toISOString(),
                     display_username: rawUn || canonical,
                     bio: bio,
                     tags: pendingPills.slice(),
-                    gender: selGender,
-                    country: selCountry
+                    // Profile location is display-only; home/detected location stay locked in profile_setup.
+                    country: selCountryName || '',
+                    profile_country_code: selCountry || null,
+                    profile_region: document.getElementById('eRegionInp')?.value.trim() || null
                 };
-                if (dobSel.month && dobSel.day && dobSel.year) {
-                    var d = new Date(dobSel.year, dobSel.month - 1, dobSel.day);
-                    updates.dob = d.toISOString();
-                }
                 try {
+                    if (selGender) {
+                        var genderResult = await window.sb.rpc('update_my_gender', { p_gender: selGender });
+                        if (genderResult.error) throw genderResult.error;
+                    }
                     var result = await window.sb.from('profiles').update(updates).eq('id', user.id);
                     if (result.error) {
                         if (result.error.code === '23505') { showToast(window.fuT('That username is already taken'), 'r'); return; }
@@ -5328,9 +5333,11 @@
                             displayUsername: updates.display_username,
                             bio: updates.bio,
                             tags: updates.tags,
-                            gender: updates.gender,
+                            gender: selGender,
                             country: updates.country,
-                            dob: updates.dob
+                            countryCode: updates.profile_country_code || '',
+                            region: updates.profile_region || '',
+                            dob: user.dob || null
                         });
                     }
                     closeFS('editModal');
@@ -5810,38 +5817,38 @@
 
             // ─── COUNTRY, DOB, GENDER ──────────────────────────────────
             var COUNTRIES = [
-                { f: '🇳🇬', n: 'Nigeria', r: 'Africa' },
-                { f: '🇬🇭', n: 'Ghana', r: 'Africa' },
-                { f: '🇰🇪', n: 'Kenya', r: 'Africa' },
-                { f: '🇹🇿', n: 'Tanzania', r: 'Africa' },
-                { f: '🇺🇬', n: 'Uganda', r: 'Africa' },
-                { f: '🇿🇦', n: 'South Africa', r: 'Africa' },
-                { f: '🇿🇲', n: 'Zambia', r: 'Africa' },
-                { f: '🇿🇼', n: 'Zimbabwe', r: 'Africa' },
-                { f: '🇲🇼', n: 'Malawi', r: 'Africa' },
-                { f: '🇲🇿', n: 'Mozambique', r: 'Africa' },
-                { f: '🇦🇴', n: 'Angola', r: 'Africa' },
-                { f: '🇨🇲', n: 'Cameroon', r: 'Africa' },
-                { f: '🇸🇳', n: 'Senegal', r: 'Africa' },
+                { f: '🇳🇬', n: 'Nigeria', c: 'NG', r: 'Africa' },
+                { f: '🇬🇭', n: 'Ghana', c: 'GH', r: 'Africa' },
+                { f: '🇰🇪', n: 'Kenya', c: 'KE', r: 'Africa' },
+                { f: '🇹🇿', n: 'Tanzania', c: 'TZ', r: 'Africa' },
+                { f: '🇺🇬', n: 'Uganda', c: 'UG', r: 'Africa' },
+                { f: '🇿🇦', n: 'South Africa', c: 'ZA', r: 'Africa' },
+                { f: '🇿🇲', n: 'Zambia', c: 'ZM', r: 'Africa' },
+                { f: '🇿🇼', n: 'Zimbabwe', c: 'ZW', r: 'Africa' },
+                { f: '🇲🇼', n: 'Malawi', c: 'MW', r: 'Africa' },
+                { f: '🇲🇿', n: 'Mozambique', c: 'MZ', r: 'Africa' },
+                { f: '🇦🇴', n: 'Angola', c: 'AO', r: 'Africa' },
+                { f: '🇨🇲', n: 'Cameroon', c: 'CM', r: 'Africa' },
+                { f: '🇸🇳', n: 'Senegal', c: 'SN', r: 'Africa' },
                 { f: '🇨🇮', n: "Côte d'Ivoire", r: 'Africa' },
-                { f: '🇪🇹', n: 'Ethiopia', r: 'Africa' },
-                { f: '🇹🇳', n: 'Tunisia', r: 'Africa' },
-                { f: '🇲🇦', n: 'Morocco', r: 'Africa' },
-                { f: '🇪🇬', n: 'Egypt', r: 'Africa' },
-                { f: '🇺🇸', n: 'United States', r: 'Americas' },
-                { f: '🇨🇦', n: 'Canada', r: 'Americas' },
-                { f: '🇧🇷', n: 'Brazil', r: 'Americas' },
-                { f: '🇲🇽', n: 'Mexico', r: 'Americas' },
-                { f: '🇨🇳', n: 'China', r: 'Asia' },
-                { f: '🇯🇵', n: 'Japan', r: 'Asia' },
-                { f: '🇮🇳', n: 'India', r: 'Asia' },
-                { f: '🇰🇷', n: 'South Korea', r: 'Asia' },
-                { f: '🇬🇧', n: 'United Kingdom', r: 'Europe' },
-                { f: '🇩🇪', n: 'Germany', r: 'Europe' },
-                { f: '🇫🇷', n: 'France', r: 'Europe' },
-                { f: '🇪🇸', n: 'Spain', r: 'Europe' },
-                { f: '🇦🇺', n: 'Australia', r: 'Oceania' },
-                { f: '🇳🇿', n: 'New Zealand', r: 'Oceania' }
+                { f: '🇪🇹', n: 'Ethiopia', c: 'ET', r: 'Africa' },
+                { f: '🇹🇳', n: 'Tunisia', c: 'TN', r: 'Africa' },
+                { f: '🇲🇦', n: 'Morocco', c: 'MA', r: 'Africa' },
+                { f: '🇪🇬', n: 'Egypt', c: 'EG', r: 'Africa' },
+                { f: '🇺🇸', n: 'United States', c: 'US', r: 'Americas' },
+                { f: '🇨🇦', n: 'Canada', c: 'CA', r: 'Americas' },
+                { f: '🇧🇷', n: 'Brazil', c: 'BR', r: 'Americas' },
+                { f: '🇲🇽', n: 'Mexico', c: 'MX', r: 'Americas' },
+                { f: '🇨🇳', n: 'China', c: 'CN', r: 'Asia' },
+                { f: '🇯🇵', n: 'Japan', c: 'JP', r: 'Asia' },
+                { f: '🇮🇳', n: 'India', c: 'IN', r: 'Asia' },
+                { f: '🇰🇷', n: 'South Korea', c: 'KR', r: 'Asia' },
+                { f: '🇬🇧', n: 'United Kingdom', c: 'GB', r: 'Europe' },
+                { f: '🇩🇪', n: 'Germany', c: 'DE', r: 'Europe' },
+                { f: '🇫🇷', n: 'France', c: 'FR', r: 'Europe' },
+                { f: '🇪🇸', n: 'Spain', c: 'ES', r: 'Europe' },
+                { f: '🇦🇺', n: 'Australia', c: 'AU', r: 'Oceania' },
+                { f: '🇳🇿', n: 'New Zealand', c: 'NZ', r: 'Oceania' }
             ];
             var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -5866,7 +5873,7 @@
                 }
                 if (flat) {
                     el.innerHTML = list.map(function(c) {
-                        return '<div class="ctr-row' + (selCountry === c.n ? ' sel' : '') + '" onclick="pickCountry(\'' + c.n.replace(/'/g, "\\'") + '\',\'' + c.f + '\')"><span class="ctr-flag">' + c.f + '</span><span class="ctr-name">' + c.n + '</span>' + (selCountry === c.n ? '<div class="ctr-check"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>' : '') + '</div>';
+                        return '<div class="ctr-row' + (selCountry === c.c ? ' sel' : '') + '" onclick="pickCountry(\'' + c.c + '\',\'' + c.n.replace(/'/g, "\\'") + '\',\'' + c.f + '\')"><span class="ctr-flag">' + c.f + '</span><span class="ctr-name">' + c.n + '</span>' + (selCountry === c.n ? '<div class="ctr-check"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>' : '') + '</div>';
                     }).join('');
                 } else {
                     var regions = ['Africa', 'Americas', 'Asia', 'Europe', 'Oceania'];
@@ -5874,14 +5881,14 @@
                         var items = list.filter(function(c) { return c.r === r; });
                         if (!items.length) return '';
                         return '<div class="ctr-section-hdr">' + r + '</div>' + items.map(function(c) {
-                            return '<div class="ctr-row' + (selCountry === c.n ? ' sel' : '') + '" onclick="pickCountry(\'' + c.n.replace(/'/g, "\\'") + '\',\'' + c.f + '\')"><span class="ctr-flag">' + c.f + '</span><span class="ctr-name">' + c.n + '</span>' + (selCountry === c.n ? '<div class="ctr-check"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>' : '') + '</div>';
+                            return '<div class="ctr-row' + (selCountry === c.c ? ' sel' : '') + '" onclick="pickCountry(\'' + c.c + '\',\'' + c.n.replace(/'/g, "\\'") + '\',\'' + c.f + '\')"><span class="ctr-flag">' + c.f + '</span><span class="ctr-name">' + c.n + '</span>' + (selCountry === c.n ? '<div class="ctr-check"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>' : '') + '</div>';
                         }).join('');
                     }).join('');
                 }
             }
 
-            window.pickCountry = function(name, flag) {
-                selCountry = name;
+            window.pickCountry = function(code, name, flag) {
+                selCountry = code; selCountryName = name;
                 var disp = document.getElementById('eCountryDisplay');
                 if (disp) { disp.textContent = flag + ' ' + name;
                     disp.style.color = 'var(--text)'; }
@@ -5889,7 +5896,7 @@
                 showToast(flag + ' ' + name + ' selected', 'g');
             };
 
-            window.openDOBModal = function() { initDOBPickers();
+            window.openDOBModal = function() { showToast(window.fuT('Date of birth is locked after signup. Contact support to request a correction.'), 'o'); return; initDOBPickers();
                 openFS('dobModal'); };
 
             function initDOBPickers() {
@@ -5993,9 +6000,9 @@
 
             window.pickGender = function(el) {
                 selGender = el.dataset.val;
-                var icons = { '': '', 'Male': '♂', 'Female': '♀', 'Non-binary': '⚧', 'Genderfluid': '≈', 'Other': '✦' };
+                var icons = { male: '♂', female: '♀', other: '✦', prefer_not_to_say: '⊘' }; var labels = { male: 'Male', female: 'Female', other: 'Other', prefer_not_to_say: 'Prefer not to say' };
                 var disp = document.getElementById('eGenderDisplay');
-                if (disp) { disp.textContent = (icons[selGender] || '') + ' ' + (selGender || 'Prefer not to say');
+                if (disp) { disp.textContent = (icons[selGender] || '') + ' ' + (labels[selGender] || 'Prefer not to say');
                     disp.style.color = 'var(--text)'; }
                 closeMov('genderOverlay');
             };

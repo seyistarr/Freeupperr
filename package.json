@@ -7,6 +7,7 @@
   "scripts": {
     "start": "vercel dev",
     "deploy": "vercel --prod",
+    "test:algorithm": "node --test tests/index-algorithm-v6.test.js",
     "test:profile-seo": "node --test tests/profile-seo-privacy.test.js",
     "test:bottom-nav": "node --test tests/bottom-nav-theme.test.js tests/bottom-nav-layout.test.js",
     "test:privacy-v2": "node --test --test-isolation=none tests/post-media-authorization.test.js tests/approved-asset-access.test.js tests/production-delivery-gate.test.js tests/production-media-resolver.test.js tests/post-media-disabled-handler.test.js tests/protected-media-client.test.js tests/protected-publishing-client.test.js tests/privacy-v2-pages.test.js tests/follow-approval-lifecycle.test.js tests/production-verification.test.js tests/verification-edge.test.js tests/permanent-beta.test.js tests/protected-maintenance.test.js tests/global-privacy-release.test.js tests/global-release-health.test.js tests/release-audit-guards.test.js",
@@ -17,7 +18,8 @@
     "test:sounds": "node --test --test-isolation=none tests/ui-sounds*.test.js",
     "deploy:api": "wrangler deploy --config cloudflare/api/wrangler.jsonc --keep-vars",
     "test:i18n": "node --test --test-isolation=none tests/i18n.test.js tests/i18n-browser.test.js",
-    "dev:cloudflare": "npm run build:cloudflare && wrangler dev --local"
+    "dev:cloudflare": "npm run build:cloudflare && wrangler dev --local",
+    "test:onboarding": "node --test tests/onboarding-setup.test.js tests/profile-setup-migration.test.js tests/trusted-geo-device.test.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.39.0",

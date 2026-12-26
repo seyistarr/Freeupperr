@@ -169,13 +169,55 @@ test('Firebase root worker retains offline handlers and clean notification desti
     [{ post_id: 'post-id' }, '/home?post=post-id'],
     [{ actor_id: 'viewer' }, '/profile?uid=viewer'],
     [{}, '/home'],
-    [{ destination_url: '/p/abcdef' }, '/p/abcdef']
+    [{ destination_url: '/p/abcdef' }, '/p/abcdef'],
+    [{ destination_url: 'https://freeupper.vercel.app/chat.html?conversation=abc' }, '/messages?conversation=abc'],
+    [{ destination_url: 'https://freeupper.vercel.app/index.html?post=post-id' }, '/home?post=post-id'],
+    [{ destination_url: 'https://www.freeupper.com/profile.html?uid=viewer' }, '/profile?uid=viewer'],
+    [{ destination_url: 'https://outside.test/phish', conversation_id: 'abc' }, '/messages?conversation=abc']
   ]) {
     let task;
     listeners.notificationclick({ notification: { data, close() {} }, waitUntil: value => { task = value; } });
     await task;
     assert.equal(opened.at(-1), 'https://freeupper.com' + destination);
   }
+});
+
+test('push destinations never send users to the legacy Vercel origin', async () => {
+  const listeners = {}, opened = [];
+  const context = { URL, console, location: new URL('https://freeupper.vercel.app/firebase-messaging-sw.js'),
+    addEventListener: (name, listener) => { listeners[name] = listener; },
+    firebase: { initializeApp() {}, messaging: () => ({ onBackgroundMessage() {} }) },
+    clients: { matchAll: async () => [], openWindow: async url => opened.push(url) }
+  };
+  context.self = context;
+  context.importScripts = (...urls) => {
+    for (const url of urls) {
+      if (url === '/service-worker.js') runInNewContext(workerSource, context);
+      else if (url.startsWith('/js/freeupper-routes.js')) runInNewContext(routeSource, context);
+      else assert.match(url, /^https:\/\/www\.gstatic\.com\/firebasejs\//);
+    }
+  };
+  runInNewContext(await readFile('firebase-messaging-sw.js', 'utf8'), context);
+  for (const data of [
+    { conversation_id: 'abc' },
+    { destination_url: 'https://freeupper.vercel.app/chat.html?conversation=abc' },
+    {}
+  ]) {
+    let task;
+    listeners.notificationclick({ notification: { data, close() {} }, waitUntil: value => { task = value; } });
+    await task;
+    assert.ok(opened.at(-1).startsWith('https://freeupper.com/'), opened.at(-1));
+    assert.doesNotMatch(opened.at(-1), /vercel\.app/);
+  }
+  assert.equal(opened[0], 'https://freeupper.com/messages?conversation=abc');
+  assert.equal(opened[1], 'https://freeupper.com/messages?conversation=abc');
+  assert.equal(opened[2], 'https://freeupper.com/home');
+
+  const pushFunction = await readFile('supabase/functions/send-push-notification/index.ts', 'utf8');
+  assert.doesNotMatch(pushFunction, /freeupper\.vercel\.app/);
+  assert.match(pushFunction, /https:\/\/freeupper\.com\/messages\?conversation=/);
+  assert.match(pushFunction, /https:\/\/freeupper\.com\/home\?post=/);
+  assert.match(pushFunction, /https:\/\/freeupper\.com\/profile\?uid=/);
 });
 
 test('local Worker serves every clean/legacy route without redirects or URL changes', { skip: !process.env.FREEUPPER_TEST_ORIGIN }, async () => {

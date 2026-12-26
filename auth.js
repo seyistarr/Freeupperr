@@ -130,7 +130,7 @@
 
     let { data: profile, error: profileError } = await sb
       .from('profiles')
-      .select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country')
+      .select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country, profile_country_code, profile_region')
       .eq('id', user.id)
       .maybeSingle();
 
@@ -154,6 +154,8 @@
         activityStatus: true,
         gender: '',
         country: '',
+        countryCode: '',
+        region: '',
         phone: '',
         dob: null
       };
@@ -169,13 +171,13 @@
       const { data: newProfile, error: insertError } = await sb
         .from('profiles')
         .upsert(insertPayload, { onConflict: 'id', ignoreDuplicates: true })
-        .select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country')
+        .select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country, profile_country_code, profile_region')
         .maybeSingle();
       if (insertError) {
         console.error('getAuthenticatedUser: could not create profile', insertError);
         return getCurrentUser();
       }
-      profile = newProfile || (await sb.from('profiles').select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country').eq('id', user.id).single()).data;
+      profile = newProfile || (await sb.from('profiles').select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country, profile_country_code, profile_region').eq('id', user.id).single()).data;
       if (!profile) return getCurrentUser();
     }
 
@@ -199,6 +201,10 @@
       activityStatus: profile.activity_status !== undefined ? profile.activity_status : true,
       gender: privateProfile.gender || '',
       country: profile.country || '',
+      countryCode: profile.profile_country_code || privateProfile.profile_country_code || '',
+      region: profile.profile_region || privateProfile.profile_region || '',
+      homeCountryCode: privateProfile.home_country_code || '',
+      homeRegion: privateProfile.home_region || '',
       phone: privateProfile.phone || '',
       dob: privateProfile.dob || null
     };
@@ -215,7 +221,7 @@
     try {
       const { data: profile, error } = await sb
         .from('profiles')
-        .select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country')
+        .select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country, profile_country_code, profile_region')
         .eq('id', authUser.id)
         .maybeSingle();
 
@@ -235,13 +241,13 @@
         const { data: inserted, error: insertError } = await sb
           .from('profiles')
           .upsert(insertPayload, { onConflict: 'id', ignoreDuplicates: true })
-          .select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country')
+          .select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country, profile_country_code, profile_region')
           .maybeSingle();
         if (insertError) {
           console.error('syncSessionToLocal: could not create profile', insertError);
           return;
         }
-        finalProfile = inserted || (await sb.from('profiles').select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country').eq('id', authUser.id).single()).data;
+        finalProfile = inserted || (await sb.from('profiles').select('id, username, display_name, bio, cover_url, avatar_url, verified_status, is_private, hide_follower_count, activity_status, country, profile_country_code, profile_region').eq('id', authUser.id).single()).data;
         if (!finalProfile) return;
       }
 
@@ -265,6 +271,10 @@
         activityStatus: finalProfile.activity_status !== undefined ? finalProfile.activity_status : true,
         gender: privateProfile.gender || '',
         country: finalProfile.country || '',
+        countryCode: finalProfile.profile_country_code || privateProfile.profile_country_code || '',
+        region: finalProfile.profile_region || privateProfile.profile_region || '',
+        homeCountryCode: privateProfile.home_country_code || '',
+        homeRegion: privateProfile.home_region || '',
         phone: privateProfile.phone || '',
         dob: privateProfile.dob || null
       };
@@ -275,14 +285,28 @@
   }
 
   // ─── REGISTER SESSION LOCATION ────────────────────────────
-  async function registerSessionLocation() {
+  async function registerSessionLocation(force) {
     try {
-      const { error } = await sb.functions.invoke('manage-sessions', {
+      var lastKey = 'freeupper_session_location_registered_at';
+      var last = Number(sessionStorage.getItem(lastKey) || 0);
+      if (!force && last && Date.now() - last < 3 * 60 * 60 * 1000) return null;
+      const { data, error } = await sb.functions.invoke('manage-sessions', {
         body: { action: 'register' }
       });
-      if (error) console.warn('registerSessionLocation failed:', error.message);
+      if (error) {
+        console.warn('registerSessionLocation failed:', error.message);
+        return null;
+      }
+      sessionStorage.setItem(lastKey, String(Date.now()));
+      document.dispatchEvent(new CustomEvent('freeupper:session-location', { detail: data || {} }));
+      if (data && data.location_changed) {
+        document.dispatchEvent(new CustomEvent('freeupper:feed-location-changed', { detail: data }));
+        if (typeof window.refreshHome === 'function') window.refreshHome();
+      }
+      return data || null;
     } catch (e) {
       console.warn('registerSessionLocation exception:', e);
+      return null;
     }
   }
 
@@ -307,7 +331,7 @@
         checkLegalUpdate(session);
       });
       if (_event === 'SIGNED_IN') {
-        registerSessionLocation();
+        registerSessionLocation(true);
       }
     } else {
       const guest = defaultGuest();
@@ -1014,6 +1038,7 @@
     openModal,
     closeModal,
     updateCurrentUser,
+    registerSessionLocation,
     onChange
   };
 
