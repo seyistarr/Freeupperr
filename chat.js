@@ -1992,15 +1992,20 @@
         if (sendBtn) { sendBtn.disabled = true; sendBtn.classList.remove('visible'); }
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
+        // Same shape predicate as isPrivateTextConversation, kept local for
+        // isolated harnesses (see request checks above).
+        const privateTextConversation = !conv.is_group && !conv.is_note &&
+            !!conv.user1_id && !!conv.user2_id && conv.user1_id !== conv.user2_id;
         const e2eeIndicator = document.getElementById('privateE2EEIndicator');
         if (e2eeIndicator) {
-            e2eeIndicator.style.display = isPrivateTextConversation(convId) ? 'inline-flex' : 'none';
+            e2eeIndicator.style.display = privateTextConversation ? 'inline-flex' : 'none';
         }
-        if (isPrivateTextConversation(convId)) {
+        if (privateTextConversation) {
             // Retry silent provisioning if the background attempt failed, and
             // drop any cached device directory so a peer who just appeared is
             // picked up for sending and re-wrapping.
-            void ensurePrivateTextDevice({ sheetOnLegacyDevice: true });
+            if (typeof ensurePrivateTextDevice === 'function')
+                void ensurePrivateTextDevice({ sheetOnLegacyDevice: true });
             window.FreeUpperPrivateText?.invalidateDirectory?.(convId);
         }
         const pendingIncoming = incomingRequest(conv);
@@ -2125,13 +2130,15 @@
 
         await loadMessages(convId);
         if (selection !== activitySession || selectedConversationId !== convId) return;
-        if (isPrivateTextConversation(convId) && conv.otherUserId) {
+        if (privateTextConversation && conv.otherUserId &&
+            typeof privateTextApi === 'function') {
             // Best-effort: re-wrap sender-only messages for peer devices that
             // have appeared since they were sent. Silent on failure.
             void (async () => {
                 try {
                     const security = await privateTextApi();
-                    await ensurePrivateTextDevice();
+                    if (typeof ensurePrivateTextDevice === 'function')
+                        await ensurePrivateTextDevice();
                     const result = await security.rewrapPeerEnvelopes({
                         sb, userId: currentUserId, conversationId: convId, peerId: conv.otherUserId
                     });
