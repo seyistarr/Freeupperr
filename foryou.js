@@ -26,6 +26,11 @@
     let isLoadingMore = false;
     let lastDoubleTapTime = 0;
     let openPostTimer = null;
+    // Algorithm v6 session snapshot: once a post has a position in
+    // this feed session, later renders/interactions must not move it.
+    let rankedSnapshot = null;
+    let rankedSnapshotKey = '';
+    let fallbackSessionId = 'foryou-' + Date.now().toString(36);
 
     function shuffleArray(arr) {
         const a = [...arr];
@@ -45,6 +50,72 @@
     function getUserCategories() {
         const r = localStorage.getItem(UCK);
         return r ? JSON.parse(r) : [];
+    }
+
+    // ─── ALGORITHM V6 RANKING ────────────────────────────────────────
+    function getRankingOptions(currentUser, hiddenPostsSet, blockedSet) {
+        const feedOptions = (window.FreeUpperFeed && typeof window.FreeUpperFeed.getRankingOptions === 'function')
+            ? window.FreeUpperFeed.getRankingOptions()
+            : {};
+        return Object.assign({}, feedOptions, {
+            viewerId: (currentUser && currentUser.id) || feedOptions.viewerId || null,
+            sessionId: feedOptions.sessionId || fallbackSessionId,
+            followingIds: window.getFollowingSet ? window.getFollowingSet() : (feedOptions.followingIds || new Set()),
+            blockedIds: blockedSet,
+            hiddenIds: hiddenPostsSet
+        });
+    }
+
+    function profileSignature(profile, currentUser, sessionId) {
+        // Identity + profile-loaded state only. Interest strengths
+        // change as the user interacts; including them here would
+        // rebuild the snapshot and move visible posts mid-session.
+        // Learned changes apply to appended posts and the next refresh.
+        return [
+            (currentUser && currentUser.id) || 'guest',
+            (profile && profile.id) || 'no-profile',
+            sessionId || ''
+        ].join('|');
+    }
+
+    // Rank the visible For You feed through a stable snapshot.
+    // New candidates are ranked among themselves and appended to the
+    // unseen tail; existing positions never move during the session.
+    function rankForYou(posts, currentUser, hiddenPostsSet, blockedSet, useSnapshot) {
+        const profile = window.FreeUpperFeed.getProfile();
+        const creatorScores = window.FreeUpperFeed.getCreatorScores
+            ? window.FreeUpperFeed.getCreatorScores()
+            : new Map();
+        const options = getRankingOptions(currentUser, hiddenPostsSet, blockedSet);
+        const algorithm = window.FreeUpperAlgorithm;
+
+        if (!useSnapshot || typeof algorithm.createSnapshot !== 'function') {
+            return algorithm.rank(posts, profile, creatorScores, options);
+        }
+
+        const key = profileSignature(profile, currentUser, options.sessionId);
+        if (!rankedSnapshot || rankedSnapshotKey !== key) {
+            rankedSnapshot = algorithm.createSnapshot(posts, profile, creatorScores, options);
+            rankedSnapshotKey = key;
+        } else if (typeof algorithm.appendToSnapshot === 'function') {
+            // A post the viewer published after this snapshot was taken
+            // goes on top; everything else joins the tail.
+            const known = new Set(rankedSnapshot.postIds);
+            const since = Date.parse(rankedSnapshot.createdAt);
+            const mine = posts.filter(post => !known.has(post.id) &&
+                post.user_id === options.viewerId &&
+                Date.parse(post.timestamp || post.created_at || post.date) >= since);
+            rankedSnapshot.posts.unshift(...mine);
+            rankedSnapshot.postIds.unshift(...mine.map(post => post.id));
+            algorithm.appendToSnapshot(rankedSnapshot, posts, profile, creatorScores, options);
+        }
+
+        // Return current post objects (fresh counters/state) in the
+        // snapshot's frozen order, dropping anything now ineligible.
+        const currentById = new Map(posts.map(post => [post.id, post]));
+        return rankedSnapshot.postIds
+            .map(id => currentById.get(id))
+            .filter(Boolean);
     }
 
     // ─── FILTER / SORT ───────────────────────────────────────────────
@@ -75,10 +146,20 @@
         else if (currentSortMethod === 'foryou') {
             if (window.shouldShuffleHomeOnce()) {
                 p = shuffleArray(p);
+                // Freeze the shuffled order so the next render keeps it.
+                const options = getRankingOptions(currentUser, hiddenPostsSet, blockedSet);
+                const profile = window.FreeUpperFeed && window.FreeUpperFeed.getProfile();
+                rankedSnapshot = {
+                    createdAt: new Date().toISOString(),
+                    posts: p.slice(),
+                    postIds: p.map(post => post.id)
+                };
+                rankedSnapshotKey = profileSignature(profile, currentUser, options.sessionId);
             } else if (window.FreeUpperAlgorithm && window.FreeUpperFeed) {
-                const profile = window.FreeUpperFeed.getProfile();
-                const creatorScores = window.FreeUpperFeed.getCreatorScores ? window.FreeUpperFeed.getCreatorScores() : new Map();
-                p = window.FreeUpperAlgorithm.rank(p, profile, creatorScores);
+                // Search/category views rank directly so they do not
+                // pollute the main feed snapshot.
+                const useSnapshot = !searchQuery && !currentCategoryFilter;
+                p = rankForYou(p, currentUser, hiddenPostsSet, blockedSet, useSnapshot);
             } else {
                 const uc = getUserCategories();
                 const seed = window.getFeedShuffleSeed();
