@@ -1,6 +1,6 @@
 # FreeUpper E2EE Encrypted Backup and Secure Device Recovery
 
-Status: WhatsApp-style device trust (approved by Mia 2026-12-26). Restoring with the recovery kit plus a recent authenticated session trusts the recovered device immediately, like a WhatsApp backup PIN; approval from an existing trusted device remains the path for linked devices without a kit; an explicit reset covers having neither. Production rollout requires the WhatsApp-style trust migration and the updated `e2ee-devices` Edge Function before the frontend merges, followed by two-account, multi-device verification. Text history only: photos, videos and View Once media are not backed up yet.
+Status: FreeUpper device trust (approved by Mia 2026-12-26). Restoring with the recovery kit plus a recent authenticated session trusts the recovered device immediately; approval from an existing trusted device remains the path for linked devices without a kit; an explicit reset covers having neither. Production rollout requires the device-trust migration and the updated `e2ee-devices` Edge Function before the frontend merges, followed by two-account, multi-device verification. Text history only: photos, videos and View Once media are not backed up yet.
 
 ## Security invariants
 
@@ -58,7 +58,7 @@ Never bypass this by changing a pending device to trusted in SQL.
 3. Client downloads the opaque backup and validates manifest, version, account binding, and integrity.
 4. Client derives the wrapping key locally and decrypts the key bundle. A wrong phrase yields a generic failure and rate-limited attempts; the server cannot test guesses.
 5. Client imports the recovered identity/conversation keys as non-extractable runtime keys and verifies public-key fingerprints against the signed backup manifest.
-6. Client creates fresh device ECDH and ECDSA identities and signs a recovery challenge using a recovery-authorized key from the bundle. Server verifies the recovery-kit proof, consumes the challenge once, records the new device as **trusted**, and appends a `recovery_trusted` audit event. Kit possession plus the recent authenticated session is the trust proof, as with a WhatsApp backup PIN; existing trusted devices are not revoked and can revoke the recovered device if the restore was not theirs.
+6. Client creates fresh device ECDH and ECDSA identities and signs a recovery challenge using a recovery-authorized key from the bundle. Server verifies the recovery-kit proof, consumes the challenge once, records the new device as **trusted**, and appends a `recovery_trusted` audit event. Kit possession plus the recent authenticated session is the trust proof; existing trusted devices are not revoked and can revoke the recovered device if the restore was not theirs.
 7. A device that does not restore with a kit stays **pending** until an existing trusted device approves it through the established two-proof approval protocol (linked-device path). Only trusted devices can use restored history keys or send encrypted messages.
 8. Client confirms successful local key import and backup integrity before the server finalizes the recovery transaction. Recovery operations must be idempotent and replay-resistant.
 
