@@ -334,10 +334,40 @@ export async function restoreStoredPrivateTextHistoryBackup({
       accountId: userId, backupId, keyVersion, recoverySecret: secret,
       encryptedBackup: envelope, authenticatedSenderKeys: [...unique.values()]
     });
+    const authorityRecord = records.recoveryAuthorityPrivateKey;
+    if (!authorityRecord)
+      throw new Error('This backup does not contain a registered device-recovery authority');
+    const recoveredDeviceId = crypto.randomUUID().replaceAll('-', '');
+    localStorage.setItem(DEVICE_KEY + userId, recoveredDeviceId);
+    const recovered = await restoreRecoverableDeviceIdentity({
+      deviceId: recoveredDeviceId, accountId: userId, backupId, keyVersion,
+      recoveryKit, encryptedBackup: envelope, label: 'Recovered device'
+    });
+    const challenge = await createE2EERecoveryChallenge({
+      accessToken: session.access_token, backupId, deviceId: recoveredDeviceId,
+      ecdhPublicKeyJwk: recovered.publicKeyJwk,
+      ecdhFingerprint: recovered.fingerprint,
+      signingPublicKeyJwk: recovered.signingPublicKeyJwk,
+      signingFingerprint: recovered.signingFingerprint
+    });
+    if (challenge.accountId !== userId || challenge.backupId !== backupId ||
+        challenge.deviceId !== recoveredDeviceId ||
+        challenge.recoveryFingerprint !== recovered.recoveryAuthorityFingerprint ||
+        challenge.keyVersion !== keyVersion)
+      throw new Error('Recovery authority does not match the server-registered backup');
+    const finalized = await finalizeE2EERecovery({
+      accessToken: session.access_token, challenge,
+      recoveryAuthorityPrivateKey: recovered.recoveryAuthorityPrivateKey,
+      label: 'Recovered device'
+    });
+    if (finalized.status !== 'pending_approval')
+      throw new Error('Recovered device did not enter pending approval');
     const stored = await persistRestoredPrivateTextHistoryKeys({ accountId: userId, records });
     return Object.freeze({
-      status: 'history_restored', restoredMessageCount: stored.stored,
-      deviceApprovalStillRequired: true
+      status: 'pending_approval', deviceId: recoveredDeviceId,
+      restoredMessageCount: stored.stored,
+      deviceApprovalStillRequired: true,
+      recoveryFinalized: true
     });
   } finally {
     secret.fill(0);
