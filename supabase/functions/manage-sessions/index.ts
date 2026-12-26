@@ -100,15 +100,28 @@ Deno.serve(async (req) => {
         console.error("list sessions failed:", error.code || "error");
         return jsonResponse(req, 503, { error: "Could not load sessions" });
       }
+      // Display fallback: a session with no detected location (location
+      // off / not yet registered) shows the first detected signup
+      // location. Owner-only: this list is the caller's own sessions.
+      // Raw IP is never selected or returned.
+      const { data: setup } = await admin
+        .from("profile_setup")
+        .select("detected_country_code, detected_region, detected_city, home_country_code, home_region")
+        .eq("user_id", userId)
+        .maybeSingle();
+      const fallbackCode = (setup?.detected_country_code ?? setup?.home_country_code ?? null) as string | null;
+      const fallbackRegion = (setup?.detected_region ?? setup?.home_region ?? null) as string | null;
+      const fallbackCity = (setup?.detected_city ?? null) as string | null;
       const sessions = (data ?? []).map((row: Record<string, unknown>) => ({
         // Existing settings code compares s.id with the JWT session_id.
         id: row.session_id,
         session_id: row.session_id,
         is_current: row.session_id === sessionId,
-        city: row.city ?? null,
-        region: row.region ?? null,
-        country: row.country ?? countryName(row.country_code as string | null),
-        country_code: row.country_code ?? null,
+        city: row.city ?? fallbackCity,
+        region: row.region ?? fallbackRegion,
+        country: row.country ?? countryName((row.country_code as string | null) ?? fallbackCode),
+        country_code: row.country_code ?? fallbackCode,
+        location_source: row.country_code || row.region || row.city ? "current" : "signup",
         device_type: row.device_type ?? null,
         device_label: row.device_label ?? null,
         os_name: row.os_name ?? null,

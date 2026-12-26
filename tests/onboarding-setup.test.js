@@ -16,7 +16,7 @@ test('three-step setup resumes from server state and gates interests', async () 
   assert.match(setup, /showOnboarding\(\{ force: true \}\)/);
   assert.match(onboarding, /readyForInterests\(\)/);
   assert.match(onboarding, /ensureSetup\(\)/);
-  assert.match(index, /onboarding-setup\.js\?v=profile-setup-v1/);
+  assert.match(index, /onboarding-setup\.js\?v=profile-setup-v2/);
   assert.doesNotMatch(setup, /setup-calendar|setup-gender/);
 });
 
@@ -50,4 +50,32 @@ test('profile and settings do not write private DOB or gender directly', async (
   assert.match(settings, /device_label/);
   assert.match(settings, /s\.region/);
   assert.match(settings, /last_seen_at/);
+});
+
+test('mock-up screens hide detected location and IP from users', async () => {
+  const setup = await read('onboarding-setup.js');
+  // Mia's mock-up design tokens/markup.
+  assert.match(setup, /--s-bg:#fbf9ff/);
+  assert.match(setup, /class="wave"/);
+  assert.match(setup, /class="wheel"/);
+  assert.match(setup, /Let’s get to know you/);
+  assert.match(setup, /Your information is safe with FreeUpper/);
+  // No location exposure or client-supplied home location.
+  assert.doesNotMatch(setup, /api\/geo|detected_|home_country|homeCountry|You're in|You’re in|setup-calendar|setup-gender/);
+  assert.match(setup, /save_onboarding_dob', \{ p_dob: birthDate \}/);
+});
+
+test('hidden-location migration locks first signup location server-side', async () => {
+  const sql = await read('supabase/migrations/20261226193000_hidden_location_onboarding.sql');
+  assert.match(sql, /save_onboarding_dob\(p_dob date\)/);
+  assert.match(sql, /REVOKE EXECUTE ON FUNCTION public\.save_onboarding_dob\(date,text,text\) FROM authenticated/);
+  assert.match(sql, /detected_country_code, NULLIF\(v_country,''\), v_setup\.home_country_code/);
+  assert.doesNotMatch(sql, /'detected_country_code', v_setup/);
+});
+
+test('active sessions fall back to first signup location, raw IP never returned', async () => {
+  const fn = await read('supabase/functions/manage-sessions/index.ts');
+  assert.match(fn, /detected_country_code, detected_region, detected_city, home_country_code, home_region/);
+  assert.match(fn, /location_source/);
+  assert.doesNotMatch(fn, /ip: row\.|ip_address/);
 });
