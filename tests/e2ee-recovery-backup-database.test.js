@@ -86,3 +86,79 @@ test('rejects malformed envelope, wrong account binding, oversized bytes and cro
     assert.equal(otherRows.rows.length,0);
   } finally { await db.close(); }
 });
+
+const trustMigration = readFileSync('supabase/migrations/20261215150000_e2ee_device_trust.sql','utf8');
+const signingMigration = readFileSync('supabase/migrations/20261216170000_e2ee_device_signing_binding.sql','utf8');
+const transitionMigration = readFileSync('supabase/migrations/20261226070000_e2ee_recovery_authorized_transition.sql','utf8');
+const jwk = n => ({kty:'EC',crv:'P-256',x:String(n).repeat(43),y:String(9-n).repeat(43)});
+const fp = n => String(n).repeat(64);
+const device = n => 'device_identifier_' + String(n).padStart(8,'0');
+
+test('authorized recovery transition: pending only, replay rejected, superseded backups retired', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+      CREATE SCHEMA auth;
+      CREATE TABLE auth.users(id uuid PRIMARY KEY);
+      INSERT INTO auth.users VALUES ('${account}'),('${other}');
+    `);
+    await db.exec(trustMigration);
+    await db.exec(signingMigration);
+    await db.exec(migration);
+    await db.exec(transitionMigration);
+
+    // Extra envelope fields (e.g. smuggled plaintext) are rejected.
+    await assert.rejects(store(db,account,backup,1,{...envelope(),plaintext:'secret'}));
+
+    await db.query('SELECT e2ee_register_device_bound($1,$2,$3,$4,$5,$6,$7)',
+      [account,device(1),jwk(1),fp(1),jwk(2),fp(2),'trusted']);
+    await store(db,account,backup,1,envelope());
+    // A non-trusted actor cannot register a recovery authority.
+    await assert.rejects(db.query(
+      'SELECT e2ee_register_recovery_authority($1,$2,$3,$4,1,$5,$6)',
+      [account,device(9),fp(2),backup,jwk(3),fp(3)]));
+    assert.equal((await db.query(
+      'SELECT e2ee_register_recovery_authority($1,$2,$3,$4,1,$5,$6) AS ok',
+      [account,device(1),fp(2),backup,jwk(3),fp(3)])).rows[0].ok,true);
+
+    const nonce = 'N'.repeat(43);
+    const challenge = (await db.query(
+      "SELECT * FROM e2ee_create_recovery_challenge($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '1 minute')",
+      [account,backup,device(2),jwk(4),fp(4),jwk(5),fp(5),nonce])).rows[0];
+    assert.equal(challenge.key_version,1);
+    assert.equal((await db.query(
+      'SELECT e2ee_finalize_recovery($1,$2,$3,true,$4) AS status',
+      [account,challenge.challenge_id,nonce,'Recovered device'])).rows[0].status,'pending');
+    const recovered = (await db.query(
+      'SELECT status FROM e2ee_devices WHERE account_id=$1 AND device_id=$2',
+      [account,device(2)])).rows[0];
+    assert.equal(recovered.status,'pending','recovery alone must never trust a device');
+    const audit = (await db.query(
+      "SELECT event FROM e2ee_device_audit WHERE account_id=$1 AND target_device_id=$2",
+      [account,device(2)])).rows;
+    assert.deepEqual(audit.map(row=>row.event),['recovery_pending']);
+    // Replay of the consumed challenge is rejected.
+    await assert.rejects(db.query(
+      'SELECT e2ee_finalize_recovery($1,$2,$3,true,$4)',
+      [account,challenge.challenge_id,nonce,'Recovered device']));
+
+    // A new backup generation retires the superseded envelope.
+    const backup2 = '22222222-2222-4222-8222-222222222222';
+    await store(db,account,backup2,2,envelope(account,backup2,2));
+    await db.query('SELECT e2ee_register_recovery_authority($1,$2,$3,$4,2,$5,$6)',
+      [account,device(1),fp(2),backup2,jwk(6),fp(6)]);
+    const remaining = (await db.query(
+      'SELECT backup_id FROM e2ee_recovery_backups WHERE account_id=$1',[account])).rows;
+    assert.deepEqual(remaining.map(row=>row.backup_id),[backup2]);
+
+    // Recovery tables/RPCs are service-role only.
+    await db.exec('SET ROLE authenticated');
+    await assert.rejects(db.query('SELECT * FROM public.e2ee_recovery_authorities'));
+    await assert.rejects(db.query('SELECT * FROM public.e2ee_recovery_challenges'));
+    await assert.rejects(db.query(
+      'SELECT public.e2ee_finalize_recovery($1,$2,$3,true,$4)',
+      [account,challenge.challenge_id,nonce,'x']));
+    await db.exec('RESET ROLE');
+  } finally { await db.close(); }
+});

@@ -224,6 +224,15 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
          row.consumed_at!==null||new Date(row.expires_at).getTime()<=Date.now()))
         return json(409,{error:"Challenge unavailable"},cors);
       const first=rows[0];
+      let recoveryAuthorityContext=null;
+      if(first.action==="recovery-authority-register") {
+        const {publicKeyJwk,backupId,keyVersion,fingerprint:recoveryFingerprint}=body;
+        if(!UUID.test(backupId||"")||!Number.isSafeInteger(keyVersion)||keyVersion<1||
+           keyVersion>2147483647||!publicJwk(publicKeyJwk)||!FP.test(recoveryFingerprint||"")||
+           await fingerprint(publicKeyJwk)!==recoveryFingerprint)
+          return json(400,{error:"Invalid recovery authority"},cors);
+        recoveryAuthorityContext={backupId,keyVersion,fingerprint:recoveryFingerprint};
+      }
       const validShape=rows.length===1
         ? ["register","approve","revoke","bind-signing","recovery-authority-register"].includes(first.action)
         : rows.length===2&&first.action==="rotate-old"&&rows[1].action==="rotate-new"&&
@@ -237,7 +246,8 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         const signingChallenge={challengeId:rows[i].id,accountId:rows[i].account_id,
           deviceId:rows[i].device_id,operation:rows[i].action,targetDeviceId:rows[i].target_device_id||"",
           nonce:rows[i].nonce,expiresAt:new Date(rows[i].expires_at).getTime(),
-          ecdhFingerprint:rows[i].candidate_fingerprint};
+          ecdhFingerprint:rows[i].candidate_fingerprint,
+          ...(recoveryAuthorityContext?{recoveryAuthority:recoveryAuthorityContext}:{})};
         if(!await verifyDeviceSigningProof({publicKeyJwk:rows[i].candidate_signing_public_key_jwk,
           challenge:signingChallenge,proof:body.proofs[i].signingProof}))
           return json(403,{error:"Device signing proof rejected"},cors);
@@ -370,7 +380,8 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(400,{error:"Invalid encrypted recovery backup"},cors);
       const backupId=body.backupId, keyVersion=body.keyVersion;
       if(typeof backupId!=="string"||!UUID.test(backupId)||
-         !Number.isSafeInteger(keyVersion)||keyVersion<1||
+         !Number.isSafeInteger(keyVersion)||keyVersion<1||keyVersion>2147483647||
+         Object.keys(envelope).length!==10||
          envelope.format!=="freeupper-e2ee-backup"||envelope.version!==1||
          envelope.accountId!==accountId||envelope.backupId!==backupId||
          envelope.keyVersion!==keyVersion||envelope.kdf!=="HKDF-SHA-256"||
@@ -382,6 +393,12 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const serialized=JSON.stringify(envelope);
       if(enc.encode(serialized).byteLength>6_000_000)
         return json(413,{error:"Encrypted recovery backup is too large"},cors);
+      const {data:existingBackups,error:listError}=await db.from("e2ee_recovery_backups")
+        .select("backup_id").eq("account_id",accountId).limit(11);
+      if(listError)return json(503,{error:"Encrypted recovery backup unavailable"},cors);
+      if((existingBackups||[]).length>=10&&
+         !(existingBackups||[]).some(row=>row.backup_id===backupId))
+        return json(409,{error:"Too many encrypted recovery backups; create a new backup to retire older ones"},cors);
       const {data,error}=await db.rpc("e2ee_store_recovery_backup",{
         p_account_id:accountId,p_backup_id:backupId,p_key_version:keyVersion,
         p_envelope:envelope,p_envelope_bytes:enc.encode(serialized).byteLength
@@ -412,6 +429,11 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const backupId=body.backupId;
       if(typeof backupId!=="string"||!UUID.test(backupId))
         return json(400,{error:"Invalid recovery backup identity"},cors);
+      const {data:authority,error:authorityError}=await db.from("e2ee_recovery_authorities")
+        .select("backup_id").eq("account_id",accountId).maybeSingle();
+      if(authorityError)return json(503,{error:"Recovery backup deletion failed"},cors);
+      if(authority?.backup_id===backupId)
+        return json(409,{error:"The current recovery backup cannot be deleted; create a new backup first"},cors);
       const {data,error}=await db.from("e2ee_recovery_backups")
         .delete().eq("account_id",accountId).eq("backup_id",backupId).select("backup_id");
       if(error)return json(503,{error:"Recovery backup deletion failed"},cors);

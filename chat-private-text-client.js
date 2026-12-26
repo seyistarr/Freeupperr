@@ -5,7 +5,7 @@
  */
 import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js';
 import { signPrivateTextPayload, verifyPrivateTextPayload } from './chat-private-text-signatures.js';
-import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE } from './chat-private-media-device-client.js';
+import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice } from './chat-private-media-device-client.js';
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
 import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js';
 import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js';
@@ -41,7 +41,7 @@ async function localIdentity(sb, userId) {
     const registration = await registerE2EEDevice({
       accessToken: session.access_token, deviceId: id, label: 'This device'
     });
-    if (registration.status !== 'trusted' && registration.status !== 'already_registered' && !registration.alreadyRegistered)
+    if (registration.status !== 'trusted')
       throw new Error('This device is awaiting approval by an existing trusted device');
     const [privateKey, signing] = await Promise.all([
       loadDevicePrivateKey(id), loadDeviceSigningIdentity(id)
@@ -274,7 +274,7 @@ export async function createAndStorePrivateTextHistoryBackup({ sb, userId, rows 
   const { kit, secret } = generateE2EERecoveryKit();
   const backupId = crypto.randomUUID();
   try {
-    const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id });
+    const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id, rotate: true });
     const envelope = await createPrivateTextHistoryBackup({
       accountId: userId, backupId, keyVersion, recoverySecret: secret,
       rows, trustedDevicesByConversation, localDeviceId: identity.id,
@@ -346,7 +346,8 @@ export async function restoreStoredPrivateTextHistoryBackup({
     if (!authorityRecord)
       throw new Error('This backup does not contain a registered device-recovery authority');
     const recoveredDeviceId = crypto.randomUUID().replaceAll('-', '');
-    localStorage.setItem(DEVICE_KEY + userId, recoveredDeviceId);
+    // Do not swap the local device pointer yet: if any step below fails, the
+    // previous (possibly trusted) identity must remain the active one.
     const recovered = await restoreRecoverableDeviceIdentity({
       deviceId: recoveredDeviceId, accountId: userId, backupId, keyVersion:resolvedKeyVersion,
       recoveryKit, encryptedBackup: envelope, label: 'Recovered device'
@@ -370,6 +371,9 @@ export async function restoreStoredPrivateTextHistoryBackup({
     });
     if (finalized.status !== 'pending_approval')
       throw new Error('Recovered device did not enter pending approval');
+    localStorage.setItem(DEVICE_KEY + userId, recoveredDeviceId);
+    identityPromises.delete(userId);
+    directories.clear();
     const stored = await persistRestoredPrivateTextHistoryKeys({ accountId: userId, records });
     return Object.freeze({
       status: 'pending_approval', deviceId: recoveredDeviceId,
@@ -385,4 +389,19 @@ export async function restoreStoredPrivateTextHistoryBackup({
 export async function listStoredPrivateTextHistoryBackups({ sb, userId }) {
   const session = await sessionFor(sb, userId);
   return listE2EERecoveryBackups({ accessToken: session.access_token });
+}
+
+export async function listPrivateTextDevices({ sb, userId }) {
+  const session = await sessionFor(sb, userId);
+  const result = await listE2EEDevices({ accessToken: session.access_token });
+  return { devices: result.devices || [], ownDeviceId: deviceId(userId) };
+}
+export async function approvePrivateTextDevice({ sb, userId, targetDeviceId }) {
+  const identity = await localIdentity(sb, userId);
+  const session = await sessionFor(sb, userId);
+  const result = await approveE2EEDevice({
+    accessToken: session.access_token, deviceId: identity.id, targetDeviceId
+  });
+  directories.clear();
+  return result;
 }

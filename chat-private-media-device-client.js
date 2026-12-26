@@ -204,7 +204,9 @@ export async function registerE2EERecoveryAuthority({ accessToken, deviceId, bac
     operation:'recovery-authority-register', deviceId });
   const proof = await createDeviceProofOfPossession({ privateKey:ecdh, challenge });
   proof.signingProof = await createDeviceSigningProof({ privateKey:signing.privateKey,
-    publicKeyJwk:signing.publicKeyJwk, challenge });
+    publicKeyJwk:signing.publicKeyJwk,
+    challenge:{ ...challenge, recoveryAuthority:{ backupId, keyVersion,
+      fingerprint:recoveryFingerprint } } });
   return request(accessToken, { action:'verify', proofs:[proof],
     recoveryAuthorityRegistration:true, backupId, keyVersion, publicKeyJwk,
     fingerprint:recoveryFingerprint });

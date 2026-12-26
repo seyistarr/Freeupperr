@@ -120,7 +120,7 @@ async function persistNewIdentity(record, indexedDBImpl) {
 /** Create or load the account recovery authority on an already registered device.
  * The private CryptoKey remains non-extractable; only its encrypted backup record
  * is passed into the recovery-kit-encrypted history bundle. */
-export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl } = {}) {
+export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl, rotate = false } = {}) {
   if (typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId)) throw new TypeError('Valid device ID required');
   const db = await openDb(indexedDBImpl);
   try {
@@ -132,7 +132,10 @@ export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl } = 
     });
     if (!existing?.privateKey || !existing?.signingPrivateKey || !existing?.signingPublicKeyJwk)
       throw new Error('A fully registered local device identity is required');
-    if (existing.recoveryAuthorityPrivateKey && existing.recoveryAuthorityBackupCiphertext &&
+    // rotate:true mints a fresh authority for a new backup generation, so a
+    // previously saved envelope + old recovery kit can no longer authorize
+    // recovery against the new backup.
+    if (!rotate && existing.recoveryAuthorityPrivateKey && existing.recoveryAuthorityBackupCiphertext &&
         existing.recoveryAuthorityBackupIv && existing.recoveryAuthorityWrapKey &&
         existing.recoveryAuthorityPublicKeyJwk && existing.recoveryAuthorityFingerprint) {
       const plaintext = await crypto.subtle.decrypt({
@@ -161,7 +164,10 @@ export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl } = 
       let failure;
       get.onsuccess = () => {
         const current = get.result;
-        if (!current || current.recoveryAuthorityPrivateKey) {
+        if (!current || (!rotate && current.recoveryAuthorityPrivateKey) ||
+            (rotate && current.recoveryAuthorityFingerprint !==
+              (existing.recoveryAuthorityFingerprint || undefined) &&
+             current.recoveryAuthorityFingerprint)) {
           failure = new Error('Recovery authority changed concurrently; reload device state');
           tx.abort(); return;
         }

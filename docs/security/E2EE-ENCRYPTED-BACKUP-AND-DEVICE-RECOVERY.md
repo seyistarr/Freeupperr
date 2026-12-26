@@ -1,6 +1,6 @@
 # FreeUpper E2EE Encrypted Backup and Secure Device Recovery
 
-Status: implemented on the PR branch; production rollout remains disabled pending final review, two-account browser verification, and explicit production migration/deployment approval.
+Status: implemented on the PR branch, including pending-device approval in the chat profile panel and a fresh recovery authority per backup generation. Production rollout requires the two recovery migrations and the updated `e2ee-devices` Edge Function to be applied/deployed before the frontend merges, followed by two-account, multi-device verification. Text history only: photos, videos and View Once media are not backed up yet.
 
 ## Security invariants
 

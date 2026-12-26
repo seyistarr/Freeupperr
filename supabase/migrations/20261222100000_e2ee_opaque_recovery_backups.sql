@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS public.e2ee_recovery_backups (
     AND envelope->>'salt' ~ '^[A-Za-z0-9_-]{43}$'
     AND envelope->>'nonce' ~ '^[A-Za-z0-9_-]{16}$'
     AND envelope->>'ciphertext' ~ '^[A-Za-z0-9_-]+$'
+    AND envelope - ARRAY['format','version','accountId','backupId','keyVersion','kdf','cipher','salt','nonce','ciphertext'] = '{}'::jsonb
   )
 );
 
@@ -52,7 +53,8 @@ BEGIN
      OR p_envelope->>'cipher' <> 'AES-256-GCM'
      OR p_envelope->>'salt' !~ '^[A-Za-z0-9_-]{43}$'
      OR p_envelope->>'nonce' !~ '^[A-Za-z0-9_-]{16}$'
-     OR p_envelope->>'ciphertext' !~ '^[A-Za-z0-9_-]+$' THEN
+     OR p_envelope->>'ciphertext' !~ '^[A-Za-z0-9_-]+$'
+     OR p_envelope - ARRAY['format','version','accountId','backupId','keyVersion','kdf','cipher','salt','nonce','ciphertext'] <> '{}'::jsonb THEN
     RAISE EXCEPTION 'Invalid encrypted recovery envelope' USING ERRCODE='22023';
   END IF;
 
