@@ -385,6 +385,33 @@
       parts.push({ value: clamp(num(options.mediaAffinity[post.mediaType]), 0, 1), weight: 0.25 });
     }
 
+    // Location blend: locked first-signup (home) location + currently
+    // detected session location, matched only against the author's
+    // public display location. Other users' private home location is
+    // never available to the client; server candidate pools remain
+    // future work.
+    const viewerLocations = options.viewerLocations || {};
+    const authorCode = post.profile && post.profile.profile_country_code;
+    const authorRegion = post.profile && post.profile.profile_region;
+    const matchLocation = (loc) => {
+      if (!loc || !loc.countryCode || !authorCode) return null;
+      if (String(authorCode).toUpperCase() !== String(loc.countryCode).toUpperCase()) return 0.08;
+      if (loc.region && authorRegion &&
+          String(authorRegion).toLowerCase() === String(loc.region).toLowerCase()) return 1;
+      return 0.72;
+    };
+    const homeMatch = matchLocation(viewerLocations.home);
+    const currentMatch = matchLocation(viewerLocations.current);
+    const locationMatches = [homeMatch, currentMatch].filter(v => v !== null);
+    if (locationMatches.length) {
+      // Blend, not replace: travelling mixes current-location posts in
+      // alongside home-location posts.
+      const blended = locationMatches.length === 2
+        ? 0.55 * Math.max(homeMatch, currentMatch) + 0.45 * Math.min(homeMatch, currentMatch)
+        : locationMatches[0];
+      parts.push({ value: blended, weight: 0.45 });
+    }
+
     if (post.repostByFollowing !== undefined) {
       parts.push({ value: post.repostByFollowing ? 1 : 0.2, weight: 0.20 });
     } else if (Array.isArray(post.candidateSources) && post.candidateSources.includes('following')) {

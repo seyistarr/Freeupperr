@@ -229,8 +229,33 @@
   // Context Algorithm v6 needs beyond profile interests. Getters are
   // read at ranking time because index.html exposes them after this
   // module loads. Missing getters degrade to empty sets, never errors.
+  // Viewer location context for ranking only (never rendered):
+  // home = locked first-signup location from the owner's private
+  // profile mirror; current = latest trusted session registration.
+  let currentSessionLocation = null;
+  if (typeof document !== 'undefined') {
+    document.addEventListener('freeupper:session-location', (event) => {
+      const detail = event.detail || {};
+      if (detail.country_code || detail.region) {
+        currentSessionLocation = { countryCode: detail.country_code || '', region: detail.region || '' };
+        if (state.rawPosts && state.rawPosts.length) rerank();
+      }
+    });
+  }
+  function getViewerLocations() {
+    let home = null;
+    try {
+      const me = window.AuthUser && window.AuthUser.getCurrentUser();
+      if (me && me.homeCountryCode) {
+        home = { countryCode: me.homeCountryCode, region: me.homeRegion || '' };
+      }
+    } catch (_) { /* ranking degrades without location */ }
+    return { home, current: currentSessionLocation };
+  }
+
   function getRankingOptions() {
     return {
+      viewerLocations: getViewerLocations(),
       viewerId: state.viewerId || state.profile?.id || null,
       sessionId: state.sessionId,
       followingIds: safeSetFromGetter('getFollowingSet'),
