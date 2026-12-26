@@ -1,6 +1,6 @@
 // =====================================================================
 // index-feed.js
-// FreeUpper Feed Controller — v4.0.0
+// FreeUpper Feed Controller — v4.1.0 (Algorithm v6 snapshots)
 // =====================================================================
 //
 // PURPOSE
@@ -20,7 +20,9 @@
 //
 // It DOES:
 //   - load a candidate pool from PostsAPI
-//   - run it through FreeUpperAlgorithm.rank()
+//   - rank it once into a session-stable Algorithm v6 snapshot
+//   - append later candidates to the unseen tail without moving
+//     posts the user may already be viewing
 //   - hand out pages of ranked posts (matches your PAGE_SIZE pattern)
 //   - load/cache the user's profile.interests from Supabase
 //   - debounce-save interest updates so we don't hammer the DB on
@@ -32,7 +34,7 @@
 //
 // DEPENDENCIES:
 //   window.PostsAPI          (posts.js)
-//   window.FreeUpperAlgorithm (index-algorithm.js)
+//   window.FreeUpperAlgorithm (index-algorithm.js + index-algorithm-v6.js)
 //   window.sb                (Supabase client, for profile persistence)
 //
 // =====================================================================
@@ -70,7 +72,13 @@
   const state = {
     profile: null,               // { id, interests: {...}, onboarding_completed }
     rawPosts: [],                // unranked candidate pool from PostsAPI
-    rankedPosts: [],             // after FreeUpperAlgorithm.rank()
+    rankedPosts: [],             // snapshot order; visible posts never move
+    snapshot: null,              // Algorithm v6 session snapshot
+    sessionId: (window.crypto && typeof window.crypto.randomUUID === 'function')
+      ? window.crypto.randomUUID()
+      : 'feed-' + Date.now().toString(36),
+    viewerId: null,
+    seenIds: new Set(),          // persisted seen ids (recently-seen penalty)
     creatorScores: new Map(),    // userId -> 0..1 affinity
     source: 'composer',
     page: 0,                     // current page index into rankedPosts
@@ -202,8 +210,42 @@
       const raw = localStorage.getItem(CONFIG.SEEN_STORAGE_KEY);
       if (!raw) return;
       const ids = JSON.parse(raw);
-      Algorithm.markManySeen(ids);
+      if (Array.isArray(ids)) state.seenIds = new Set(ids);
+      // Persisted ids are recently seen, not seen in this session, so
+      // they receive the smaller v6 penalty. Current-session visibility
+      // still goes through Algorithm.markSeen() via markSeen() below.
     } catch (_) { /* non-fatal */ }
+  }
+
+  function safeSetFromGetter(name) {
+    try {
+      const value = typeof window[name] === 'function' ? window[name]() : null;
+      if (value instanceof Set) return value;
+      if (Array.isArray(value)) return new Set(value);
+    } catch (_) { /* getter not ready yet */ }
+    return new Set();
+  }
+
+  // Context Algorithm v6 needs beyond profile interests. Getters are
+  // read at ranking time because index.html exposes them after this
+  // module loads. Missing getters degrade to empty sets, never errors.
+  function getRankingOptions() {
+    return {
+      viewerId: state.viewerId || state.profile?.id || null,
+      sessionId: state.sessionId,
+      followingIds: safeSetFromGetter('getFollowingSet'),
+      blockedIds: safeSetFromGetter('getBlockedSet'),
+      hiddenIds: safeSetFromGetter('getHiddenPostsSet'),
+      recentlySeenIds: state.seenIds
+    };
+  }
+
+  function getSessionId() {
+    return state.sessionId;
+  }
+
+  function getSnapshot() {
+    return state.snapshot;
   }
 
   function saveSeenToStorage(postId) {
@@ -224,12 +266,26 @@
   // RANKING
   // ===================================================================
   function rerank() {
-    state.rankedPosts = Algorithm.rank(
-      state.rawPosts,
-      state.profile,
-      state.creatorScores
-    );
-    state.page = 0; // reset pagination whenever the ranking changes
+    const options = getRankingOptions();
+    if (typeof Algorithm.createSnapshot === 'function') {
+      state.snapshot = Algorithm.createSnapshot(
+        state.rawPosts,
+        state.profile,
+        state.creatorScores,
+        options
+      );
+      state.rankedPosts = state.snapshot.posts;
+    } else {
+      // v6 script failed to load: v5 rank() still works.
+      state.snapshot = null;
+      state.rankedPosts = Algorithm.rank(
+        state.rawPosts,
+        state.profile,
+        state.creatorScores,
+        options
+      );
+    }
+    state.page = 0; // a new snapshot is a new feed session position
   }
 
   // ===================================================================
@@ -261,6 +317,7 @@
 
     try {
       const userId = options.userId || state.profile?.id || null;
+      state.viewerId = userId;
 
       if (userId && !state.profile) {
         await loadProfile(userId);
@@ -324,12 +381,26 @@
         emit('end');
         return getCurrentPage();
       }
-      // Merge, dedupe by id, re-rank the whole thing.
+      // Merge raw candidates, then rank only the new posts and append
+      // them to the snapshot tail. Existing order never moves, so the
+      // user's scroll position stays stable.
+      const rankedBefore = state.rankedPosts.length;
       const merged = new Map(state.rawPosts.map(p => [p.id, p]));
       newPosts.forEach(p => merged.set(p.id, p));
       state.rawPosts = [...merged.values()];
-      rerank();
-      state.page = Math.floor((state.rawPosts.length - newPosts.length) / CONFIG.PAGE_SIZE);
+      if (state.snapshot && typeof Algorithm.appendToSnapshot === 'function') {
+        Algorithm.appendToSnapshot(
+          state.snapshot,
+          newPosts,
+          state.profile,
+          state.creatorScores,
+          getRankingOptions()
+        );
+        state.rankedPosts = state.snapshot.posts;
+      } else {
+        rerank();
+      }
+      state.page = Math.max(0, Math.ceil(rankedBefore / CONFIG.PAGE_SIZE) - 1);
       state.hasMore = newPosts.length >= CONFIG.CANDIDATE_POOL_SIZE;
       const posts = getCurrentPage();
       emit('more', { posts });
@@ -351,6 +422,10 @@
     state.refreshing = true;
     try {
       Algorithm.resetSeen();
+      state.sessionId = (window.crypto && typeof window.crypto.randomUUID === 'function')
+        ? window.crypto.randomUUID()
+        : 'feed-' + Date.now().toString(36);
+      if (options.userId) state.viewerId = options.userId;
       const source = options.source !== undefined ? options.source : state.source;
       state.source = source;
       state.rawPosts = await loadCandidatePool(source);
@@ -415,6 +490,7 @@
   // PUBLIC: SEEN TRACKING
   // ===================================================================
   function markSeen(postId) {
+    if (postId) state.seenIds.add(postId);
     Algorithm.markSeen(postId);
     saveSeenToStorage(postId);
   }
@@ -439,6 +515,10 @@
     if (rankedIdx !== -1) {
       state.rankedPosts[rankedIdx] = updated;
     }
+    if (state.snapshot) {
+      const snapshotIdx = state.snapshot.posts.findIndex(p => p.id === postId);
+      if (snapshotIdx !== -1) state.snapshot.posts[snapshotIdx] = updated;
+    }
     emit('post-patched', { post: updated });
     return updated;
   }
@@ -446,6 +526,11 @@
   function removePost(postId) {
     state.rawPosts = state.rawPosts.filter(p => p.id !== postId);
     state.rankedPosts = state.rankedPosts.filter(p => p.id !== postId);
+    if (state.snapshot) {
+      state.snapshot.posts = state.snapshot.posts.filter(p => p.id !== postId);
+      state.snapshot.postIds = state.snapshot.postIds.filter(id => id !== postId);
+      state.rankedPosts = state.snapshot.posts;
+    }
     emit('post-removed', { postId });
   }
 
@@ -535,7 +620,10 @@
       page: state.page,
       hasMore: state.hasMore,
       creatorScoreCount: state.creatorScores.size,
-      source: state.source
+      source: state.source,
+      sessionId: state.sessionId,
+      algorithmVersion: Algorithm.version || null,
+      snapshotId: state.snapshot ? state.snapshot.id : null
     };
   }
 
@@ -554,7 +642,7 @@
   function explainPost(postId) {
     const post = state.rawPosts.find(p => p.id === postId);
     if (!post) return null;
-    return Algorithm.explain(post, state.profile, state.creatorScores);
+    return Algorithm.explain(post, state.profile, state.creatorScores, getRankingOptions());
   }
 
   // ===================================================================
@@ -599,8 +687,13 @@
     explainPost,
 
     // FIX: real creator-affinity map, for index.html's ranking call
-    getCreatorScores
+    getCreatorScores,
+
+    // Algorithm v6 context, shared with foryou.js
+    getRankingOptions,
+    getSessionId,
+    getSnapshot
   };
 
-  console.log('✅ FreeUpper Feed Controller v4.0.0 loaded.');
+  console.log('✅ FreeUpper Feed Controller v4.1.0 loaded — Algorithm v6 snapshots.');
 })();
