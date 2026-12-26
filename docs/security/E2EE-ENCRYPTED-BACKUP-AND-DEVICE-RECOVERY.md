@@ -1,20 +1,20 @@
 # FreeUpper E2EE Encrypted Backup and Secure Device Recovery
 
-Status: FreeUpper device trust (approved by Mia 2026-12-26). Restoring with the recovery kit plus a recent authenticated session trusts the recovered device immediately; approval from an existing trusted device remains the path for linked devices without a kit; an explicit reset covers having neither. Production rollout requires the device-trust migration and the updated `e2ee-devices` Edge Function before the frontend merges, followed by two-account, multi-device verification. Text history only: photos, videos and View Once media are not backed up yet.
+Status: default E2EE phase 1 (directed by Mia 2026-12-26). End-to-end encryption is ON BY DEFAULT for private 1:1 text: no enable toggle, no consent, no rollout allowlist, and no backup burden. Devices are provisioned silently and trusted automatically on registration; the optional recovery kit lives in Settings → Security → Encrypted backup. Supabase never receives new 1:1 text plaintext: the database guard rejects plaintext text inserts in a 1:1 conversation by shape, regardless of flags. Group chats, media, voice, polls, documents and view-once text are later phases and keep their existing paths until then (document captions and poll content in a 1:1 therefore still reach the server in plaintext in phase 1). Legacy plaintext rows from before the rollout stay readable in place; only new text is encrypted. Restoring with the recovery kit plus a recent authenticated session trusts the recovered device immediately; approval from an existing trusted device remains the path for legacy unbound pending devices; an explicit reset covers having neither. Text history only: photos, videos and View Once media are not backed up yet.
 
 ## Security invariants
 
 1. Message plaintext and private key material are encrypted/decrypted only on trusted clients.
 2. Supabase, Cloudflare Workers, R2, operators, and backup jobs never receive plaintext messages, raw recovery secrets, or unwrapped private keys.
 3. A backup is an opaque, authenticated ciphertext object. Its metadata contains only the minimum required for versioning, integrity, and retrieval.
-4. Account authentication alone (email, SMS, OAuth, or a fresh session) never grants access to historical message keys. A device becomes trusted only as the account's first device, by restoring with the recovery kit under a recent authenticated session, by approval from an existing trusted device, or by an explicit user-confirmed trust reset. The reset path is the one exception where fresh authentication plus explicit confirmation trusts a device without historical keys — and it revokes every other device and destroys the old recovery material, so it can never be silent.
+4. Account authentication alone (email, SMS, OAuth, or a fresh session) never grants access to historical message keys. Under default encryption a device is trusted automatically when it registers with possession proofs under an authenticated session — that grants it future messages, never history. Historical keys still require restoring with the recovery kit under a recent authenticated session, approval from an existing trusted device (legacy unbound pending devices), or an explicit user-confirmed trust reset. The reset path trusts a device without historical keys — and it revokes every other device and destroys the old recovery material, so it can never be silent. Trade-off of auto-trust: anyone who can sign in as the account can register a device that receives future 1:1 text; they cannot read past ciphertext without a kit or an existing device.
 5. Recovery requires proof of possession of a user-held recovery secret (or a previously trusted device). Lost-device revocation is separately authenticated and audited.
-6. No silent plaintext fallback. If keys cannot be restored or recipient devices cannot be verified, private sending fails closed.
+6. No silent plaintext fallback. If this device cannot encrypt, 1:1 text sending fails closed and the text stays in a failed bubble for retry. If the peer has no device yet, the message is wrapped for the sender's devices only (never plaintext), shown as waiting for them to open FreeUpper, and re-wrapped for the peer's devices when they appear.
 7. Recovery never claims to restore history that was not backed up. Unrecoverable old ciphertext remains inaccessible.
 
 ## Product model
 
-Offer two explicit recovery methods during E2EE setup:
+Recovery is optional and lives in Settings; nothing is offered during chat setup. Two explicit recovery methods exist:
 
 - **Recovery phrase / recovery kit (primary):** generate a high-entropy random secret client-side; encode it for the user as a one-time recovery phrase/kit. The secret is not derived from the user's password and is never uploaded.
 - **Trusted-device transfer (convenience):** an already trusted device may authorize a new device using a signed, short-lived challenge. This is not the only recovery route.
@@ -83,6 +83,10 @@ Proposed interface (all payloads are opaque ciphertext):
 - `DELETE /e2ee-backups/{opaqueBackupId}`: authenticated deletion.
 Use short-lived scoped upload/download authorization or an authenticated Worker proxy. Never expose R2 credentials to clients.
 
+## Known gap: history sync to a new device (phase 1.5)
+
+Default encryption makes every signed-in device able to send and receive new 1:1 text immediately, but it does not sync history: a new device has no envelope for messages sent before it registered, and phase 1 does not fake this. Senders re-wrap their own recent sender-only messages when a peer device appears, and the optional recovery kit restores backed-up history keys, but there is no device-to-device key transfer channel yet. Phase 1.5 must add one (an existing trusted device transferring message keys, or an account history key wrapped per device, over an authenticated encrypted channel) so a new phone shows prior 1:1 history without a manual kit. Until then, old encrypted messages on a new device show as unable to decrypt on this device, and the kit in Settings is the supported restore path.
+
 ## Rollout plan
 
 1. Cryptographic primitives and recovery-kit format with deterministic test vectors.
@@ -91,7 +95,7 @@ Use short-lived scoped upload/download authorization or an authenticated Worker 
 4. Recovery-authority registration, single-use challenge/RPC, trust-epoch validation, and kit-trusted device creation.
 5. Existing trusted-device approval for linked devices, explicit trust reset, conversation key-envelope refresh, and peer notifications.
 6. Two-account, multi-device, lost-device, wrong-phrase, replay, tampering, stale-backup, and interrupted-recovery tests.
-7. Limited opt-in production canary; keep broad E2EE activation disabled until all gates pass.
+7. Default-on rollout for 1:1 text (phase 1), then group and media phases; each phase keeps the no-plaintext-fallback invariant for its scope.
 
 ## Mandatory test matrix
 
@@ -99,7 +103,7 @@ Use short-lived scoped upload/download authorization or an authenticated Worker 
 - Ciphertext backup contains no recognizable plaintext or raw private key material.
 - Tampered ciphertext, manifest, AAD, account binding, or version fails authentication.
 - Wrong recovery secret fails without server-side verification oracle.
-- New device cannot recover with account login alone.
+- New device cannot recover history with account login alone (it can send/receive new messages).
 - Replay/expired challenge and concurrent recovery attempts fail safely.
 - Lost-device revocation and new trust registration are atomic.
 - A failure at every protocol boundary is retry-safe and does not strand the account.

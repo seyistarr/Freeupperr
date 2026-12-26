@@ -42,6 +42,15 @@ test('ECDSA signature authenticates the complete encrypted payload and message c
   assert.equal(await verifyPrivateTextPayload(changedEnvelope, context, signature, identity.publicKeyJwk), false);
 });
 
+test('single-envelope (sender-only) payload signs and verifies', async () => {
+  const devices = [await device(A, 'device_sender_only_1')];
+  const payload = await encryptPrivateText('sender only', context, devices);
+  assert.equal(payload.keyEnvelopes.length, 1);
+  const identity = await generatePrivateTextSigningKeyPair();
+  const signature = await signPrivateTextPayload(payload, context, identity.privateKey);
+  assert.equal(await verifyPrivateTextPayload(payload, context, signature, identity.publicKeyJwk), true);
+});
+
 test('signature verification rejects malformed keys and payloads', async () => {
   const identity = await generatePrivateTextSigningKeyPair();
   await assert.rejects(() => signPrivateTextPayload({}, context, identity.privateKey));

@@ -109,7 +109,7 @@ export async function reissuePrivateTextDeviceEnvelope({
   participantAccountIds
 }) {
   if (!payload || payload.version !== 1 || payload.algorithm !== 'A256GCM' ||
-      !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 2 ||
+      !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 1 ||
       payload.keyEnvelopes.length >= 100)
     throw new TypeError('Invalid or full private-message envelope set');
   if (!context || !UUID.test(context.conversationId || '') ||
@@ -155,7 +155,7 @@ export async function exportPrivateTextHistoryKey({
   senderSigningPublicKeyJwk, senderSigningFingerprint
 }) {
   if (!payload || payload.version !== 1 || payload.algorithm !== 'A256GCM' ||
-      !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 2 ||
+      !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 1 ||
       !context || !UUID.test(context.conversationId || '') ||
       !UUID.test(context.messageId || '') || !UUID.test(context.senderId || ''))
     throw new TypeError('Invalid historical private-message recovery input');

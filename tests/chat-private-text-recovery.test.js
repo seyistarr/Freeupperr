@@ -99,3 +99,22 @@ test('any trusted recipient device can export an encrypted history key and resto
   await assert.rejects(decryptPrivateTextWithRecoveredHistoryKey({ payload: altered, context, record }));
   assert.equal(await verifyPrivateTextPayload(payload, context, signature, signing.publicKeyJwk), true);
 });
+
+test('sender-only message re-issues to the peer device when it appears', async () => {
+  const sender = await device(A, id('sender_1003'));
+  const peer = await device(B, id('recipient_1004'));
+  const payload = await encryptPrivateText('sent before peer opened the app', context, [sender]);
+  assert.equal(payload.keyEnvelopes.length, 1);
+  const signing = await generatePrivateTextSigningKeyPair();
+  const recovered = await reissuePrivateTextDeviceEnvelope({
+    payload, context, sourceDevice: sender, sourcePrivateKey: sender.privateKey,
+    targetDevice: peer, senderSigningPrivateKey: signing.privateKey,
+    participantAccountIds: participants
+  });
+  assert.equal(recovered.payload.keyEnvelopes.length, 2);
+  assert.equal(await verifyPrivateTextPayload(recovered.payload, context, recovered.signature,
+    signing.publicKeyJwk), true);
+  assert.equal(await decryptPrivateText(recovered.payload, context, {
+    accountId: B, deviceId: peer.device_id, keyVersion: 1, privateKey: peer.privateKey
+  }), 'sent before peer opened the app');
+});

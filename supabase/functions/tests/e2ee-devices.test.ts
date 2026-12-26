@@ -127,7 +127,7 @@ async function proofFor(device: any, challenge: any) {
   return proof;
 }
 
-Deno.test("unauthenticated, invalid, anonymous, unverified and stale sessions are rejected before database access", async () => {
+Deno.test("unauthenticated, invalid and anonymous sessions are rejected; reads need only authentication", async () => {
   const valid = token(), invalid = "invalid-token", anonymous = token(), unverified = token();
   const stale = token(now() - 601), future = token(now() + 32);
   const h = harness({ [valid]: verifiedUser(), [anonymous]: { ...verifiedUser(), is_anonymous: true },
@@ -135,10 +135,12 @@ Deno.test("unauthenticated, invalid, anonymous, unverified and stale sessions ar
   equal((await h.handler(h.request(null, { action: "list" }))).status, 401);
   equal((await h.handler(h.request(invalid, { action: "list" }))).status, 401);
   equal((await h.handler(h.request(anonymous, { action: "list" }))).status, 401);
-  equal((await h.handler(h.request(unverified, { action: "list" }))).status, 403);
-  equal((await h.handler(h.request(stale, { action: "list" }))).status, 401);
-  equal((await h.handler(h.request(future, { action: "list" }))).status, 401);
-  equal(h.state.rpcCalls.filter((call: any) => call.name === "e2ee_is_recent_auth_session").length, 2);
+  // Default E2EE: provisioning and reads work mid-session, so unverified and
+  // stale sessions can still list devices; no recent-auth RPC is consulted.
+  equal((await h.handler(h.request(unverified, { action: "list" }))).status, 200);
+  equal((await h.handler(h.request(stale, { action: "list" }))).status, 200);
+  equal((await h.handler(h.request(future, { action: "list" }))).status, 200);
+  equal(h.state.rpcCalls.filter((call: any) => call.name === "e2ee_is_recent_auth_session").length, 0);
 });
 
 Deno.test("registration challenge is scoped to the verified account and validates public-key fingerprint", async () => {
@@ -252,6 +254,55 @@ Deno.test("conversation device lookup rejects groups, non-members and blocked co
   equal((await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }))).status, 404);
   h.state.conversations[0].is_group = false;
   h.state.conversations[0].user2_id = ACCOUNT_B;
-  // Both participants must have a trusted key; missing recipient devices fail closed.
+  // The caller has no valid device of their own yet: fail closed.
   equal((await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }))).status, 409);
+});
+
+Deno.test("trust mutations require verified recent auth; registration does not", async () => {
+  const stale = token(now() - 601), unverified = token();
+  const h = harness({ [stale]: verifiedUser(), [unverified]: { id: ACCOUNT_A, is_anonymous: false } });
+  equal((await h.handler(h.request(stale, { action: "challenge", operation: "approve",
+    deviceId: DEVICE_A, targetDeviceId: DEVICE_B }))).status, 401);
+  equal((await h.handler(h.request(unverified, { action: "challenge", operation: "approve",
+    deviceId: DEVICE_A, targetDeviceId: DEVICE_B }))).status, 403);
+  equal((await h.handler(h.request(stale, { action: "device-trust-reset", deviceId: DEVICE_A }))).status, 401);
+  equal((await h.handler(h.request(stale, { action: "recovery-backup-delete",
+    backupId: "33333333-3333-4333-8333-333333333333" }))).status, 401);
+  // Invisible provisioning mid-session: stale session may still register.
+  const registered = await registerChallenge(h, stale);
+  equal(registered.response.status, 200);
+});
+
+Deno.test("consent-conversation is a stub returning enabled for a 1:1 participant", async () => {
+  const accessToken = token(now() - 601), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
+  const conversationId = "33333333-3333-4333-8333-333333333333";
+  h.state.conversations.push({ id: conversationId, user1_id: ACCOUNT_A, user2_id: ACCOUNT_B,
+    is_group: false, is_note: false });
+  const response = await h.handler(h.request(accessToken, { action: "consent-conversation", conversationId }));
+  equal(response.status, 200);
+  equal((await json(response)).enabled, true);
+  h.state.conversations[0].user1_id = ACCOUNT_B;
+  h.state.conversations[0].user2_id = "55555555-5555-4555-8555-555555555555";
+  equal((await h.handler(h.request(accessToken, { action: "consent-conversation", conversationId }))).status, 404);
+});
+
+Deno.test("conversation-devices succeeds when the peer has no device yet", async () => {
+  const accessToken = token(now() - 601), h = harness({ [accessToken]: verifiedUser(ACCOUNT_A) });
+  const conversationId = "33333333-3333-4333-8333-333333333333";
+  h.state.conversations.push({ id: conversationId, user1_id: ACCOUNT_A, user2_id: ACCOUNT_B,
+    is_group: false, is_note: false });
+  const a = await makeDevice();
+  h.state.devices.push(
+    { account_id: ACCOUNT_A, device_id: DEVICE_A, public_key_jwk: a.publicKeyJwk,
+      fingerprint: a.fingerprint, signing_public_key_jwk: a.signing.publicKeyJwk,
+      signing_fingerprint: a.signing.fingerprint, key_version: 1, status: "trusted" },
+    // Legacy trusted row without a signing binding is filtered, not fatal.
+    { account_id: ACCOUNT_B, device_id: DEVICE_B, public_key_jwk: a.publicKeyJwk,
+      fingerprint: a.fingerprint, key_version: 1, status: "trusted" }
+  );
+  const response = await h.handler(h.request(accessToken, { action: "conversation-devices", conversationId }));
+  equal(response.status, 200);
+  const body = await json(response);
+  equal(body.devices.length, 1);
+  equal(body.peerHasDevice, false);
 });

@@ -1,11 +1,13 @@
 /*
  * FreeUpper 1:1 private-text integration boundary.
- * No plaintext fallback: callers must use this module for every message in an
- * e2ee_enabled conversation. Device identity and session are account-bound.
+ * Encryption is on by default for private 1:1 text. No plaintext fallback:
+ * callers must use this module for every text message in a 1:1 conversation.
+ * Device identity and session are account-bound and provisioned silently.
  */
 import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js';
 import { signPrivateTextPayload, verifyPrivateTextPayload } from './chat-private-text-signatures.js';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice, resetE2EEDeviceTrust } from './chat-private-media-device-client.js';
+import { reissuePrivateTextDeviceEnvelope } from './chat-private-text-recovery.js';
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
 import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js';
 import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js';
@@ -62,15 +64,19 @@ async function localIdentity(sb, userId) {
   if (result.userId !== userId) throw new Error('Local E2EE identity belongs to another account');
   return result;
 }
-async function directoryFor(sb, userId, conversationId) {
+async function directoryFor(sb, userId, conversationId, { force = false } = {}) {
   const session = await sessionFor(sb, userId);
   const cached = directories.get(conversationId);
-  if (cached && cached.expiresAt > Date.now() && cached.userId === userId) return cached.devices;
+  if (!force && cached && cached.expiresAt > Date.now() && cached.userId === userId) return cached.devices;
   const result = await listConversationE2EEDevices({
     accessToken: session.access_token, conversationId
   });
-  if (!Array.isArray(result.devices) || result.devices.length < 2)
-    throw new Error('Both participants need trusted devices');
+  // The peer may have no device yet; that must not block sending. The sender
+  // wraps for their own devices only and re-wraps when the peer appears.
+  // The sender's own account must have at least one trusted device.
+  if (!Array.isArray(result.devices) ||
+      !result.devices.some(item => item.account_id === userId && item.status === 'trusted'))
+    throw new Error('This device is not ready for encrypted messaging yet');
   if (Array.isArray(result.historicalSigningKeys)) {
     Object.defineProperty(result.devices, 'historicalSigningKeys', {
       value: result.historicalSigningKeys, enumerable: false, configurable: false
@@ -90,7 +96,12 @@ function contextFor(message) {
 }
 export async function preparePrivateTextDevice({ sb, userId }) {
   await localIdentity(sb, userId);
+  directories.clear();
   return { status: 'trusted' };
+}
+export function invalidatePrivateTextDirectory(conversationId) {
+  if (conversationId) directories.delete(conversationId);
+  else directories.clear();
 }
 export async function consentPrivateChat({ sb, userId, conversationId }) {
   await localIdentity(sb, userId);
@@ -99,7 +110,27 @@ export async function consentPrivateChat({ sb, userId, conversationId }) {
     accessToken: session.access_token, conversationId
   });
 }
-export async function encryptPrivateChatText({ sb, userId, conversationId, messageId, plaintext }) {
+// Reply linkage rides inside the encrypted plaintext so the server never
+// learns which message a reply answers. Non-reply messages stay raw strings
+// for compatibility with already-deployed clients.
+function encodePrivatePlaintext(plaintext, replyTo) {
+  if (!replyTo) return plaintext;
+  return JSON.stringify({ fu: 1, text: plaintext, replyTo });
+}
+function decodePrivatePlaintext(plaintext) {
+  if (typeof plaintext === 'string' && plaintext.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(plaintext);
+      if (parsed && parsed.fu === 1 && typeof parsed.text === 'string' &&
+          (parsed.replyTo === null || UUID.test(parsed.replyTo || '')))
+        return { text: parsed.text, replyTo: parsed.replyTo || null };
+    } catch { /* raw user text that happens to look like JSON */ }
+  }
+  return { text: plaintext, replyTo: null };
+}
+export async function encryptPrivateChatText({ sb, userId, conversationId, messageId, plaintext, replyTo = null }) {
+  if (replyTo !== null && !UUID.test(replyTo || ''))
+    throw new TypeError('Invalid encrypted-message reply target');
   if (![userId, conversationId, messageId].every(value => typeof value === 'string' && UUID.test(value)))
     throw new TypeError('Invalid encrypted-message identity');
   const [identity, devices] = await Promise.all([
@@ -112,34 +143,37 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
     throw new Error('This device signing identity is not trusted by the server; refresh device approval');
   }
   const context = { conversationId, messageId, senderId: userId };
-  const payload = await encryptPrivateText(plaintext, context, devices);
+  const payload = await encryptPrivateText(encodePrivatePlaintext(plaintext, replyTo), context, devices);
   const signature = await signPrivateTextPayload(payload, context, identity.signing.privateKey);
   return {
     encryption_version: 1,
-    encrypted_payload: { ...payload, senderDeviceId: identity.id, signature }
+    encrypted_payload: { ...payload, senderDeviceId: identity.id, signature },
+    peerHasDevice: devices.some(item => item.account_id !== userId)
   };
 }
 export async function decryptPrivateChatMessages({ sb, userId, conversationId, rows }) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
-  if (!rows.some(row => row?.encryption_version === 1)) {
-    // Pre-activation history may contain plaintext. Once the conversation is
-    // encrypted, never reveal those legacy rows in its encrypted view.
-    return rows.map(row => ({ ...row, text: '', decryption_error: true }));
-  }
+  // Mixed history is normal under default encryption: rows sent before the
+  // phase-1 rollout (and media/voice/poll/document rows, which are a later
+  // phase) are legacy plaintext and render as-is. Only v1 rows decrypt.
+  if (!rows.some(row => row?.encryption_version === 1))
+    return rows.map(row => ({ ...row, decryption_error: false }));
   let identity = null;
-  try { identity = await localIdentity(sb, userId); } catch { /* Device approval is mandatory before any message content can be decrypted. */ }
-  const devices = await directoryFor(sb, userId, conversationId);
-  if (!identity) {
+  try { identity = await localIdentity(sb, userId); } catch { /* Encrypted rows fail closed below; legacy rows still render. */ }
+  let devices = [];
+  try { devices = await directoryFor(sb, userId, conversationId); } catch { devices = []; }
+  if (!identity || !devices.length) {
     // A recovery kit may restore opaque history keys locally, but possession of
-    // the kit must never authorize an unapproved device to read conversation
-    // content. The existing device-approval flow must succeed first.
-    return rows.map(row => ({ ...row, text: '', decryption_error: true }));
+    // the kit must never authorize an unapproved device to read encrypted
+    // content. Legacy plaintext rows are unaffected either way.
+    return rows.map(row => row.encryption_version === 1
+      ? { ...row, text: '', decryption_error: true }
+      : { ...row, decryption_error: false });
   }
   const output = [];
   for (const row of rows) {
     if (row.encryption_version !== 1) {
-      // A mixed plaintext/encrypted history is a security violation.
-      output.push({ ...row, text: '', decryption_error: true });
+      output.push({ ...row, decryption_error: false });
       continue;
     }
     try {
@@ -198,7 +232,9 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
           row, restoredRecord: { context, historyKey }, authenticatedSenderKeys
         });
       }
-      output.push({ ...row, text, decryption_error: false });
+      const decoded = decodePrivatePlaintext(text);
+      output.push({ ...row, text: decoded.text,
+        reply_to: decoded.replyTo || row.reply_to || null, decryption_error: false });
     } catch {
       output.push({ ...row, text: '', decryption_error: true });
     }
@@ -223,9 +259,9 @@ export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, con
   for (const conversationId of [...new Set(conversationIds)]) {
     let offset = 0;
     for (;;) {
-      // Page the complete conversation timeline, not only rows already marked
-      // encrypted. If any legacy/plaintext row remains in an E2EE conversation,
-      // fail closed instead of silently producing a backup that looks complete.
+      // Page the complete conversation timeline and keep only v1 rows.
+      // Legacy plaintext history predates default encryption and is not
+      // silently represented as backed up; it is simply not included.
       const { data, error } = await sb.from('messages').select('*')
         .eq('conversation_id', conversationId)
         .order('created_at', { ascending: true })
@@ -234,9 +270,11 @@ export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, con
       if (error) throw error;
       const page = data || [];
       for (const row of page) {
-        if (row?.encryption_version !== 1 || row?.text != null ||
-            row?.encrypted_payload == null) {
-          throw new Error('Complete recovery is unavailable: this conversation contains a message that is not stored as encrypted-only ciphertext');
+        // Legacy plaintext and later-phase media rows are not part of the
+        // encrypted text backup; skip them instead of failing the backup.
+        if (row?.encryption_version !== 1) continue;
+        if (row?.text != null || row?.encrypted_payload == null) {
+          throw new Error('Complete recovery is unavailable: an encrypted message is not stored as encrypted-only ciphertext');
         }
         if (seen.has(row.id)) throw new Error('Encrypted history paging returned a duplicate message');
         seen.add(row.id);
@@ -246,7 +284,7 @@ export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, con
       offset += page.length;
     }
   }
-  if (!rows.length) throw new Error('No encrypted private-text history was found for backup');
+  if (!rows.length) throw new Error('No encrypted messages to back up yet. Send a message in a private chat first.');
   return rows;
 }
 
@@ -372,7 +410,7 @@ export async function restoreStoredPrivateTextHistoryBackup({
       recoveryAuthorityPrivateKey: recovered.recoveryAuthorityPrivateKey,
       label: 'Recovered device'
     });
-    // Kit + recent sign-in trusts the recovered device (WhatsApp-style).
+    // Kit + recent sign-in trusts the recovered device.
     // Tolerate the legacy pending_approval result during rollout skew.
     if (finalized.status !== 'trusted' && finalized.status !== 'pending_approval')
       throw new Error('Recovered device was not trusted');
@@ -444,4 +482,62 @@ export async function resetPrivateTextDeviceTrust({ sb, userId }) {
   identityPromises.delete(userId);
   directories.clear();
   return { status: 'trusted', deviceId: id };
+}
+
+/**
+ * Re-wrap recent own encrypted messages for peer devices that appeared after
+ * the messages were sent sender-only (peer had no device yet). Bounded to the
+ * latest 100 own v1 rows in the conversation, best-effort per message: a row
+ * this device cannot unwrap (sent from another own device) is skipped. The
+ * sender-owned row update replaces encrypted_payload with the re-signed
+ * envelope set; plaintext never leaves the device.
+ */
+export async function rewrapMissingPeerEnvelopes({ sb, userId, conversationId, peerId, limit = 100 }) {
+  if (![userId, conversationId, peerId].every(value => typeof value === 'string' && UUID.test(value)) ||
+      userId === peerId || !Number.isSafeInteger(limit) || limit < 1 || limit > 500)
+    throw new TypeError('Valid rewrap identity is required');
+  const identity = await localIdentity(sb, userId);
+  const devices = await directoryFor(sb, userId, conversationId, { force: true });
+  const peerDevices = devices.filter(item => item.account_id === peerId && item.status === 'trusted');
+  if (!peerDevices.length) return { rewrapped: 0, peerHasDevice: false };
+  const sourceDevice = devices.find(item => item.account_id === userId &&
+    item.device_id === identity.id && item.status === 'trusted');
+  if (!sourceDevice) return { rewrapped: 0, peerHasDevice: true };
+  const { data, error } = await sb.from('messages')
+    .select('id,conversation_id,sender_id,encryption_version,encrypted_payload,created_at')
+    .eq('conversation_id', conversationId)
+    .eq('sender_id', userId)
+    .eq('encryption_version', 1)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  let rewrapped = 0;
+  for (const row of data || []) {
+    try {
+      let payload = row.encrypted_payload;
+      if (!payload || !Array.isArray(payload.keyEnvelopes)) continue;
+      const missing = peerDevices.filter(device => !payload.keyEnvelopes.some(item =>
+        item.accountId === device.account_id && item.deviceId === device.device_id));
+      if (!missing.length) continue;
+      if (!payload.keyEnvelopes.some(item =>
+        item.accountId === userId && item.deviceId === identity.id)) continue;
+      let signature = payload.signature;
+      for (const targetDevice of missing) {
+        const result = await reissuePrivateTextDeviceEnvelope({
+          payload, context: contextFor(row), sourceDevice,
+          sourcePrivateKey: identity.privateKey, targetDevice,
+          senderSigningPrivateKey: identity.signing.privateKey,
+          participantAccountIds: [userId, peerId]
+        });
+        payload = result.payload;
+        signature = result.signature;
+      }
+      const { error: updateError } = await sb.from('messages')
+        .update({ encrypted_payload: { ...payload, senderDeviceId: identity.id, signature } })
+        .eq('id', row.id)
+        .eq('sender_id', userId);
+      if (!updateError) rewrapped++;
+    } catch { /* best-effort: a later conversation open retries */ }
+  }
+  return { rewrapped, peerHasDevice: true };
 }

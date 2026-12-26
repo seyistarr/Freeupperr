@@ -63,10 +63,14 @@
 
     let sb;
 
-    // Private-text state is conversation-scoped. Missing API or identity must fail closed.
+    // Encryption is on by default for private 1:1 chats: the predicate is the
+    // conversation shape, not an opt-in flag. It gates TEXT sends only;
+    // media/voice/poll/document keep their existing path in phase 1.
     function isPrivateTextConversation(conversationId) {
         return conversations.some(conversation => conversation.id === conversationId &&
-            conversation.e2ee_enabled === true);
+            !conversation.is_group && !conversation.is_note &&
+            conversation.user1_id && conversation.user2_id &&
+            conversation.user1_id !== conversation.user2_id);
     }
 
     function privateTextMessageId() {
@@ -1446,7 +1450,7 @@
                 .select(`
                     *,
                     messages:messages!messages_conversation_id_fkey(
-                        id, text, sender_id, created_at, message_type,
+                        id, text, sender_id, created_at, message_type, encryption_version,
                         media_url, reply_to, metadata, expires_at, deleted_at, deleted_for, is_system,
                         message_reads ( user_id )
                     )
@@ -1505,12 +1509,6 @@
                 );
                 const lastMsg = eligibleMsgs.length ? eligibleMsgs.reduce((a, b) =>
                     new Date(a.created_at) > new Date(b.created_at) ? a : b) : null;
-                // Conversation-list rows are fetched with a nested message preview.
-                // Never retain legacy or encrypted message text in the list model.
-                if (conv.e2ee_enabled === true) {
-                    eligibleMsgs.forEach(message => { message.text = null; });
-                    if (lastMsg) lastMsg.text = null;
-                }
                 const base = { ...conv, lastMessage: lastMsg, lastMessageTime: lastMsg ? lastMsg.created_at :
                         conv.updated_at, hasInitiatorMessage: !!conv.initiated_by && msgs.some(m => m.sender_id === conv.initiated_by) };
 
@@ -1788,7 +1786,7 @@
                     const mine = c.lastMessage.sender_id === currentUserId;
                     const prefix = mine ? 'You: ' : '';
                     const vo = (c.lastMessage.metadata && c.lastMessage.metadata.view_once) ? '🔒 ' : '';
-                    if (chatTab !== 'requests') lastMsg = prefix + vo + ((c.lastMessage.metadata && c.lastMessage.metadata.view_once_text) ? 'View once message' : (c.lastMessage.text || mediaLabel(c.lastMessage.message_type)));
+                    if (chatTab !== 'requests') lastMsg = prefix + vo + ((c.lastMessage.metadata && c.lastMessage.metadata.view_once_text) ? 'View once message' : c.lastMessage.encryption_version === 1 ? '🔒 Encrypted message' : (c.lastMessage.text || mediaLabel(c.lastMessage.message_type)));
                     if (mine) {
                         const seen = (c.lastMessage.message_reads || []).some(r => r.user_id !== currentUserId);
                         readTick = seen
@@ -1882,6 +1880,40 @@
     window.openMyProfile = function() { if (currentUserId && window.Router && window.Router.openProfile) window.Router.openProfile(currentUserId); };
 
 
+    // Silent device provisioning: encryption is on by default, so this runs
+    // in the background at chat init and retries on conversation select. A
+    // background failure never toasts; the first send surfaces real errors.
+    // The approval sheet is only for legacy pending/revoked devices.
+    let privateTextPreparePromise = null;
+    let privateTextPrepared = false;
+    function ensurePrivateTextDevice({ sheetOnLegacyDevice = false } = {}) {
+        if (privateTextPrepared || !currentUserId || !sb) return Promise.resolve(privateTextPrepared);
+        if (!privateTextPreparePromise) {
+            privateTextPreparePromise = (async () => {
+                const security = await privateTextApi();
+                await security.prepare({ sb, userId: currentUserId });
+                privateTextPrepared = true;
+                return true;
+            })().catch(error => {
+                console.warn('Private-text device provisioning deferred:', error?.message || error);
+                // Normally unreachable under auto-trust; only a legacy
+                // pending/revoked device needs the choice sheet, and only
+                // when the user actually opens a private chat.
+                if (sheetOnLegacyDevice) maybeShowDeviceApprovalSheet(error);
+                return false;
+            }).finally(() => { privateTextPreparePromise = null; });
+        }
+        return privateTextPreparePromise;
+    }
+    function maybeShowDeviceApprovalSheet(error) {
+        if (error?.code === 'device_pending_approval' ||
+            /awaiting approval|revoked/i.test(error?.message || '')) {
+            showDeviceApprovalSheet();
+            return true;
+        }
+        return false;
+    }
+
     function showDeviceApprovalSheet() {
         let modal = document.getElementById('fuDeviceApprovalModal');
         if (!modal) {
@@ -1892,7 +1924,7 @@
                 <div class="fu-confirm-card" role="dialog" aria-modal="true" aria-labelledby="fuDeviceApprovalTitle">
                     <h3 id="fuDeviceApprovalTitle">This device needs approval</h3>
                     <p>This is a new device for encrypted chats on your account. Choose how to trust it:</p>
-                    <p><strong>Approve on another device</strong> — on a device you already use for encrypted chats, open Chat Info and approve this device.</p>
+                    <p><strong>Approve on another device</strong> — on a device you already use for encrypted chats, open Settings → Security → Encrypted backup and approve this device.</p>
                     <div class="fu-confirm-actions" style="flex-direction:column;align-items:stretch">
                         <button type="button" id="fuDeviceApprovalRestore">Restore with recovery kit</button>
                         <button type="button" id="fuDeviceApprovalReset" class="fu-confirm-danger">Reset encryption on this device</button>
@@ -1904,8 +1936,7 @@
             modal.querySelector('#fuDeviceApprovalClose').onclick = () => modal.classList.remove('open');
             modal.querySelector('#fuDeviceApprovalRestore').onclick = () => {
                 modal.classList.remove('open');
-                window.openChatProfile();
-                showToast('Use “Restore from recovery kit” in Encrypted recovery. Restoring trusts this device.', 'g');
+                window.location.href = '/settings#encrypted-backup';
             };
             modal.querySelector('#fuDeviceApprovalReset').onclick = async () => {
                 const status = modal.querySelector('#fuDeviceApprovalStatus');
@@ -1916,9 +1947,11 @@
                 try {
                     const security = await privateTextApi();
                     await security.resetDeviceTrust({ sb, userId: currentUserId });
+                    privateTextPrepared = false;
+                    await ensurePrivateTextDevice();
                     modal.classList.remove('open');
-                    showToast('This device is now trusted for encryption. Create a new encrypted backup soon.', 'g');
-                    await window.enablePrivateChatE2EE(true);
+                    showToast('This device is now trusted for encryption. Create a new encrypted backup in Settings soon.', 'g');
+                    if (selectedConversationId) await window.selectConversation(selectedConversationId);
                 } catch (error) {
                     status.textContent = /load failed|failed to fetch|network/i.test(error?.message || '')
                         ? 'Network problem — check your connection and try again.'
@@ -1928,50 +1961,6 @@
         }
         modal.classList.add('open');
     }
-
-    window.enablePrivateChatE2EE = async function(retryAfterReset = false) {
-        const convId = selectedConversationId;
-        const conv = conversations.find(item => item.id === convId);
-        if (!conv || conv.is_group || conv.is_note) {
-            showToast('End-to-end encryption is available for private 1:1 chats only', 'o');
-            return;
-        }
-        if (conv.e2ee_enabled) {
-            showToast('End-to-end encryption is already enabled for this chat', 'g');
-            return;
-        }
-        const button = document.getElementById('privateE2EEToggle');
-        if (button) button.disabled = true;
-        try {
-            const security = await privateTextApi();
-            await security.prepare({ sb, userId: currentUserId });
-            const result = await security.consent({
-                sb, userId: currentUserId, conversationId: convId
-            });
-            const enabled = result === true || result?.enabled === true || result?.data === true;
-            if (enabled) {
-                conv.e2ee_enabled = true;
-                conv.e2ee_enabled_at = new Date().toISOString();
-                showToast('End-to-end encryption is now enabled. Both participants have consented.', 'g');
-                await loadConversations();
-                await window.selectConversation(convId);
-            } else {
-                showToast('Your consent is saved. Encryption will activate when the other participant also consents.', 'g');
-            }
-        } catch (error) {
-            console.error('Private E2EE activation failed:', error);
-            if (!retryAfterReset && (error?.code === 'device_pending_approval' ||
-                /awaiting approval|revoked/i.test(error?.message || ''))) {
-                showDeviceApprovalSheet();
-            } else if (/load failed|failed to fetch|network/i.test(error?.message || '')) {
-                showToast('Network problem — check your connection and try again.', 'r');
-            } else {
-                showToast('Could not enable encryption: ' + (error.message || 'device security unavailable'), 'r');
-            }
-        } finally {
-            if (button) button.disabled = false;
-        }
-    };
 
     window.selectConversation = async function(convId) {
         // Keep request checks local: isolated browser harnesses may evaluate
@@ -2003,15 +1992,16 @@
         if (sendBtn) { sendBtn.disabled = true; sendBtn.classList.remove('visible'); }
         const conv = conversations.find(c => c.id === convId);
         if (!conv) return;
-        const e2eeButton = document.getElementById('privateE2EEToggle');
-        const e2eeLabel = document.getElementById('privateE2EEToggleLabel');
-        if (e2eeButton) {
-            const supported = !conv.is_group && !conv.is_note;
-            e2eeButton.style.display = supported ? 'inline-flex' : 'none';
-            e2eeButton.disabled = false;
-            if (e2eeLabel) e2eeLabel.textContent = conv.e2ee_enabled ? 'Encrypted' : 'Enable encryption';
-            e2eeButton.setAttribute('aria-label', conv.e2ee_enabled ?
-                'End-to-end encryption is enabled' : 'Enable end-to-end encryption');
+        const e2eeIndicator = document.getElementById('privateE2EEIndicator');
+        if (e2eeIndicator) {
+            e2eeIndicator.style.display = isPrivateTextConversation(convId) ? 'inline-flex' : 'none';
+        }
+        if (isPrivateTextConversation(convId)) {
+            // Retry silent provisioning if the background attempt failed, and
+            // drop any cached device directory so a peer who just appeared is
+            // picked up for sending and re-wrapping.
+            void ensurePrivateTextDevice({ sheetOnLegacyDevice: true });
+            window.FreeUpperPrivateText?.invalidateDirectory?.(convId);
         }
         const pendingIncoming = incomingRequest(conv);
         const pendingOutgoing = outgoingPendingRequest(conv);
@@ -2135,6 +2125,21 @@
 
         await loadMessages(convId);
         if (selection !== activitySession || selectedConversationId !== convId) return;
+        if (isPrivateTextConversation(convId) && conv.otherUserId) {
+            // Best-effort: re-wrap sender-only messages for peer devices that
+            // have appeared since they were sent. Silent on failure.
+            void (async () => {
+                try {
+                    const security = await privateTextApi();
+                    await ensurePrivateTextDevice();
+                    const result = await security.rewrapPeerEnvelopes({
+                        sb, userId: currentUserId, conversationId: convId, peerId: conv.otherUserId
+                    });
+                    if (result?.rewrapped && selectedConversationId === convId)
+                        await loadMessages(convId);
+                } catch { /* retried on next conversation open */ }
+            })();
+        }
         renderPinnedBar();
         renderConversations(convSearch.value);
 
@@ -2215,13 +2220,22 @@
 
             if (error) throw error;
             if (convId !== selectedConversationId || session !== activitySession) return;
-            const convForPrivacy = conversations.find(item => item.id === convId);
             let loadedRows = data || [];
-            if (convForPrivacy?.e2ee_enabled === true) {
+            if (isPrivateTextConversation(convId) &&
+                loadedRows.some(row => row.encryption_version === 1)) {
                 const security = await privateTextApi();
                 loadedRows = await security.decrypt({
                     sb, userId: currentUserId, conversationId: convId, rows: loadedRows
                 });
+                const peerId = conversations.find(item => item.id === convId)?.otherUserId;
+                if (peerId) {
+                    for (const row of loadedRows) {
+                        if (row.sender_id === currentUserId && row.encryption_version === 1 &&
+                            Array.isArray(row.encrypted_payload?.keyEnvelopes) &&
+                            !row.encrypted_payload.keyEnvelopes.some(item => item.accountId === peerId))
+                            row.waitingForPeer = true;
+                    }
+                }
             }
             if (convId !== selectedConversationId || session !== activitySession) return;
             const local = [...new Map([...messages.filter(m => String(m.id).startsWith('temp-') && m.conversation_id === convId),
@@ -2680,7 +2694,8 @@
                             </div>
                         `;
             } else {
-                footerHtml = `<div class="msg-footer">${isStarred(msg.id) ? STAR_ICON : ''}${msg.edited_at ? '<span class="msg-edited">Edited</span>' : ''}<span class="msg-time">${formatTime(msg.created_at)}</span>${isSent ? receiptHtml(msg) : ''}</div>`;
+                footerHtml = `<div class="msg-footer">${isStarred(msg.id) ? STAR_ICON : ''}${msg.edited_at ? '<span class="msg-edited">Edited</span>' : ''}<span class="msg-time">${formatTime(msg.created_at)}</span>${isSent ? receiptHtml(msg) : ''}</div>` +
+                    (msg.waitingForPeer ? '<div class="msg-waiting-peer" style="font-size:11px;opacity:.65;margin-top:2px">🔒 Waiting for them to open FreeUpper</div>' : '');
             }
             // ═══ end CHANGE E.1 ═══
 
@@ -3110,13 +3125,19 @@
         closeForwardModal();
         if (!msg || !targets.length) return;
         try {
-            // Forwarding currently writes plaintext directly. Until the forward
-            // pipeline re-encrypts per recipient device, reject both E2EE sources
-            // and E2EE destinations rather than downgrade or disclose content.
-            const sourceConv = conversations.find(c => c.id === msg.conversation_id);
-            if (sourceConv?.e2ee_enabled === true ||
-                targets.some(id => isPrivateTextConversation(id))) {
-                showToast('Forwarding to or from encrypted chats is temporarily unavailable', 'o');
+            if (msg.metadata && msg.metadata.view_once) {
+                showToast('View-once messages cannot be forwarded', 'o');
+                return;
+            }
+            // Text forwards go through the normal send funnel per target, so a
+            // 1:1 destination gets a freshly encrypted copy and decrypted
+            // source text is never written back as plaintext there.
+            if (msg.message_type === 'text' && msg.text && !msg.decryption_error) {
+                for (const convId of targets)
+                    await sendMessageToConv(msg.text, 'text', null, null, null, null, null, null, convId);
+                await Promise.all(targets.map(id => sb.from('conversations').update({ updated_at: new Date()
+                        .toISOString() }).eq('id', id)));
+                showToast(`Forwarded to ${targets.length} chat${targets.length > 1 ? 's' : ''}`, 'g');
                 return;
             }
             const rows = targets.map(convId => ({
@@ -3146,7 +3167,7 @@
         msgSheetTarget = msgId;
         const isOwner = msg.sender_id === currentUserId;
         const myReaction = (msg.message_reactions || []).find(r => r.user_id === currentUserId);
-        const canEdit = isOwner && msg.message_type === 'text' && !msg.metadata?.view_once &&
+        const canEdit = isOwner && msg.message_type === 'text' && !msg.metadata?.view_once && !msg.decryption_error &&
             (Date.now() - new Date(msg.created_at).getTime()) < 3600000;
         const conv = currentConv();
         const isPinned = conv && conv.pinned_message_id === msgId;
@@ -3656,7 +3677,8 @@
                 const prefix = last.sender_id === currentUserId ? 'You: ' : '';
                 const viewOnce = last.metadata && last.metadata.view_once ? '🔒 ' : '';
                 preview = prefix + viewOnce +
-                    (last.text || mediaLabel(last.message_type));
+                    (last.encryption_version === 1 ? '🔒 Encrypted message' :
+                        (last.text || mediaLabel(last.message_type)));
             }
             const time = c.lastMessageTime
                 ? formatDate(c.lastMessageTime)
@@ -3786,11 +3808,17 @@
                 let editPayload = { text: text, edited_at: new Date().toISOString() };
                 if (isPrivateTextConversation(convId)) {
                     const security = await privateTextApi();
+                    const original = messages.find(m => m.id === id);
                     const encrypted = await security.encrypt({
                         sb, userId: currentUserId, conversationId: convId,
-                        messageId: id, plaintext: text
+                        messageId: id, plaintext: text,
+                        replyTo: original?.reply_to || null
                     });
-                    editPayload = { text: null, ...encrypted, edited_at: editPayload.edited_at };
+                    const { peerHasDevice, ...encryptedRow } = encrypted;
+                    editPayload = { text: null, reply_to: null, metadata: {},
+                        link_previews: null, media_url: null, media_urls: null,
+                        poll_data: null, voice_duration: null,
+                        ...encryptedRow, edited_at: editPayload.edited_at };
                 }
                 const { error } = await sb.from('messages').update(editPayload).eq('id', id);
                 if (error) throw error;
@@ -3798,7 +3826,12 @@
                 input.dispatchEvent(new Event('input'));
                 await loadMessages(convId);
                 showToast(window.fuT('Message edited'), 'g');
-            } catch (err) { showToast(window.fuT('Failed to edit message'), 'r'); }
+            } catch (err) {
+                // Keep the edited text in the composer and stay in edit mode.
+                editingMessageId = id;
+                maybeShowDeviceApprovalSheet(err);
+                showToast(window.fuT('Failed to edit message'), 'r');
+            }
             return;
         }
 
@@ -3830,11 +3863,16 @@
             return;
         }
         if (convId === selectedConversationId && (isBlockedConversation || !canSendMessages)) return;
-        const privateText = isPrivateTextConversation(convId);
-        if (privateText && (type !== 'text' || mediaUrl || pollData || mediaUrls || voiceDurationSecs || mediaMeta)) {
-            showToast('Only text messages are currently supported in encrypted chats', 'o');
+        const privateConversation = isPrivateTextConversation(convId);
+        // Phase 1 encrypts 1:1 TEXT only. Media, voice, polls and documents
+        // keep their existing path unchanged. View-once text cannot be stored
+        // encrypted yet, so it is blocked before anything is sent.
+        if (privateConversation && type === 'text' && mediaMeta?.view_once) {
+            showToast('View-once text is not available in private chats yet. Send it as a regular encrypted message.', 'o');
             return;
         }
+        const privateText = privateConversation && type === 'text' &&
+            !mediaUrl && !pollData && !mediaUrls && !voiceDurationSecs && !mediaMeta;
         const tempId = privateText ? privateTextMessageId() :
             'temp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
         let payload = {
@@ -3849,22 +3887,34 @@
             voice_duration: voiceDurationSecs || null,
             ...(mediaMeta ? { metadata: mediaMeta } : {}),
         };
+        let peerHasDevice = true;
         if (privateText) {
             try {
                 const security = await privateTextApi();
                 const encrypted = await security.encrypt({
                     sb, userId: currentUserId, conversationId: convId,
-                    messageId: tempId, plaintext: text || ''
+                    messageId: tempId, plaintext: text || '', replyTo: replyTo || null
                 });
+                peerHasDevice = encrypted.peerHasDevice !== false;
+                const { peerHasDevice: _peerHasDevice, ...encryptedRow } = encrypted;
                 payload = { ...payload, id: tempId, text: null, reply_to: null, poll_data: null,
                     media_url: null, media_urls: null, voice_duration: null, metadata: {},
-                    ...encrypted };
+                    ...encryptedRow };
             } catch (securityError) {
-                showToast('Encrypted message not sent: ' + (securityError.message || 'device security unavailable'), 'r');
+                // Never lose the user's text: keep a failed bubble with retry.
+                if (selectedConversationId === convId) {
+                    messages.push({ conversation_id: convId, sender_id: currentUserId,
+                        text: text || '', message_type: 'text', reply_to: replyTo || null,
+                        id: tempId, created_at: new Date().toISOString(), failed: true });
+                    renderMessages(); scrollToBottom();
+                }
+                if (!maybeShowDeviceApprovalSheet(securityError))
+                    showToast('Encrypted message not sent: ' + (securityError.message || 'device security unavailable'), 'r');
                 return;
             }
         }
         const tempMsg = { ...payload, text: privateText ? text : payload.text,
+            reply_to: replyTo || null, waitingForPeer: privateText && !peerHasDevice,
             id: tempId, created_at: new Date().toISOString() };
         if (selectedConversationId === convId) {
             messages.push(tempMsg); renderMessages(); scrollToBottom();
@@ -3883,6 +3933,7 @@
                 [savedMessage] = await security.decrypt({
                     sb, userId: currentUserId, conversationId: convId, rows: [data]
                 });
+                savedMessage.waitingForPeer = !peerHasDevice;
             }
             if (selectedConversationId !== convId) return;
             const idx = messages.findIndex(m => m.id === tempId);
@@ -3917,10 +3968,11 @@
         messageSubscription = sb.channel('messages-chat')
             .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
                 const newMsg = payload.new;
-                const privateConversation = isPrivateTextConversation(newMsg.conversation_id);
-                // Sound/notification providers must never receive encrypted-chat
-                // rows before decryption; keep their metadata outside that boundary.
-                if (!privateConversation) {
+                const encryptedRow = newMsg.encryption_version === 1;
+                // Sound/notification providers must never receive encrypted
+                // rows before decryption; keep their metadata outside that
+                // boundary. Legacy/media rows in a 1:1 behave as before.
+                if (!encryptedRow) {
                     void window.FreeUpperSounds?.message(newMsg, recipient, 'chat-messages');
                 }
                 const isOpenConv = newMsg.conversation_id === selectedConversationId;
@@ -3944,22 +3996,20 @@
                                     console.error('Private message decryption failed closed:', error);
                                 }
                             })();
-                        } else if (!isPrivateTextConversation(newMsg.conversation_id)) {
+                        } else {
+                            // Legacy plaintext or later-phase media row in a
+                            // 1:1: render normally.
                             messages.push(newMsg);
                             renderMessages();
                             scrollToBottom();
                             if (newMsg.sender_id !== currentUserId) markVisibleMessagesRead(selectedConversationId);
-                        } else {
-                            // Never display or notify plaintext in an E2EE conversation.
-                            messages.push({ ...newMsg, text: '', decryption_error: true });
-                            renderMessages();
                         }
                     }
-                } else if (newMsg.sender_id !== currentUserId && !privateConversation) {
+                } else if (newMsg.sender_id !== currentUserId && !encryptedRow) {
                     notifyIncomingMessage(newMsg);
                 }
-                // For encrypted chats, suppress background notifications until
-                // a privacy-preserving generic notification path is implemented.
+                // Encrypted rows suppress background notifications until a
+                // privacy-preserving generic notification path is implemented.
 
                 loadConversations();
             })
@@ -3982,12 +4032,18 @@
                                 console.error('Private message edit decryption failed:', error);
                             }
                         })();
-                    } else if (!isPrivateTextConversation(updated.conversation_id)) {
-                        const idx = messages.findIndex(m => m.id === updated.id);
-                        if (idx !== -1) { messages[idx] = { ...messages[idx], ...updated }; renderMessages(); }
                     } else {
                         const idx = messages.findIndex(m => m.id === updated.id);
-                        if (idx !== -1) { messages[idx] = { ...messages[idx], text: '', decryption_error: true }; renderMessages(); }
+                        if (idx !== -1) {
+                            // Preserve locally decrypted text when an update
+                            // (e.g. an envelope re-wrap) carries no plaintext.
+                            const merged = { ...messages[idx], ...updated };
+                            if (updated.text == null && messages[idx].text) merged.text = messages[idx].text;
+                            if (updated.encryption_version === 1 && messages[idx].decryption_error)
+                                merged.decryption_error = true;
+                            messages[idx] = merged;
+                            renderMessages();
+                        }
                     }
                 }
             })
@@ -4958,163 +5014,6 @@
     async function populateChatProfileModal() {
         const conv = currentConv();
         if (!conv) return;
-        // Recovery controls are shown only for an already-encrypted private chat.
-        // The backup action pages the full encrypted history; it never uses the
-        // currently rendered message window as a partial backup.
-        const recoveryPanelId = 'fuE2EERecoveryPanel';
-        let recoveryPanel = document.getElementById(recoveryPanelId);
-        if (!conv.is_group && !conv.is_note) {
-            if (!recoveryPanel) {
-                recoveryPanel = document.createElement('section');
-                recoveryPanel.id = recoveryPanelId;
-                recoveryPanel.style.cssText = 'margin:16px 0;padding:16px;border:1px solid var(--border-color,rgba(128,128,128,.25));border-radius:16px;text-align:left;';
-                recoveryPanel.innerHTML = `
-                  <div style="font-size:15px;font-weight:700;letter-spacing:-.01em;margin-bottom:4px">Encrypted recovery</div>
-                  <div style="font-size:12.5px;line-height:1.5;opacity:.72;margin-bottom:14px">One recovery kit protects the text history of your encrypted chats. FreeUpper only stores the encrypted backup — media isn't included yet. Restoring with your kit trusts this device right away.</div>
-                  <button type="button" id="fuCreateE2EEBackup" class="fu-btn-primary" style="width:100%;padding:12px;border-radius:12px;font-size:14px;font-weight:650">Create encrypted backup</button>
-                  <button type="button" id="fuRestoreE2EEBackup" class="fu-btn-secondary" style="width:100%;margin-top:8px;padding:12px;border-radius:12px;font-size:14px;font-weight:600">Restore from recovery kit</button>
-                  <div id="fuE2EEPendingDevices"></div>
-                  <div id="fuE2EERecoveryStatus" role="status" style="font-size:12px;line-height:1.5;margin-top:10px"></div>`;
-                const subtext = document.getElementById('cpSubtext');
-                subtext?.insertAdjacentElement('afterend', recoveryPanel);
-
-                const fetchRecoveryConversationIds = async () => {
-                    const ids = [];
-                    for (let offset = 0; ; offset += 500) {
-                        const { data, error } = await sb.from('conversations')
-                            .select('id')
-                            .eq('e2ee_enabled', true).eq('is_group', false).eq('is_note', false)
-                            .or(`user1_id.eq.${currentUserId},user2_id.eq.${currentUserId}`)
-                            .order('id', { ascending: true })
-                            .range(offset, offset + 499);
-                        if (error) throw error;
-                        ids.push(...(data || []).map(item => item.id));
-                        if (!data || data.length < 500) break;
-                    }
-                    return ids;
-                };
-                const refreshPendingDevices = recoveryPanel.__refreshPendingDevices = async () => {
-                    const container = recoveryPanel.querySelector('#fuE2EEPendingDevices');
-                    if (!container) return;
-                    try {
-                        const security = await privateTextApi();
-                        const { devices, ownDeviceId } = await security.listDevices({
-                            sb, userId: currentUserId
-                        });
-                        const pending = (devices || []).filter(item =>
-                            item.status === 'pending' && item.device_id !== ownDeviceId);
-                        container.innerHTML = '';
-                        if (!pending.length) return;
-                        const heading = document.createElement('div');
-                        heading.style.cssText = 'font-size:13px;font-weight:700;margin:16px 0 8px';
-                        heading.textContent = 'Devices awaiting approval (' + pending.length + ')';
-                        container.appendChild(heading);
-                        for (const item of pending) {
-                            const row = document.createElement('div');
-                            row.style.cssText = 'display:flex;gap:12px;align-items:center;margin-top:8px;padding:12px;border:1px solid var(--border-color,rgba(128,128,128,.22));border-radius:14px;background:rgba(128,128,128,.07)';
-                            const info = document.createElement('div');
-                            info.style.cssText = 'flex:1 1 auto;min-width:0;text-align:left';
-                            const label = document.createElement('div');
-                            label.style.cssText = 'font-size:13.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-                            label.textContent = item.label || 'Recovered device';
-                            const fingerprint = document.createElement('div');
-                            fingerprint.style.cssText = 'font-size:11px;opacity:.6;margin-top:2px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-                            fingerprint.textContent = 'Key ' + String(item.fingerprint || '').slice(0, 16);
-                            info.append(label, fingerprint);
-                            const approve = document.createElement('button');
-                            approve.type = 'button';
-                            approve.className = 'fu-btn-primary';
-                            approve.style.cssText = 'width:auto;flex:none;padding:9px 16px;border-radius:10px;font-size:13px;font-weight:650';
-                            approve.textContent = 'Approve';
-                            approve.onclick = async () => {
-                                approve.disabled = true;
-                                const status = recoveryPanel.querySelector('#fuE2EERecoveryStatus');
-                                try {
-                                    await security.approveDevice({
-                                        sb, userId: currentUserId, targetDeviceId: item.device_id
-                                    });
-                                    status.textContent = 'Device approved. It can now use its restored encrypted history.';
-                                    await refreshPendingDevices();
-                                } catch (error) {
-                                    status.textContent = 'Approval failed: ' + (error?.message || 'Unknown error');
-                                    approve.disabled = false;
-                                }
-                            };
-                            row.append(info, approve);
-                            container.appendChild(row);
-                        }
-                    } catch { /* Device list is best-effort in this panel. */ }
-                };
-                recoveryPanel.querySelector('#fuCreateE2EEBackup').onclick = async () => {
-                    const status = recoveryPanel.querySelector('#fuE2EERecoveryStatus');
-                    const button = recoveryPanel.querySelector('#fuCreateE2EEBackup');
-                    button.disabled = true;
-                    status.textContent = 'Reading all encrypted messages…';
-                    try {
-                        const security = await privateTextApi();
-                        const recoveryConversationIds = await fetchRecoveryConversationIds();
-                        if (!recoveryConversationIds.length)
-                            throw new Error('No encrypted chats to back up yet. Enable encryption in a chat first.');
-                        const rows = await security.fetchCompleteEncryptedHistory({
-                            sb, userId: currentUserId, conversationIds: recoveryConversationIds
-                        });
-                        const result = await security.createRecoveryBackup({
-                            sb, userId: currentUserId, rows
-                        });
-                        status.textContent = 'Backup saved. Keep both the backup ID and recovery kit somewhere safe. FreeUpper cannot retrieve your recovery kit.';
-                        const backupIdLabel = document.createElement('div');
-                        backupIdLabel.style.cssText = 'margin-top:8px;font-size:12px;overflow-wrap:anywhere;';
-                        backupIdLabel.textContent = 'Backup ID: ' + result.backupId;
-                        status.appendChild(backupIdLabel);
-                        const kitBox = document.createElement('textarea');
-                        kitBox.readOnly = true;
-                        kitBox.value = result.recoveryKit;
-                        kitBox.setAttribute('aria-label', 'Your one-time E2EE recovery kit');
-                        kitBox.style.cssText = 'width:100%;min-height:76px;margin-top:8px;padding:10px;border-radius:8px;user-select:all;';
-                        status.appendChild(kitBox);
-                        const copy = document.createElement('button');
-                        copy.type = 'button'; copy.textContent = 'Copy recovery kit';
-                        copy.style.cssText = 'width:100%;margin-top:6px;';
-                        copy.onclick = async () => {
-                            try { await navigator.clipboard.writeText(result.recoveryKit); copy.textContent = 'Copied'; }
-                            catch { kitBox.focus(); kitBox.select(); status.append(' Select and copy the kit manually.'); }
-                        };
-                        status.appendChild(copy);
-                    } catch (error) {
-                        status.textContent = 'Backup failed: ' + (error?.message || 'Unknown error');
-                    } finally { button.disabled = false; }
-                };
-                recoveryPanel.querySelector('#fuRestoreE2EEBackup').onclick = async () => {
-                    const backupId = window.prompt('Enter the backup ID from your recovery record:');
-                    if (!backupId) return;
-                    const recoveryKit = window.prompt('Enter your recovery kit. It is never sent to FreeUpper:');
-                    if (!recoveryKit) return;
-                    const status = recoveryPanel.querySelector('#fuE2EERecoveryStatus');
-                    const button = recoveryPanel.querySelector('#fuRestoreE2EEBackup');
-                    button.disabled = true;
-                    status.textContent = 'Decrypting and validating the backup…';
-                    try {
-                        const security = await privateTextApi();
-                        const recoveryConversationIds = await fetchRecoveryConversationIds();
-                        if (!recoveryConversationIds.length)
-                            throw new Error('No encrypted chats were found for this account.');
-                        const result = await security.restoreRecoveryBackup({
-                            sb, userId: currentUserId, backupId,
-                            recoveryKit, conversationIds: recoveryConversationIds
-                        });
-                        status.textContent = result.deviceApprovalStillRequired
-                            ? `Restored ${result.restoredMessageCount} historical message keys locally. This device is pending approval by an existing trusted device.`
-                            : `History restored and this device is now trusted for encryption (${result.restoredMessageCount} historical message keys).`;
-                        await loadMessages(conv.id);
-                    } catch (error) {
-                        status.textContent = 'Restore failed: ' + (error?.message || 'Unknown error');
-                    } finally { button.disabled = false; }
-                };
-            }
-            recoveryPanel.__refreshPendingDevices?.();
-        } else {
-            recoveryPanel?.remove();
-        }
         // ═══ CHANGE J2: refresh saved + starred counts ═══
         updateSavedCount();
         // ═══ end CHANGE J2 ═══
@@ -7608,6 +7507,10 @@
         const conv = currentConv();
         if (!convId || isBlockedConversation || !canSendMessages || editingMessageId) return;
         if (conv && conv.is_note) { showToast('View once is not available in My Note', 'o'); return; }
+        if (isPrivateTextConversation(convId)) {
+            showToast('View-once text is not available in private chats yet. Send it as a regular encrypted message.', 'o');
+            return;
+        }
         const input = byId('messageInput');
         const text = input ? input.value.trim() : '';
         if (!text) return;
@@ -8174,6 +8077,8 @@
 
         await Promise.all([loadMutualFollowers(), loadMyBlockList()]);
         await loadConversations();
+        // Encryption is on by default: provision this device silently.
+        void ensurePrivateTextDevice();
         subscribeToMessages();
         subscribeToConversations();
         subscribeToPartnerPresence();
