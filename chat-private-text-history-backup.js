@@ -62,7 +62,8 @@ function resolveSenderSigningKey(devices, row, payload) {
  */
 export async function createPrivateTextHistoryBackup({
   accountId, backupId, keyVersion, recoverySecret, rows,
-  trustedDevicesByConversation, localDeviceId, localPrivateKey
+  trustedDevicesByConversation, localDeviceId, localPrivateKey,
+  recoveryAuthorityPrivateKey
 }) {
   assertBackupContext({ accountId, backupId, keyVersion });
   if (!Array.isArray(rows) || !Array.isArray(trustedDevicesByConversation) ||
@@ -96,9 +97,17 @@ export async function createPrivateTextHistoryBackup({
     records.push({ context, historyKey });
   }
   if (!records.length) throw new Error('No encrypted private-text messages were available to back up');
+  if (recoveryAuthorityPrivateKey && (recoveryAuthorityPrivateKey.type !== 'ec-identity-private-jwk' ||
+      recoveryAuthorityPrivateKey.purpose !== 'device-signing' ||
+      recoveryAuthorityPrivateKey.algorithm !== 'ECDSA' ||
+      recoveryAuthorityPrivateKey.namedCurve !== 'P-256' ||
+      typeof recoveryAuthorityPrivateKey.privateJwk?.d !== 'string'))
+    throw new TypeError('A valid recoverable ECDSA authority key record is required');
   const bundle = encodeE2EERecoveryBundle({
-    schema: 1, purpose: 'private-text-history-backup',
-    accountId, backupId, keyVersion, records
+    schema: recoveryAuthorityPrivateKey ? 2 : 1,
+    purpose: recoveryAuthorityPrivateKey ? 'private-text-history-and-device-recovery-v1' : 'private-text-history-backup',
+    accountId, backupId, keyVersion, records,
+    ...(recoveryAuthorityPrivateKey ? { recoveryAuthorityPrivateKey } : {})
   });
   return encryptE2EERecoveryBundle({
     secret: recoverySecret, bundle, context: { accountId, backupId, keyVersion }
@@ -149,6 +158,9 @@ export async function restorePrivateTextHistoryBackup({
     }
     restored.push(Object.freeze({ context, historyKey: record }));
   }
+  if (bundle.schema === 2) Object.defineProperty(restored, 'recoveryAuthorityPrivateKey', {
+    value: bundle.recoveryAuthorityPrivateKey, enumerable: false
+  });
   return Object.freeze(restored);
 }
 
