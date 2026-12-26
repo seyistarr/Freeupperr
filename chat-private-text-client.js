@@ -266,9 +266,13 @@ export async function createAndStorePrivateTextHistoryBackup({ sb, userId, rows 
   const trustedDevicesByConversation = await Promise.all(conversationIds.map(async conversationId => ({
     conversationId, devices: await directoryFor(sb, userId, conversationId)
   })));
+  const existingBackups = await listE2EERecoveryBackups({ accessToken:session.access_token });
+  const versions = (existingBackups.backups || []).map(item => item.key_version);
+  const keyVersion = versions.length ? Math.max(...versions) + 1 : 1;
+  if (!Number.isSafeInteger(keyVersion) || keyVersion < 1)
+    throw new Error('Recovery backup version space is exhausted');
   const { kit, secret } = generateE2EERecoveryKit();
   const backupId = crypto.randomUUID();
-  const keyVersion = 1;
   try {
     const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id });
     const envelope = await createPrivateTextHistoryBackup({
