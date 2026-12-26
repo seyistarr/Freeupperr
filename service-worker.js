@@ -1,7 +1,7 @@
 importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 
 // Bump this version when precached app assets change so installed PWAs refresh.
-const CACHE_NAME = 'freeupper-pwa-v38-chat-security';
+const CACHE_NAME = 'freeupper-pwa-v39-profile-setup';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -31,8 +31,10 @@ const URLS_TO_CACHE = [
   './js/freeupper-routes.js?v=clean-urls-v1',
   './chat.js?v=chat-security-v4',
   './ui-sounds.js?v=4',
-  './auth.js?v=interaction-sounds-v4',
-  './settings.js?v=interaction-sounds-v4',
+  './auth.js?v=profile-setup-v1',
+  './settings.js?v=profile-setup-v1',
+  './onboarding.js?v=profile-setup-v1',
+  './onboarding-setup.js?v=profile-setup-v1',
   './market.js?v=interaction-sounds-v4',
   './js/freeupper-time.js',
   './js/freeupper-i18n.js',

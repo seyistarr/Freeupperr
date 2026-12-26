@@ -120,11 +120,11 @@ test('the actual PWA worker replaces the old cache and serves v4 sound consumers
     await page.reload();
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const keys = await page.evaluate(() => caches.keys());
-    assert.ok(keys.includes('freeupper-pwa-v38-chat-security'));
+    assert.ok(keys.includes('freeupper-pwa-v39-profile-setup'));
     assert.ok(!keys.includes('freeupper-pwa-v29-sidebar'));
     await context.setOffline(true);
     const files = await page.evaluate(async () => {
-      const paths = ['ui-sounds.js?v=4', 'auth.js?v=interaction-sounds-v4', 'settings.js?v=interaction-sounds-v4', 'market.js?v=interaction-sounds-v4', 'search.js?v=interaction-sounds-v4'];
+      const paths = ['ui-sounds.js?v=4', 'auth.js?v=profile-setup-v1', 'settings.js?v=profile-setup-v1', 'market.js?v=interaction-sounds-v4', 'search.js?v=interaction-sounds-v4'];
       return Promise.all(paths.map(async path => {
         const response = await fetch('/' + path);
         return { path, status: response.status, content: await response.text() };

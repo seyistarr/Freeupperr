@@ -4,7 +4,13 @@ const ORIGINS = new Set(['https://freeupper.com', 'https://www.freeupper.com',
   'https://freeupper-web.oluwaseyistarr.workers.dev']);
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE']);
 const FUNCTIONS = new Set(['link-preview', 'manage-sessions', 'delete-account',
-  'delete-cloudinary', 'protected-publishing', 'protected-media', 'e2ee-devices']);
+  'delete-cloudinary', 'protected-publishing', 'protected-media', 'e2ee-devices',
+  'complete-profile-setup']);
+// Edge Functions whose POST bodies carry gateway-injected trusted geo/IP/device
+// context. Client-supplied copies are always stripped; injection (and the
+// shared-secret header) only happens for actions that require it.
+const TRUSTED_FUNCTIONS = new Set(['manage-sessions', 'complete-profile-setup']);
+export const TRUSTED_SECRET_HEADER = 'x-freeupper-trusted-secret';
 const HEADERS = ['authorization', 'content-type', 'accept', 'accept-profile',
   'content-profile', 'x-client-info', 'prefer', 'range', 'range-unit', 'if-match',
   'if-none-match', 'if-modified-since', 'x-upsert', 'cache-control',
@@ -44,6 +50,29 @@ function privileged(value) {
   if (token.startsWith('sb_secret_')) return true;
   try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role === 'service_role'; }
   catch { return false; }
+}
+export function functionName(path) {
+  return path.match(/^\/functions\/v1\/([a-zA-Z0-9_-]+)(?:\/.*)?$/)?.[1] || null;
+}
+// Trusted context read from the real incoming request at the edge. This is
+// the only source of detected country/region/city/IP/user-agent that the
+// session-registration and profile-setup Edge Functions will believe.
+export function buildTrustedContext(request) {
+  const cf = request.cf || {};
+  return {
+    country_code: cf.country || null,
+    region: cf.region || null,
+    city: cf.city || null,
+    ip: request.headers.get('CF-Connecting-IP') || null,
+    user_agent: request.headers.get('User-Agent') || null
+  };
+}
+// Session registration and profile-setup completion require the shared
+// secret; session list/revoke only need the user's JWT and must keep working
+// without it.
+export function requiresTrustedSecret(name, body) {
+  return name === 'complete-profile-setup'
+    || (name === 'manage-sessions' && body?.action === 'register');
 }
 export async function handle(request, env, upstreamFetch = fetch) {
   const url = new URL(request.url);
@@ -99,6 +128,32 @@ export async function handle(request, env, upstreamFetch = fetch) {
   for (const name of HEADERS) if (request.headers.has(name)) headers.set(name, request.headers.get(name));
   headers.set('apikey', env.SUPABASE_ANON_KEY);
   if (!headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + env.SUPABASE_ANON_KEY);
+  // A client can never supply the trusted-gateway secret; only this Worker
+  // sets it, below, for the actions that require trusted context.
+  headers.delete(TRUSTED_SECRET_HEADER);
+  let body = ['GET', 'HEAD'].includes(request.method) ? undefined : request.body;
+  const fnName = functionName(url.pathname);
+  if (request.method === 'POST' && TRUSTED_FUNCTIONS.has(fnName)) {
+    let parsed;
+    try { parsed = JSON.parse(await request.text()); }
+    catch { return error(request, 400, 'Invalid JSON body'); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return error(request, 400, 'Invalid JSON body');
+    }
+    delete parsed.__trusted;
+    delete parsed.trusted;
+    if (requiresTrustedSecret(fnName, parsed)) {
+      // Fail closed: without the configured secret the Edge Function could
+      // not distinguish gateway-injected geo from a spoofed direct call.
+      if (!env.FREEUPPER_TRUSTED_GEO_SECRET) {
+        return error(request, 503, 'Trusted gateway unavailable');
+      }
+      parsed.__trusted = buildTrustedContext(request);
+      headers.set(TRUSTED_SECRET_HEADER, env.FREEUPPER_TRUSTED_GEO_SECRET);
+    }
+    body = JSON.stringify(parsed);
+    headers.set('Content-Type', 'application/json');
+  }
   // Never forward cookies, spoofed client IPs or caller-selected upstream hosts.
   if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
     if (url.pathname !== '/realtime/v1/websocket') return error(request, 400, 'Upgrade not allowed');
@@ -109,8 +164,8 @@ export async function handle(request, env, upstreamFetch = fetch) {
   }
   try {
     const response = await upstreamFetch(target.href, { method: request.method, headers,
-      body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
-      redirect: 'manual', duplex: 'half' });
+      body, redirect: 'manual',
+      ...(body && typeof body !== 'string' ? { duplex: 'half' } : {}) });
     // Returning the original upgrade preserves Cloudflare's streaming WebSocket
     // proxy; do not accept/terminate it or buffer Realtime messages here.
     if (response.status === 101) return response;
