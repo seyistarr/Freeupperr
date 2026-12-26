@@ -201,7 +201,7 @@ export async function registerE2EERecoveryAuthority({ accessToken, deviceId, bac
   const ecdh = await trustedPrivateKey(deviceId);
   if (!signing) throw new Error('Trusted device signing identity is unavailable');
   const { challenge } = await request(accessToken, { action:'challenge',
-    operation:'bind-signing', deviceId, recoveryAuthorityRegistration:true });
+    operation:'recovery-authority-register', deviceId });
   const proof = await createDeviceProofOfPossession({ privateKey:ecdh, challenge });
   proof.signingProof = await createDeviceSigningProof({ privateKey:signing.privateKey,
     publicKeyJwk:signing.publicKeyJwk, challenge });
