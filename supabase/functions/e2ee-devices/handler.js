@@ -153,15 +153,15 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
           candidateJwk:body.publicKeyJwk,candidateSigningJwk:body.signingPublicKeyJwk});
         return json(200,{challenge},cors);
       }
-      if(op==="bind-signing") {
-        if(!publicJwk(body.signingPublicKeyJwk))return json(400,{error:"Invalid signing public key"},cors);
+      if(op==="bind-signing"||op==="recovery-authority-register") {
+        if(op==="bind-signing"&&!publicJwk(body.signingPublicKeyJwk))return json(400,{error:"Invalid signing public key"},cors);
         const {data:legacy,error}=await db.from("e2ee_devices")
           .select("public_key_jwk,fingerprint,signing_public_key_jwk,status")
           .eq("account_id",accountId).eq("device_id",deviceId).eq("status","trusted").maybeSingle();
-        if(error||!legacy||legacy.signing_public_key_jwk)
+        if(error||!legacy||!legacy.signing_public_key_jwk)
           return json(409,{error:"Device is not eligible for one-time signing binding"},cors);
-        const challenge=await makeChallenge(db,{accountId,action:"bind-signing",deviceId,
-          candidateJwk:legacy.public_key_jwk,candidateSigningJwk:body.signingPublicKeyJwk});
+        const challenge=await makeChallenge(db,{accountId,action:op,deviceId,
+          candidateJwk:legacy.public_key_jwk,candidateSigningJwk:op==="bind-signing"?body.signingPublicKeyJwk:legacy.signing_public_key_jwk});
         return json(200,{challenge},cors);
       }
       if(["approve","revoke","rotate"].includes(op)) {
@@ -215,7 +215,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(409,{error:"Challenge unavailable"},cors);
       const first=rows[0];
       const validShape=rows.length===1
-        ? ["register","approve","revoke","bind-signing"].includes(first.action)
+        ? ["register","approve","revoke","bind-signing","recovery-authority-register"].includes(first.action)
         : rows.length===2&&first.action==="rotate-old"&&rows[1].action==="rotate-new"&&
           rows[0].device_id===rows[1].device_id&&
           rows[0].target_device_id===null&&rows[1].target_device_id===null;
@@ -252,6 +252,21 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         if(error)return json(409,{error:"Device registration rejected"},cors);
         return json(200,{status:data},cors);
       }
+      if(row.action==="recovery-authority-register") {
+        const {publicKeyJwk,backupId,keyVersion,fingerprint:recoveryFingerprint}=body;
+        if(!UUID.test(backupId||"")||!Number.isSafeInteger(keyVersion)||keyVersion<1||
+           !publicJwk(publicKeyJwk)||!FP.test(recoveryFingerprint||"")||
+           await fingerprint(publicKeyJwk)!==recoveryFingerprint)
+          return json(400,{error:"Invalid recovery authority"},cors);
+        const {data,error}=await db.rpc("e2ee_register_recovery_authority",{
+          p_account_id:accountId,p_actor_device_id:row.device_id,
+          p_actor_signing_fingerprint:row.candidate_signing_fingerprint,
+          p_backup_id:backupId,p_key_version:keyVersion,
+          p_public_key_jwk:publicKeyJwk,p_fingerprint:recoveryFingerprint
+        });
+        if(error||data!==true)return json(409,{error:"Recovery authority registration rejected"},cors);
+        return json(200,{registered:true},cors);
+      }
       if(row.action==="bind-signing") {
         const {data,error}=await db.rpc("e2ee_bind_device_signing_key",{p_account_id:accountId,
           p_device_id:row.device_id,p_ecdh_fingerprint:row.candidate_fingerprint,
@@ -280,33 +295,6 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         return json(200,{status:"rotated",keyVersion:data},cors);
       }
       return json(400,{error:"Challenge operation mismatch"},cors);
-    }
-    if(body.action==="recovery-authority-register") {
-      const {deviceId,backupId,keyVersion,publicKeyJwk,fingerprint:recoveryFingerprint,actorProof}=body;
-      if(!DEVICE.test(deviceId||"")||!UUID.test(backupId||"")||
-         !Number.isSafeInteger(keyVersion)||keyVersion<1||!publicJwk(publicKeyJwk)||
-         !FP.test(recoveryFingerprint||"")||!actorProof||typeof actorProof!=="object")
-        return json(400,{error:"Invalid recovery authority registration"},cors);
-      const {data:actor,error:actorError}=await db.from("e2ee_devices")
-        .select("signing_public_key_jwk,signing_fingerprint,status")
-        .eq("account_id",accountId).eq("device_id",deviceId).eq("status","trusted").maybeSingle();
-      if(actorError||!actor?.signing_public_key_jwk||!actor.signing_fingerprint)
-        return json(403,{error:"Trusted device required"},cors);
-      const challenge=actorProof.challenge;
-      if(!challenge||challenge.accountId!==accountId||challenge.deviceId!==deviceId||
-         challenge.operation!=="recovery-authority-register"||
-         !await verifyDeviceSigningProof({publicKeyJwk:actor.signing_public_key_jwk,
-           challenge,proof:actorProof.proof}))
-        return json(403,{error:"Recovery authority registration proof rejected"},cors);
-      const actualFp=await fingerprint(publicKeyJwk);
-      if(actualFp!==recoveryFingerprint)return json(400,{error:"Recovery authority fingerprint mismatch"},cors);
-      const {data,error}=await db.rpc("e2ee_register_recovery_authority",{
-        p_account_id:accountId,p_actor_device_id:deviceId,
-        p_actor_signing_fingerprint:actor.signing_fingerprint,p_backup_id:backupId,
-        p_key_version:keyVersion,p_public_key_jwk:publicKeyJwk,p_fingerprint:recoveryFingerprint
-      });
-      if(error||data!==true)return json(409,{error:"Recovery authority registration rejected"},cors);
-      return json(200,{registered:true},cors);
     }
     if(body.action==="recovery-challenge") {
       const {deviceId,backupId,ecdhPublicKeyJwk,ecdhFingerprint,signingPublicKeyJwk,signingFingerprint}=body;
