@@ -262,7 +262,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         if(error)return json(409,{error:"Device registration rejected"},cors);
         return json(200,{status:data},cors);
       }
-      if(row.action==="bind-signing"&&body.recoveryAuthorityRegistration===true) {
+      if(row.action==="recovery-authority-register") {
         const {publicKeyJwk,backupId,keyVersion,fingerprint:recoveryFingerprint}=body;
         if(!UUID.test(backupId||"")||!Number.isSafeInteger(keyVersion)||keyVersion<1||
            !publicJwk(publicKeyJwk)||!FP.test(recoveryFingerprint||"")||
