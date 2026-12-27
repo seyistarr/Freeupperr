@@ -6,7 +6,7 @@
  * independently wrapped AES-256-GCM content key. This module does not decide
  * whether a conversation is a private 1:1; callers must fail closed.
  */
-import { fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v12';
+import { fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v13';
 
 const VERSION = 1;
 const encoder = new TextEncoder();

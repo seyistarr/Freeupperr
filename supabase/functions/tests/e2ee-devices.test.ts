@@ -108,18 +108,24 @@ function harness(users: Record<string, any>) {
       if (name === "e2ee_store_auto_backup") {
         if (args.p_envelope.snapshotVersion === 99)
           return { data: null, error: new Error("auto_backup_stale: snapshot version is not newer") };
+        if (args.p_envelope.snapshotVersion === 98)
+          return { data: null, error: new Error("auto_backup_empty: empty snapshot") };
         state.tables.e2ee_auto_backup_snapshots.push({
           account_id: args.p_account_id, backup_id: args.p_backup_id,
           key_version: args.p_key_version,
           snapshot_version: args.p_envelope.snapshotVersion,
           writer_device_id: args.p_envelope.writerDeviceId,
-          envelope: args.p_envelope, created_at: new Date().toISOString() });
+          envelope: args.p_envelope, message_key_count: args.p_message_key_count,
+          group_key_count: args.p_group_key_count,
+          created_at: new Date().toISOString() });
         if (args.p_flip_pointer) {
           state.tables.e2ee_auto_backup_current = [{
             account_id: args.p_account_id, backup_id: args.p_backup_id,
             key_version: args.p_key_version,
             snapshot_version: args.p_envelope.snapshotVersion,
             writer_device_id: args.p_envelope.writerDeviceId,
+            message_key_count: args.p_message_key_count,
+            group_key_count: args.p_group_key_count,
             updated_at: new Date().toISOString() }];
         }
         return { data: true, error: null };
@@ -355,13 +361,15 @@ Deno.test("auto-backup actions accept only opaque envelopes and gate trust write
   const envelope = (overrides: any = {}) => ({
     format: "freeupper-e2ee-backup", version: 2, accountId: ACCOUNT_A, backupId,
     keyVersion: 1, snapshotVersion: 1, writerDeviceId: DEVICE_A,
+    messageKeyCount: 2, groupKeyCount: 1,
     kdf: "PBKDF2-HMAC-SHA-256", kdfIterations: 600000, cipher: "AES-256-GCM",
     salt: "A".repeat(43), nonce: "B".repeat(16), ciphertext: "opaque-ciphertext",
     ...overrides
   });
   const put = (tok: string, env: any) => h.handler(h.request(tok, {
     action: "auto-backup-put", backupId, keyVersion: 1, envelope: env,
-    checksum: "a".repeat(64), flipPointer: true
+    checksum: "a".repeat(64), flipPointer: true,
+    messageKeyCount: env.messageKeyCount, groupKeyCount: env.groupKeyCount
   }));
   // Recent-auth gate: a stale session cannot write a backup.
   equal((await put(stale, envelope())).status, 401);
@@ -379,6 +387,10 @@ Deno.test("auto-backup actions accept only opaque envelopes and gate trust write
   const stalePut = await put(accessToken, envelope({ snapshotVersion: 99 }));
   equal(stalePut.status, 409);
   equal((await json(stalePut)).code, "auto_backup_stale");
+  const emptyPut = await put(accessToken, envelope({
+    snapshotVersion: 98, messageKeyCount: 0, groupKeyCount: 0 }));
+  equal(emptyPut.status, 409);
+  equal((await json(emptyPut)).code, "auto_backup_empty");
   // Status + get expose only envelope metadata/ciphertext for the owner.
   const status = await json(await h.handler(h.request(accessToken, { action: "auto-backup-status" })));
   equal(status.hasBackup, true);
@@ -386,6 +398,8 @@ Deno.test("auto-backup actions accept only opaque envelopes and gate trust write
   const got = await json(await h.handler(h.request(accessToken, { action: "auto-backup-get" })));
   equal(got.current.envelope.ciphertext, "opaque-ciphertext");
   equal(got.previous, null);
+  equal(got.versions.length, 1);
+  equal(status.messageKeyCount, 2);
   // Restore attempts are counted server-side; the code is never sent.
   const attempt = await json(await h.handler(h.request(accessToken, { action: "recovery-restore-attempt" })));
   equal(attempt.allowed, true);

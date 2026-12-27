@@ -11,8 +11,8 @@ import {
   restoreAutoEncryptedBackupWithCode, getAutoEncryptedBackupStatus,
   runAutoEncryptedBackup, scheduleAutoEncryptedBackup,
   invalidatePrivateTextDirectory
-} from './chat-private-text-client.js?v=e2ee-default-v12';
-import { encryptPrivateFile, decryptPrivateFile } from './chat-private-file-crypto.js?v=e2ee-default-v12';
+} from './chat-private-text-client.js?v=e2ee-default-v13';
+import { encryptPrivateFile, decryptPrivateFile } from './chat-private-file-crypto.js?v=e2ee-default-v13';
 
 const api = {
   encrypt: encryptPrivateChatText,

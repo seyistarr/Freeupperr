@@ -344,7 +344,7 @@ test('bridge exposes typed content and file crypto passthrough', async () => {
     new URL('../chat-private-text-bridge.js', import.meta.url), 'utf8');
   assert.match(bridge, /encryptContent: encryptPrivateChatContent/);
   assert.match(bridge,
-    /import \{ encryptPrivateFile, decryptPrivateFile \} from '\.\/chat-private-file-crypto\.js\?v=e2ee-default-v12'/);
+    /import \{ encryptPrivateFile, decryptPrivateFile \} from '\.\/chat-private-file-crypto\.js\?v=e2ee-default-v13'/);
   assert.match(bridge, /encryptFile: encryptPrivateFile/);
   assert.match(bridge, /decryptFile: decryptPrivateFile/);
 });

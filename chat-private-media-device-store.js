@@ -555,7 +555,7 @@ export async function registerDeviceIdentity({
 
 async function validatedSigningIdentity({ privateKey, publicKeyJwk, fingerprint, keyVersion }) {
   assertSigningKey(privateKey);
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v12');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v13');
   if (await fingerprintSigningPublicKey(publicKeyJwk) !== fingerprint)
     throw new Error('Stored signing-key fingerprint mismatch');
   return { privateKey, publicKeyJwk, fingerprint, keyVersion: keyVersion || 1 };
@@ -613,7 +613,7 @@ export async function ensureDeviceSigningIdentity(deviceId, indexedDBImpl) {
   }
   if (resolved.partialLegacy)
     throw new Error('Stored signing identity is invalid; refusing replacement');
-  const { generateDeviceSigningKeyPair } = await import('./chat-private-device-signing.js?v=e2ee-default-v12');
+  const { generateDeviceSigningKeyPair } = await import('./chat-private-device-signing.js?v=e2ee-default-v13');
   const pair = await generateDeviceSigningKeyPair();
   return transact(indexedDBImpl, 'Unable to save signing identity', (store, api) => {
     api.getAll(store, [deviceId, signingRecordId(deviceId), ecdhPointerId(deviceId)],
@@ -671,7 +671,7 @@ export async function replaceDeviceSigningIdentity(deviceId, identity, indexedDB
       !identity.privateKey.usages?.includes('sign') || !identity.publicKeyJwk ||
       !/^[a-f0-9]{64}$/.test(identity.fingerprint || ''))
     throw new TypeError('Invalid replacement signing key');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v12');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v13');
   if (await fingerprintSigningPublicKey(identity.publicKeyJwk) !== identity.fingerprint)
     throw new Error('Replacement signing-key fingerprint mismatch');
   const { sourceRecordId } = options || {};
@@ -719,7 +719,7 @@ export async function loadTemporaryDeviceSigningIdentity(deviceId, indexedDBImpl
       !record.privateKey.usages?.includes('sign') || !record.publicKeyJwk ||
       !/^[a-f0-9]{64}$/.test(record.fingerprint || ''))
     throw new Error('Temporary signing identity is invalid');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v12');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v13');
   if (await fingerprintSigningPublicKey(record.publicKeyJwk) !== record.fingerprint)
     throw new Error('Temporary signing-key fingerprint mismatch');
   return { privateKey: record.privateKey, publicKeyJwk: record.publicKeyJwk,

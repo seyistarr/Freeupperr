@@ -1,10 +1,10 @@
-import { generateDeviceKeyPair } from './chat-private-media-crypto.js?v=e2ee-default-v12';
-import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey, checkDeviceKeyRotationStorage } from './chat-private-media-device-store.js?v=e2ee-default-v12';
-import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v12';
+import { generateDeviceKeyPair } from './chat-private-media-crypto.js?v=e2ee-default-v13';
+import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey, checkDeviceKeyRotationStorage } from './chat-private-media-device-store.js?v=e2ee-default-v13';
+import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v13';
 import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDeviceSigningIdentity,
-  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v12';
-import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v12';
-import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v12';
+  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v13';
+import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v13';
+import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v13';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -296,15 +296,19 @@ function assertAutoBackupEnvelope(envelope, backupId, keyVersion) {
       typeof envelope.ciphertext !== 'string' || !/^[A-Za-z0-9_-]+$/.test(envelope.ciphertext))
     throw new TypeError('Invalid automatic encrypted backup');
 }
-export async function storeAutoE2EEBackup({ accessToken, backupId, keyVersion, envelope, checksum, flipPointer = true }) {
+export async function storeAutoE2EEBackup({ accessToken, backupId, keyVersion, envelope, checksum, flipPointer = true, messageKeyCount, groupKeyCount }) {
   assertSession(accessToken);
   if (typeof backupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(backupId) ||
       !Number.isSafeInteger(keyVersion) || keyVersion < 1 ||
-      typeof checksum !== 'string' || !/^[a-f0-9]{64}$/.test(checksum))
+      typeof checksum !== 'string' || !/^[a-f0-9]{64}$/.test(checksum) ||
+      !Number.isSafeInteger(messageKeyCount) || messageKeyCount < 0 ||
+      !Number.isSafeInteger(groupKeyCount) || groupKeyCount < 0 ||
+      envelope?.messageKeyCount !== messageKeyCount ||
+      envelope?.groupKeyCount !== groupKeyCount)
     throw new TypeError('Invalid automatic encrypted backup');
   assertAutoBackupEnvelope(envelope, backupId, keyVersion);
   assertDeviceId(envelope.writerDeviceId);
-  return request(accessToken, { action:'auto-backup-put', backupId, keyVersion, envelope, checksum, flipPointer });
+  return request(accessToken, { action:'auto-backup-put', backupId, keyVersion, envelope, checksum, flipPointer, messageKeyCount, groupKeyCount });
 }
 export async function fetchAutoE2EEBackup({ accessToken }) {
   assertSession(accessToken);

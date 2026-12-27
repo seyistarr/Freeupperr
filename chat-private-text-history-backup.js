@@ -7,15 +7,15 @@ import {
   encodeE2EERecoveryBundle, encryptE2EERecoveryBundle,
   decryptE2EERecoveryBundle, decodeE2EERecoveryBundle,
   encryptAutoBackupBundle, decryptAutoBackupBundle
-} from './chat-private-recovery-crypto.js?v=e2ee-default-v12';
+} from './chat-private-recovery-crypto.js?v=e2ee-default-v13';
 import {
   encodeGroupEpochKeyRecords, decodeGroupEpochKeyRecords,
   friendlyAutoBackupStorageError
-} from './chat-private-auto-backup.js?v=e2ee-default-v12';
+} from './chat-private-auto-backup.js?v=e2ee-default-v13';
 import {
   exportPrivateTextHistoryKey, decryptPrivateTextWithRecoveredHistoryKey
-} from './chat-private-text-recovery.js?v=e2ee-default-v12';
-import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v12';
+} from './chat-private-text-recovery.js?v=e2ee-default-v13';
+import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v13';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -74,7 +74,8 @@ function resolveSenderSigningKey(devices, row, payload) {
  */
 export async function collectPrivateTextHistoryRecords({
   accountId, rows, trustedDevicesByConversation, localDeviceId, localPrivateKey,
-  skipUndecryptable = false, historyWrapsByMessageId = null
+  skipUndecryptable = false, historyWrapsByMessageId = null,
+  restoredHistoryKeysByMessageId = null
 }) {
   if (!Array.isArray(rows) || !Array.isArray(trustedDevicesByConversation) ||
       typeof localDeviceId !== 'string' || !localPrivateKey) {
@@ -125,6 +126,17 @@ export async function collectPrivateTextHistoryRecords({
         });
         return { context, historyKey };
       } catch (error) {
+        // A restored device cannot unwrap envelopes addressed to the old
+        // device, but it holds the restored content keys locally. Merge
+        // them so its next snapshot reproduces the restored baseline
+        // instead of shrinking/emptying the backup.
+        const restoredKey = restoredHistoryKeysByMessageId?.get?.(context.messageId);
+        if (restoredKey?.purpose === 'private-text-history-content-key' &&
+            restoredKey.conversationId === context.conversationId &&
+            restoredKey.messageId === context.messageId &&
+            restoredKey.senderId === context.senderId &&
+            typeof restoredKey.contentKey === 'string')
+          return { context, historyKey: restoredKey };
         if (!skipUndecryptable) throw error;
         return null;
       }
@@ -214,13 +226,14 @@ export async function createAutoEncryptedBackupSnapshot({
   backupKey, salt, kdfIterations, rows, trustedDevicesByConversation,
   localDeviceId, localPrivateKey, recoveryAuthorityPrivateKey,
   groupEpochKeys = [], identity = null, truncated = false, omittedCount = 0,
-  historyWrapsByMessageId = null
+  historyWrapsByMessageId = null, restoredHistoryKeysByMessageId = null
 }) {
   assertBackupContext({ accountId, backupId, keyVersion });
   assertAuthorityRecord(recoveryAuthorityPrivateKey);
   const { records, skippedCount } = await collectPrivateTextHistoryRecords({
     accountId, rows: rows || [], trustedDevicesByConversation,
-    localDeviceId, localPrivateKey, skipUndecryptable: true, historyWrapsByMessageId
+    localDeviceId, localPrivateKey, skipUndecryptable: true, historyWrapsByMessageId,
+    restoredHistoryKeysByMessageId
   });
   const groupRecords = encodeGroupEpochKeyRecords(groupEpochKeys);
   const bundle = encodeE2EERecoveryBundle({
@@ -240,7 +253,8 @@ export async function createAutoEncryptedBackupSnapshot({
   });
   const envelope = await encryptAutoBackupBundle({
     key: backupKey, bundle, salt, iterations: kdfIterations,
-    context: { accountId, backupId, keyVersion, snapshotVersion, writerDeviceId }
+    context: { accountId, backupId, keyVersion, snapshotVersion, writerDeviceId,
+      messageKeyCount: records.length, groupKeyCount: groupRecords.length }
   });
   return Object.freeze({
     envelope, messageCount: records.length,
@@ -277,6 +291,11 @@ export async function restoreAutoEncryptedBackup({
     throw new Error('Encrypted backup has an invalid schema or account binding');
   assertAuthorityRecord(bundle.recoveryAuthorityPrivateKey);
   const groupEpochKeys = decodeGroupEpochKeyRecords(bundle.groupEpochKeys);
+  if ((encryptedBackup.messageKeyCount !== undefined &&
+       encryptedBackup.messageKeyCount !== bundle.records.length) ||
+      (encryptedBackup.groupKeyCount !== undefined &&
+       encryptedBackup.groupKeyCount !== groupEpochKeys.length))
+    throw new Error('Encrypted backup key counts do not match its contents');
   const restored = [];
   const seen = new Set();
   let droppedCount = 0;

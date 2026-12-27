@@ -171,6 +171,14 @@ must be currently trusted devices (revoked/pending writers are
 rejected in the RPC); last-writer-wins by monotonic snapshot version,
 stale writers get a typed 409 and retry once above the current
 version, and a stale generation stops until the new code is entered.
+Key counts are AAD-bound envelope metadata: an empty snapshot can
+never replace a non-empty (or legacy unknown-count) recovery point,
+enforced in the client, handler and both store/flip RPCs; retention
+pins the latest non-empty version. A device that has not restored the
+existing backup cannot snapshot or regenerate over it, restored
+message keys merge into collection so a restored device reproduces
+its baseline, and restore unions every decryptable retained version
+so an empty newer snapshot cannot shadow older keys.
 
 ### Trust state machine (no silent trust)
 
@@ -209,7 +217,7 @@ version, and a stale generation stops until the new code is entered.
 1. Apply the migration (`20261227190000_auto_encrypted_backup.sql`).
 2. Deploy `e2ee-devices` (new auto-backup actions; old clients ignore
    them, new clients fail closed on restore attempts until it lands).
-3. Ship the frontend (cache `e2ee-default-v12` / SW55).
+3. Ship the frontend (cache `e2ee-default-v13` / SW56).
 4. Live-verify per the production integration proof plan in the PR:
    setup → send → snapshot version increments; reinstall/new browser →
    wrong code rejected, correct code restores text/media/group;

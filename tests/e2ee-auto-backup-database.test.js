@@ -14,9 +14,10 @@ const fp = n => String(n).repeat(64);
 const device = n => 'device_identifier_' + String(n).padStart(8, '0');
 
 const envelope = ({ accountId = account, backupId = backup, keyVersion = 1,
-  snapshotVersion = 1, writer = device(1), ciphertext = 'opaque-ciphertext-' + snapshotVersion } = {}) => ({
+  snapshotVersion = 1, writer = device(1), messageKeyCount = 2, groupKeyCount = 1,
+  ciphertext = 'opaque-ciphertext-' + snapshotVersion } = {}) => ({
   format: 'freeupper-e2ee-backup', version: 2, accountId, backupId, keyVersion,
-  snapshotVersion, writerDeviceId: writer,
+  snapshotVersion, writerDeviceId: writer, messageKeyCount, groupKeyCount,
   kdf: 'PBKDF2-HMAC-SHA-256', kdfIterations: 600000, cipher: 'AES-256-GCM',
   salt: 'A'.repeat(43), nonce: 'B'.repeat(16), ciphertext
 });
@@ -36,6 +37,7 @@ async function setup() {
   await db.exec(read('20261226070000_e2ee_recovery_authorized_transition.sql'));
   await db.exec(read('20261226220000_e2ee_whatsapp_style_trust.sql'));
   await db.exec(read('20261227190000_auto_encrypted_backup.sql'));
+  await db.exec(read('20261227200000_auto_backup_empty_guard.sql'));
   await db.query('SELECT e2ee_register_device_bound($1,$2,$3,$4,$5,$6,$7)',
     [account, device(1), jwk(1), fp(1), jwk(2), fp(2), 'trusted']);
   return db;
@@ -43,9 +45,9 @@ async function setup() {
 async function store(db, env, { flip = true, sum = checksum(env), accountId = account } = {}) {
   const serialized = JSON.stringify(env);
   return db.query(
-    'SELECT public.e2ee_store_auto_backup($1,$2,$3,$4::jsonb,$5,$6,$7) AS stored',
+    'SELECT public.e2ee_store_auto_backup($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9) AS stored',
     [accountId, env.backupId, env.keyVersion, serialized,
-      Buffer.byteLength(serialized), sum, flip]);
+      Buffer.byteLength(serialized), sum, flip, env.messageKeyCount, env.groupKeyCount]);
 }
 const pointer = async db => (await db.query(
   'SELECT backup_id,key_version,snapshot_version,writer_device_id FROM e2ee_auto_backup_current WHERE account_id=$1',
@@ -196,5 +198,43 @@ test('trust reset destroys automatic backup material so the old code dies', asyn
       [account])).rows;
     assert.equal(devices[0].status, 'revoked');
     assert.equal(devices[1].status, 'trusted');
+  } finally { await db.close(); }
+});
+
+test('empty snapshot never replaces non-empty recovery point', async () => {
+  const db = await setup();
+  try {
+    await store(db, envelope({ snapshotVersion: 1, messageKeyCount: 4, groupKeyCount: 0 }),
+      { flip: false });
+    await db.query('SELECT public.e2ee_flip_auto_backup_pointer($1,$2,1)', [account, backup]);
+    // Reinstalled-device empty snapshot: store+flip rejected, pointer kept.
+    await assert.rejects(store(db, envelope({
+      snapshotVersion: 2, messageKeyCount: 0, groupKeyCount: 0 })),
+      /auto_backup_empty/);
+    assert.equal((await pointer(db)).snapshot_version, 1);
+    assert.deepEqual((await snapshots(db)).map(r => r.snapshot_version), [1]);
+    // Empty pending generation cannot flip over it either (regenerate path).
+    await assert.rejects(store(db, envelope({
+      backupId: backup2, keyVersion: 2, snapshotVersion: 1,
+      messageKeyCount: 0, groupKeyCount: 0 }), { flip: false }),
+      /auto_backup_empty/);
+    assert.equal((await pointer(db)).backup_id, backup);
+    // Non-empty newer snapshot still works and is retained through
+    // later versions; counts land on pointer.
+    await store(db, envelope({ snapshotVersion: 2, messageKeyCount: 5, groupKeyCount: 1 }));
+    await store(db, envelope({ snapshotVersion: 3, messageKeyCount: 6, groupKeyCount: 1 }));
+    await store(db, envelope({ snapshotVersion: 4, messageKeyCount: 7, groupKeyCount: 1 }));
+    await store(db, envelope({ snapshotVersion: 5, messageKeyCount: 8, groupKeyCount: 1 }));
+    const current = (await db.query(
+      'SELECT snapshot_version,message_key_count,group_key_count FROM e2ee_auto_backup_current WHERE account_id=$1',
+      [account])).rows[0];
+    assert.equal(current.snapshot_version, 5);
+    assert.equal(current.message_key_count, 8);
+    // Count mismatch between envelope and parameters is rejected.
+    const lying = envelope({ snapshotVersion: 6, messageKeyCount: 3, groupKeyCount: 0 });
+    await assert.rejects(db.query(
+      'SELECT public.e2ee_store_auto_backup($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9)',
+      [account, backup, 1, JSON.stringify(lying), Buffer.byteLength(JSON.stringify(lying)),
+        checksum(lying), true, 0, 0]));
   } finally { await db.close(); }
 });

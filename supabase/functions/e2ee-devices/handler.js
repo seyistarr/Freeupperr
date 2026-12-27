@@ -568,7 +568,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const backupId=body.backupId, keyVersion=body.keyVersion;
       if(typeof backupId!=="string"||!UUID.test(backupId)||
          !Number.isSafeInteger(keyVersion)||keyVersion<1||keyVersion>2147483647||
-         Object.keys(envelope).length!==13||
+         Object.keys(envelope).length!==15||
          envelope.format!=="freeupper-e2ee-backup"||envelope.version!==2||
          envelope.accountId!==accountId||envelope.backupId!==backupId||
          envelope.keyVersion!==keyVersion||
@@ -582,7 +582,11 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
          typeof envelope.nonce!=="string"||!/^[A-Za-z0-9_-]{16}$/.test(envelope.nonce)||
          typeof envelope.ciphertext!=="string"||!/^[A-Za-z0-9_-]+$/.test(envelope.ciphertext)||
          typeof body.checksum!=="string"||!/^[a-f0-9]{64}$/.test(body.checksum)||
-         typeof body.flipPointer!=="boolean")
+         typeof body.flipPointer!=="boolean"||
+         !Number.isSafeInteger(body.messageKeyCount)||body.messageKeyCount<0||
+         !Number.isSafeInteger(body.groupKeyCount)||body.groupKeyCount<0||
+         envelope.messageKeyCount!==body.messageKeyCount||
+         envelope.groupKeyCount!==body.groupKeyCount)
         return json(400,{error:"Invalid automatic encrypted backup"},cors);
       const serialized=JSON.stringify(envelope);
       if(enc.encode(serialized).byteLength>6_000_000)
@@ -590,10 +594,14 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const {data,error}=await db.rpc("e2ee_store_auto_backup",{
         p_account_id:accountId,p_backup_id:backupId,p_key_version:keyVersion,
         p_envelope:envelope,p_envelope_bytes:enc.encode(serialized).byteLength,
-        p_checksum:body.checksum,p_flip_pointer:body.flipPointer
+        p_checksum:body.checksum,p_flip_pointer:body.flipPointer,
+        p_message_key_count:body.messageKeyCount,
+        p_group_key_count:body.groupKeyCount
       });
       if(error||data!==true) {
         const message=String(error?.message||"");
+        if(/auto_backup_empty/.test(message))
+          return json(409,{error:"Empty snapshot cannot replace the existing encrypted backup",code:"auto_backup_empty"},cors);
         if(/auto_backup_stale/.test(message))
           return json(409,{error:"A newer encrypted backup already exists",code:"auto_backup_stale"},cors);
         if(/checksum/.test(message))
@@ -614,13 +622,16 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const {data,error}=await db.rpc("e2ee_flip_auto_backup_pointer",{
         p_account_id:accountId,p_backup_id:backupId,p_snapshot_version:snapshotVersion
       });
-      if(error||data!==true)
+      if(error||data!==true) {
+        if(/auto_backup_empty/.test(String(error?.message||"")))
+          return json(409,{error:"Empty snapshot cannot replace the existing encrypted backup",code:"auto_backup_empty"},cors);
         return json(409,{error:"Automatic encrypted backup pointer could not be updated"},cors);
+      }
       return json(200,{flipped:true,backupId,snapshotVersion},cors);
     }
     if(body.action==="auto-backup-get"||body.action==="auto-backup-status") {
       const {data:pointer,error:pointerError}=await db.from("e2ee_auto_backup_current")
-        .select("backup_id,key_version,snapshot_version,writer_device_id,updated_at")
+        .select("backup_id,key_version,snapshot_version,writer_device_id,updated_at,message_key_count,group_key_count")
         .eq("account_id",accountId).maybeSingle();
       if(pointerError)return json(503,{error:"Encrypted backup unavailable"},cors);
       const {data:authority}=await db.from("e2ee_recovery_authorities")
@@ -637,6 +648,8 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
           keyVersion:pointer?.key_version||null,
           snapshotVersion:pointer?.snapshot_version||null,
           writerDeviceId:pointer?.writer_device_id||null,
+          messageKeyCount:pointer?.message_key_count??null,
+          groupKeyCount:pointer?.group_key_count??null,
           updatedAt:pointer?.updated_at||null,
           pendingGeneration:!!(latest&&pointer&&latest.backup_id!==pointer.backup_id),
           authority:authority?{backupId:authority.backup_id,
@@ -658,7 +671,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
           writerDeviceId:pending.writer_device_id,
           envelope:pending.envelope,updatedAt:pending.created_at}},cors);
       }
-      const snapshotSelect="backup_id,key_version,snapshot_version,writer_device_id,envelope,created_at";
+      const snapshotSelect="backup_id,key_version,snapshot_version,writer_device_id,envelope,created_at,message_key_count,group_key_count";
       const {data:current,error:currentError}=await db.from("e2ee_auto_backup_snapshots")
         .select(snapshotSelect).eq("account_id",accountId)
         .eq("backup_id",pointer.backup_id)
@@ -673,12 +686,19 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const {data:latest}=await db.from("e2ee_auto_backup_snapshots")
         .select(snapshotSelect).eq("account_id",accountId)
         .order("created_at",{ascending:false}).limit(1).maybeSingle();
+      const {data:versionRows}=await db.from("e2ee_auto_backup_snapshots")
+        .select(snapshotSelect).eq("account_id",accountId)
+        .eq("backup_id",pointer.backup_id)
+        .order("snapshot_version",{ascending:false}).limit(3);
       const shape=row=>row?{backupId:row.backup_id,keyVersion:row.key_version,
         snapshotVersion:row.snapshot_version,writerDeviceId:row.writer_device_id,
-        envelope:row.envelope,updatedAt:row.created_at}:null;
+        envelope:row.envelope,updatedAt:row.created_at,
+        messageKeyCount:row.message_key_count??null,
+        groupKeyCount:row.group_key_count??null}:null;
       const pending=latest&&(latest.backup_id!==pointer.backup_id||
         latest.snapshot_version>pointer.snapshot_version)?shape(latest):null;
-      return json(200,{current:shape(current),previous:shape(previous),pending},cors);
+      return json(200,{current:shape(current),previous:shape(previous),
+        versions:(versionRows||[]).map(shape),pending},cors);
     }
     if(body.action==="auto-backup-retire-old") {
       const gate=await requireTrustMutation();if(gate)return gate;
