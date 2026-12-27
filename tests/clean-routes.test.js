@@ -111,7 +111,11 @@ test('service worker excludes private APIs, public previews and unknown content 
   await worker.request('/profile');
   await worker.request('/global.js', 'cors');
   assert.deepEqual(worker.writes, []);
-  assert.doesNotMatch(workerSource, /skipWaiting\(|clients\.claim\(/);
+  // Smart Updates: activation is user-tapped only — skipWaiting lives solely
+  // in the FU_SKIP_WAITING message handler, never in install.
+  assert.equal((workerSource.match(/skipWaiting\(/g) || []).length, 1);
+  assert.ok(workerSource.indexOf('FU_SKIP_WAITING') < workerSource.indexOf('skipWaiting('));
+  assert.doesNotMatch(workerSource.slice(workerSource.indexOf("'install'"), workerSource.indexOf("'activate'")), /skipWaiting/);
 });
 
 test('manifest retains app identity and uses clean start and shortcut URLs', async () => {
@@ -127,18 +131,23 @@ test('PWA setup updates an existing Firebase registration without replacing its 
   const setup = source.slice(source.indexOf('// Register once'), source.indexOf('// ============================================================'));
   for (const existing of [true, false]) {
     const calls = [];
-    const window = { isSecureContext: true };
+    const window = { isSecureContext: true, addEventListener() {}, localStorage: { getItem: () => null, setItem() {} } };
     window.top = window;
-    runInNewContext(setup, { window, document: { readyState: 'complete' }, console,
+    const registration = { waiting: null, installing: null, addEventListener() {}, update: async () => calls.push('update-firebase') };
+    runInNewContext(setup, { window, console, setTimeout, clearTimeout,
+      document: { readyState: 'complete', visibilityState: 'visible', addEventListener() {}, getElementById: () => null },
       navigator: { serviceWorker: {
-        getRegistration: async () => existing ? { update: async () => calls.push('update-firebase') } : null,
-        register: async (url, options) => calls.push({ url, options: { ...options } })
+        controller: null, addEventListener() {},
+        getRegistration: async () => existing ? registration : null,
+        register: async (url, options) => { calls.push({ url, options: { ...options } }); return registration; }
       } }
     });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.length, 1);
-    if (existing) assert.equal(calls[0], 'update-firebase');
-    else assert.equal(JSON.stringify(calls[0]), JSON.stringify({ url: '/firebase-messaging-sw.js', options: { scope: '/', updateViaCache: 'none' } }));
+    if (existing) assert.deepEqual(calls, ['update-firebase']);
+    else {
+      assert.equal(JSON.stringify(calls[0]), JSON.stringify({ url: '/firebase-messaging-sw.js', options: { scope: '/', updateViaCache: 'none' } }));
+      assert.equal(calls[1], 'update-firebase'); // Smart Updates checks right away
+    }
   }
   assert.match(await readFile('firebase-messaging-sw.js', 'utf8'), /importScripts\('\/service-worker\.js'\)/);
 });

@@ -12,7 +12,7 @@ test('approved authentication, identity, Chat, publishing and backend fingerprin
  assert.deepEqual(Object.keys(approved.profileSetupUpgrade.files).sort(),['auth.js','chat.html','search.html','settings.html','settings.js']);
  assert.deepEqual(Object.keys(approved.defaultE2eeUpgrade.files).sort(),['chat.html','chat.js','settings.html','settings.js']);
  assert.match(approved.chatUpgrade.files['chat.js'],/^[a-f0-9]{64}$/,'reviewed chat.js fingerprint must be a full SHA-256');
- for(const [file,expected] of Object.entries(approved.files))assert.equal(sha(await readFile(file)),approved.defaultE2eeUpgrade.files[file] || approved.profileSetupUpgrade.files[file] || approved.chatUpgrade.files[file] || expected,file);
+ for(const [file,expected] of Object.entries(approved.files))assert.equal(sha(await readFile(file)),approved.smartUpdatesUpgrade.files[file] || approved.defaultE2eeUpgrade.files[file] || approved.profileSetupUpgrade.files[file] || approved.chatUpgrade.files[file] || expected,file);
 });
 test('shared Home renderer is extracted exactly from current main',async()=>{
  const actual={};vm.runInNewContext(await readFile('post-card.js','utf8'),{window:actual});
@@ -25,10 +25,10 @@ test('shared Video uses latest main CSS and DOM; Gallery changes are a separate 
 });
 test('cache manifest preserves unrelated main pins and uses the reviewed cache upgrades',async()=>{
  const source=await readFile('service-worker.js','utf8');
- const replacements={...approved.chatUpgrade.cacheReplacements,...approved.profileSetupUpgrade.cacheReplacements,...approved.defaultE2eeUpgrade.cacheReplacements};
+ const replacements={...approved.chatUpgrade.cacheReplacements,...approved.profileSetupUpgrade.cacheReplacements,...approved.defaultE2eeUpgrade.cacheReplacements,...approved.smartUpdatesUpgrade.cacheReplacements};
  const urls=s=>Array.from(s.matchAll(/  '(\.\/[^']+)'/g),m=>m[1]);for(const url of approved.cacheUrls)assert(urls(source).includes(replacements[url] || url),url);
  assert(!urls(source).includes('./chat.js?v=clean-urls-v1'));
  assert((await readFile('chat.html','utf8')).includes('chat.js?v=e2ee-default-v13'));
- assert(source.includes(approved.defaultE2eeUpgrade.cacheName));
+ assert(source.includes(approved.smartUpdatesUpgrade.cacheName));
  for(const file of ['posts.js?v=notes-gallery-v1','foryou.js?v=author-header-v3-notes-gallery','post-card.js','inline-video.js','video-player.js','video-player.css','gallery-viewer.html'])assert(source.includes(file));
 });

@@ -6,20 +6,244 @@ window.fuCommentsCount = function(node, count) {
   node.textContent = window.FreeUpperI18n ? window.FreeUpperI18n.commentsCount(total) : total + (total === 1 ? ' comment' : ' comments');
 };
 window.fuT = window.fuT || function(key, values) { return window.FreeUpperI18n ? window.FreeUpperI18n.t(key, values) : key; };
-// Register once in the outer document. Preserve a Firebase-owned root scope,
-// and let waiting workers activate naturally so retained drafts are not lost.
+// Register once in the outer document. Preserve a Firebase-owned root scope.
+// FreeUpper Smart Updates: check for a new release on open, periodically while
+// the app is active, and when the user returns to it. A downloaded update
+// waits until the user taps Update — activation is never silent, so retained
+// drafts, the login session and encryption data stay intact. No reinstalling.
 if (window === window.top && window.isSecureContext && 'serviceWorker' in navigator) {
+  const CHECK_INTERVAL_MS = 30 * 60 * 1000;
+  const RETURN_CHECK_AFTER_MS = 5 * 60 * 1000;
+  const DISMISSED_KEY = 'freeupper_smart_update_dismissed';
+  let registration = null;
+  let waitingWorker = null;
+  let pendingVersion = '';
+  let updateReady = false;
+  let applyingUpdate = false;
+  let reloadingForUpdate = false;
+  let lastCheckAt = 0;
+  let progressSeen = 0;
+  let card = null;
+
+  const storageGet = key => { try { return window.localStorage.getItem(key); } catch (e) { return null; } };
+  const storageSet = (key, value) => { try { window.localStorage.setItem(key, value); } catch (e) { /* private mode */ } };
+
+  function workerVersion(worker) {
+    return new Promise(resolve => {
+      if (!worker || typeof MessageChannel === 'undefined') return resolve(null);
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => resolve(null), 800);
+      channel.port1.onmessage = event => { clearTimeout(timer); resolve(event.data || null); };
+      try { worker.postMessage({ type: 'FU_GET_VERSION' }, [channel.port2]); }
+      catch (e) { clearTimeout(timer); resolve(null); }
+    });
+  }
+
+  function ensureCard() {
+    if (card || !document.body) return card;
+    const style = document.createElement('style');
+    style.textContent = [
+      '#fuSmartUpdate{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:2147483000;max-width:440px;margin:0 auto;background:#fff;color:#111827;border:1px solid rgba(17,24,39,.08);border-radius:20px;box-shadow:0 18px 50px rgba(0,0,0,.28);padding:16px;font-family:Plus Jakarta Sans,-apple-system,BlinkMacSystemFont,Segoe UI,system-ui,sans-serif;transform:translateY(16px);opacity:0;pointer-events:none;transition:transform .25s ease,opacity .25s ease}',
+      '#fuSmartUpdate.show{transform:none;opacity:1;pointer-events:auto}',
+      '#fuSmartUpdate .fu-su-head{display:flex;gap:12px;align-items:center}',
+      '#fuSmartUpdate img{width:44px;height:44px;border-radius:12px;flex:none}',
+      '#fuSmartUpdate h3{margin:0;font-size:16px;font-weight:800}',
+      '#fuSmartUpdate p{margin:3px 0 0;font-size:13px;line-height:1.45;color:#6b7280}',
+      '#fuSmartUpdate .fu-su-bar{height:6px;border-radius:99px;background:rgba(17,24,39,.1);overflow:hidden;margin:14px 0 4px;display:none}',
+      '#fuSmartUpdate .fu-su-fill{height:100%;width:0;border-radius:99px;background:#7c3aed;transition:width .2s ease}',
+      '#fuSmartUpdate .fu-su-status{font-size:12px;color:#6b7280;min-height:16px}',
+      '#fuSmartUpdate .fu-su-actions{display:flex;gap:10px;margin-top:12px}',
+      '#fuSmartUpdate button{flex:1;border:0;border-radius:14px;padding:13px 14px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit}',
+      '#fuSmartUpdate .fu-su-later{background:rgba(17,24,39,.06);color:#111827}',
+      '#fuSmartUpdate .fu-su-go{background:#7c3aed;color:#fff}',
+      '#fuSmartUpdate .fu-su-go:disabled{opacity:.55;cursor:default}',
+      '@media (prefers-color-scheme:dark){#fuSmartUpdate{background:#1f2430;color:#f9fafb;border-color:rgba(255,255,255,.1)}#fuSmartUpdate p,#fuSmartUpdate .fu-su-status{color:#9ca3af}#fuSmartUpdate .fu-su-later{background:rgba(255,255,255,.09);color:#f9fafb}#fuSmartUpdate .fu-su-bar{background:rgba(255,255,255,.12)}}'
+    ].join('');
+    document.head.appendChild(style);
+    card = document.createElement('div');
+    card.id = 'fuSmartUpdate';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-live', 'polite');
+    card.setAttribute('aria-label', 'FreeUpper update available');
+    card.innerHTML =
+      '<div class="fu-su-head"><img src="/freeupper.png" alt="">' +
+      '<div><h3 id="fuSuTitle">Update available</h3>' +
+      '<p id="fuSuText">FreeUpper has an update ready. New features, improvements and bug fixes — your account and installed app stay intact.</p></div></div>' +
+      '<div class="fu-su-bar" id="fuSuBar"><div class="fu-su-fill" id="fuSuFill"></div></div>' +
+      '<div class="fu-su-status" id="fuSuStatus"></div>' +
+      '<div class="fu-su-actions"><button type="button" class="fu-su-later" id="fuSuLater">Later</button>' +
+      '<button type="button" class="fu-su-go" id="fuSuGo" disabled>Downloading…</button></div>';
+    document.body.appendChild(card);
+    card.querySelector('#fuSuLater').addEventListener('click', dismissCard);
+    card.querySelector('#fuSuGo').addEventListener('click', applyUpdate);
+    return card;
+  }
+
+  function renderCard() {
+    const el = ensureCard();
+    if (!el) return;
+    const title = el.querySelector('#fuSuTitle');
+    const go = el.querySelector('#fuSuGo');
+    title.textContent = pendingVersion ? 'FreeUpper ' + pendingVersion + ' is available' : 'Update available';
+    go.disabled = !updateReady || applyingUpdate;
+    go.textContent = applyingUpdate ? 'Updating…' : (updateReady ? 'Download and update' : 'Downloading…');
+    el.classList.add('show');
+  }
+
+  function hideCard() { if (card) card.classList.remove('show'); }
+
+  function dismissCard() {
+    if (pendingVersion) storageSet(DISMISSED_KEY, pendingVersion);
+    hideCard();
+  }
+
+  function setProgress(completed, total) {
+    const el = ensureCard();
+    if (!el || !total) return;
+    // Progress broadcasts can arrive out of order; never move backwards.
+    progressSeen = Math.max(progressSeen, completed / total);
+    const pct = Math.min(100, Math.round(progressSeen * 100));
+    el.querySelector('#fuSuBar').style.display = 'block';
+    el.querySelector('#fuSuFill').style.width = pct + '%';
+    el.querySelector('#fuSuStatus').textContent =
+      pct >= 100 ? 'Download complete — ready when you are.' : 'Downloading update… ' + pct + '%';
+  }
+
+  function hasUnsavedText() {
+    const scan = doc => {
+      try {
+        for (const field of doc.querySelectorAll('textarea,[contenteditable="true"]')) {
+          const value = field.value !== undefined ? field.value : field.textContent;
+          if (value && value.trim()) return true;
+        }
+        for (const frame of doc.querySelectorAll('iframe')) {
+          if (frame.contentDocument && scan(frame.contentDocument)) return true;
+        }
+      } catch (e) { /* cross-origin frame: nothing to protect there */ }
+      return false;
+    };
+    return scan(document);
+  }
+
+  function applyUpdate() {
+    if (!waitingWorker || !updateReady || applyingUpdate) return;
+    if (hasUnsavedText() &&
+        !window.confirm('You have unsaved text. Updating will reload FreeUpper and that text may be lost. Update anyway?')) return;
+    applyingUpdate = true;
+    renderCard();
+    try { waitingWorker.postMessage({ type: 'FU_SKIP_WAITING' }); } catch (e) { /* fall through to reload */ }
+    // iOS can occasionally drop controllerchange; one guarded reload is the
+    // fallback so the user is never stuck on the old version after tapping.
+    setTimeout(() => { if (applyingUpdate && !reloadingForUpdate) { reloadingForUpdate = true; window.location.reload(); } }, 4000);
+  }
+
+  async function noteWaitingWorker(worker, forceShow) {
+    if (!worker || !navigator.serviceWorker.controller) return; // first install is not an update
+    waitingWorker = worker;
+    updateReady = true;
+    const info = await workerVersion(worker);
+    if (info && info.version) pendingVersion = info.version;
+    setProgress(1, 1);
+    if (forceShow || !pendingVersion || storageGet(DISMISSED_KEY) !== pendingVersion) renderCard();
+  }
+
+  function watchInstallingWorker(worker) {
+    if (!worker) return;
+    if (navigator.serviceWorker.controller) { updateReady = false; renderCard(); }
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'installed') noteWaitingWorker(worker, false);
+      else if (worker.state === 'redundant' && !updateReady) {
+        hideCard();
+        if (window.showToast) window.showToast('Update download did not finish. FreeUpper will try again later.');
+      }
+    });
+  }
+
+  async function checkForUpdate(manual) {
+    if (!registration) return false;
+    lastCheckAt = Date.now();
+    try {
+      await registration.update();
+    } catch (e) {
+      if (manual && window.showToast) window.showToast('Could not check for updates. Check your connection and try again.');
+      return false;
+    }
+    if (registration.waiting) { await noteWaitingWorker(registration.waiting, !!manual); return true; }
+    if (registration.installing) { watchInstallingWorker(registration.installing); return true; }
+    if (manual && window.showToast) window.showToast('FreeUpper is up to date ✓');
+    return false;
+  }
+
+  // Settings "App Version" row + manual check, reachable from mounted frames.
+  window.FreeUpperSmartUpdates = {
+    check: () => checkForUpdate(true),
+    version: async () => {
+      const info = await workerVersion(navigator.serviceWorker.controller);
+      return info ? info.version : null;
+    }
+  };
+
+  navigator.serviceWorker.addEventListener('message', event => {
+    const data = event.data || {};
+    if (data.type !== 'FU_UPDATE_PROGRESS') return;
+    if (data.version && data.version !== pendingVersion) { pendingVersion = data.version; progressSeen = 0; }
+    if (updateReady) { setProgress(1, 1); return; }
+    if (navigator.serviceWorker.controller && storageGet(DISMISSED_KEY) !== pendingVersion) {
+      renderCard();
+      setProgress(data.completed, data.total);
+    }
+  });
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!applyingUpdate || reloadingForUpdate) return; // never reload unasked
+    reloadingForUpdate = true;
+    window.location.reload();
+  });
+
   const installWorker = async () => {
     try {
       const existing = await navigator.serviceWorker.getRegistration('/');
-      if (existing) await existing.update();
       // Chat already uses this root registration. Its script also imports the
       // offline policy, so a first chat visit does not replace an app-only worker.
-      else await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' });
+      registration = existing || await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' });
+      registration.addEventListener('updatefound', () => watchInstallingWorker(registration.installing));
+      if (registration.waiting) await noteWaitingWorker(registration.waiting, false);
+      await checkForUpdate(false);
+      if (typeof setInterval !== 'undefined') {
+        setInterval(() => { if (document.visibilityState === 'visible') checkForUpdate(false); }, CHECK_INTERVAL_MS);
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && Date.now() - lastCheckAt > RETURN_CHECK_AFTER_MS) checkForUpdate(false);
+      });
+      window.addEventListener('online', () => checkForUpdate(false));
     } catch (error) { console.warn('FreeUpper offline support unavailable', error); }
   };
   if (document.readyState === 'complete') installWorker();
   else window.addEventListener('load', installWorker, { once: true });
+}
+// Fill the Settings App Version row from the worker actually controlling the
+// page (works standalone and inside the mounted shell). Static text remains
+// the fallback when no worker answers yet.
+if (window.isSecureContext && 'serviceWorker' in navigator && typeof MessageChannel !== 'undefined') {
+  const fillVersionRow = () => {
+    const badge = document.getElementById('fuAppVersionBadge');
+    const sub = document.getElementById('fuAppVersionSub');
+    const controller = navigator.serviceWorker.controller;
+    if (!badge || !controller) return;
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => {}, 800);
+    channel.port1.onmessage = event => {
+      clearTimeout(timer);
+      if (event.data && event.data.version) {
+        badge.textContent = 'v' + event.data.version;
+        badge.removeAttribute('data-i18n');
+        if (sub) { sub.textContent = 'Up to date — tap to check for updates'; sub.removeAttribute('data-i18n'); }
+      }
+    };
+    try { controller.postMessage({ type: 'FU_GET_VERSION' }, [channel.port2]); } catch (e) { clearTimeout(timer); }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fillVersionRow);
+  else fillVersionRow();
 }
 // ============================================================
 // GLOBAL UTILITIES – THEME, TOAST, USER CACHE, AUTHOR HELPERS
