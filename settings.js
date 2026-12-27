@@ -523,7 +523,7 @@
       // with a fresh versioned import and surface the real module error
       // instead of a generic offline message.
       var timer = setTimeout(function () {
-        import('/chat-private-text-bridge.js?v=e2ee-default-v7').then(function () {
+        import('/chat-private-text-bridge.js?v=e2ee-default-v8').then(function () {
           if (window.FreeUpperPrivateText) finish(resolve, window.FreeUpperPrivateText);
           else finish(reject, new Error('Encryption module failed to initialize.'));
         }, function (error) {
@@ -550,6 +550,23 @@
     function currentUserId() {
       var user = getCurrentUser();
       return user && user.id;
+    }
+    // Never surface raw storage/clone errors (Safari IndexedDB abort text
+    // reached users verbatim); keep only known safe, actionable messages.
+    function friendlyBackupError(error, action) {
+      console.error('Encrypted backup ' + action + ' failed:', error);
+      var message = error && error.message || '';
+      if (/^No private chats/.test(message) ||
+          /^Sign in again/.test(message) ||
+          /^No encrypted private-text messages/.test(message) ||
+          /recovery kit is incorrect/i.test(message) ||
+          /Invalid FreeUpper recovery kit/i.test(message) ||
+          /^Encrypted recovery backup was not found/.test(message) ||
+          /^Encryption module failed to load/.test(message))
+        return message;
+      return action === 'restore'
+        ? 'Restore could not be completed on this device. Check the backup ID and recovery kit, then try again.'
+        : 'Backup could not be created on this device. Please try again; if it keeps happening, reopen FreeUpper and retry.';
     }
     async function fetchRecoveryConversationIds(userId) {
       var ids = [];
@@ -650,7 +667,7 @@
         };
         status.appendChild(copy);
       } catch (error) {
-        status.textContent = 'Backup failed: ' + (error && error.message || 'Unknown error');
+        status.textContent = friendlyBackupError(error, 'create');
       } finally { button.disabled = false; }
     };
     panel.querySelector('#fuRestoreE2EEBackup').onclick = async function () {
@@ -677,7 +694,7 @@
           : 'History restored and this device is now trusted for encryption (' + result.restoredMessageCount + ' historical message keys).';
         await refreshPendingDevices();
       } catch (error) {
-        status.textContent = 'Restore failed: ' + (error && error.message || 'Unknown error');
+        status.textContent = friendlyBackupError(error, 'restore');
       } finally { button.disabled = false; }
     };
     refreshPendingDevices();
