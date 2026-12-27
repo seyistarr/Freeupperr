@@ -1,10 +1,10 @@
-import { generateDeviceKeyPair } from './chat-private-media-crypto.js?v=e2ee-default-v8';
-import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js?v=e2ee-default-v8';
-import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v8';
+import { generateDeviceKeyPair } from './chat-private-media-crypto.js?v=e2ee-default-v10';
+import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey, checkDeviceKeyRotationStorage } from './chat-private-media-device-store.js?v=e2ee-default-v10';
+import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v10';
 import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDeviceSigningIdentity,
-  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v8';
-import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v8';
-import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v8';
+  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v10';
+import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v10';
+import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v10';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -371,6 +371,9 @@ export async function rotateE2EEDeviceKey({ accessToken, deviceId }) {
   const temporaryId = deviceId + '_next';
   if (temporaryId.length > 128 || (deviceId + '_sign_next').length > 128)
     throw new Error('Device ID is too long for safe dual-key rotation');
+  // Fail before any server commit if local storage cannot complete the
+  // rotation (legacy inline recovery authority with no separate record).
+  await checkDeviceKeyRotationStorage(deviceId);
   const replacement = await generateDeviceKeyPair();
   const replacementSigning = await generateDeviceSigningKeyPair();
   const newFingerprint = await fingerprintDevicePublicKey(replacement.publicKeyJwk);
@@ -398,8 +401,12 @@ export async function rotateE2EEDeviceKey({ accessToken, deviceId }) {
     verificationAttempted = true;
     const result = await request(accessToken, { action: 'verify', proofs: [oldProof, newProof] });
     try {
-      await replaceDevicePrivateKey(deviceId, replacement.privateKey);
+      // Signing first: it moves to its own record, so replacing the ECDH
+      // record afterwards never has to re-put a retrieved signing CryptoKey
+      // (Safari DataCloneError). Both replacement keys are fresh here.
       await replaceDeviceSigningIdentity(deviceId, replacementSigning);
+      await replaceDevicePrivateKey(deviceId, replacement.privateKey, undefined,
+        { publicKeyJwk: replacement.publicKeyJwk, fingerprint: newFingerprint });
       await deleteDevicePrivateKey(temporaryId);
       await deleteTemporaryDeviceSigningIdentity(deviceId);
     } catch {
@@ -432,9 +439,14 @@ export async function recoverE2EEDeviceKeyRotation({ accessToken, deviceId, expe
   if (!replacement || !replacementSigning) throw new Error('Temporary replacement key pair is unavailable');
   if (current.signing_fingerprint !== replacementSigning.fingerprint)
     throw new Error('The server signing-key fingerprint does not match the temporary replacement key; refusing recovery');
-  await replaceDevicePrivateKey(deviceId, replacement);
-  await replaceDeviceSigningIdentity(deviceId, replacementSigning);
-  await deleteDevicePrivateKey(temporaryId);
-  await deleteTemporaryDeviceSigningIdentity(deviceId);
+  // Both replacement keys were retrieved from IndexedDB, so Safari cannot
+  // re-clone them into the identity record. Promote them by plain pointer
+  // records instead; the temporary records become the active key records
+  // and must NOT be deleted.
+  await replaceDeviceSigningIdentity(deviceId, replacementSigning, undefined,
+    { sourceRecordId: deviceId + '_sign_next' });
+  await replaceDevicePrivateKey(deviceId, replacement, undefined,
+    { sourceRecordId: temporaryId, fingerprint: expectedFingerprint,
+      publicKeyJwk: current.public_key_jwk });
   return { deviceId, fingerprint: expectedFingerprint, recovered: true };
 }
