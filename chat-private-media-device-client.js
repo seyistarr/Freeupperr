@@ -224,6 +224,43 @@ export async function getGroupSignerKeys({ accessToken, conversationId, accountI
 }
 
 
+function assertHistoryWraps(wraps) {
+  if (!Array.isArray(wraps) || wraps.length < 1 || wraps.length > 500)
+    throw new TypeError('Between 1 and 500 history key wraps are required');
+  for (const wrap of wraps) {
+    if (!wrap || typeof wrap.messageId !== 'string' || !UUID.test(wrap.messageId) ||
+        typeof wrap.accountId !== 'string' || !UUID.test(wrap.accountId) ||
+        typeof wrap.deviceId !== 'string' || !DEVICE_ID.test(wrap.deviceId) ||
+        !Number.isSafeInteger(wrap.keyVersion) || wrap.keyVersion < 1 ||
+        typeof wrap.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(wrap.fingerprint) ||
+        !wrap.wrappedKey || typeof wrap.wrappedKey !== 'object')
+      throw new TypeError('Invalid history key wrap');
+  }
+}
+
+/**
+ * History-sync wraps for up to 500 messages in one 1:1 conversation.
+ * Rows are {message_id, account_id, device_id, key_version, fingerprint,
+ * wrapped_key:{ephemeralPublicKey, salt, nonce, wrappedKey}} — opaque
+ * envelopes a decrypting participant device made for current trusted
+ * devices (reinstall/new-device recovery). Participant-only server-side.
+ */
+export async function getHistoryKeyWraps({ accessToken, conversationId, messageIds }) {
+  assertSession(accessToken); assertConversationId(conversationId);
+  if (!Array.isArray(messageIds) || messageIds.length > 500 ||
+      messageIds.some(id => typeof id !== 'string' || !UUID.test(id)))
+    throw new TypeError('Up to 500 valid message IDs are required');
+  if (!messageIds.length) return { wraps: [] };
+  return request(accessToken, { action: 'history-wraps-get', conversationId, messageIds });
+}
+
+/** Store missing history wraps; existing device wraps are never overwritten. */
+export async function putHistoryKeyWraps({ accessToken, conversationId, actorDeviceId, wraps }) {
+  assertSession(accessToken); assertConversationId(conversationId);
+  assertDeviceId(actorDeviceId); assertHistoryWraps(wraps);
+  return request(accessToken, { action: 'history-wraps-put', conversationId, actorDeviceId, wraps });
+}
+
 /** Store and retrieve only recovery-kit-encrypted opaque envelopes. */
 export async function storeE2EERecoveryBackup({ accessToken, backupId, keyVersion, envelope }) {
   assertSession(accessToken);

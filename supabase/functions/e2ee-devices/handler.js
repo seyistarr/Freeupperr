@@ -54,6 +54,36 @@ function validGroupWraps(wraps) {
   }
   return true;
 }
+// One batch of 1:1 history-sync wraps: 1..500 items of
+// {messageId, accountId, deviceId, keyVersion, fingerprint,
+//  wrappedKey:{ephemeralPublicKey, salt, nonce, wrappedKey}}.
+// Same envelope shape as group wraps plus the message id; the database
+// RPC re-validates participant/trusted-device/message rules.
+function validHistoryWraps(wraps) {
+  if(!Array.isArray(wraps)||wraps.length<1||wraps.length>500)return false;
+  const seen=new Set();
+  for(const wrap of wraps) {
+    if(!wrap||typeof wrap!=="object"||Array.isArray(wrap))return false;
+    const {messageId,accountId,deviceId,keyVersion,fingerprint,wrappedKey}=wrap;
+    if(!UUID.test(messageId||"")||!UUID.test(accountId||"")||
+       !DEVICE.test(deviceId||"")||
+       !Number.isSafeInteger(keyVersion)||keyVersion<1||keyVersion>2147483647||
+       !FP.test(fingerprint||"")||
+       !wrappedKey||typeof wrappedKey!=="object"||Array.isArray(wrappedKey))
+      return false;
+    const keys=Object.keys(wrappedKey);
+    if(keys.length!==GROUP_WRAP_ENVELOPE_KEYS.length||
+       !GROUP_WRAP_ENVELOPE_KEYS.every(key=>key in wrappedKey))return false;
+    if(!publicJwk(wrappedKey.ephemeralPublicKey)||
+       ![wrappedKey.salt,wrappedKey.nonce,wrappedKey.wrappedKey].every(value=>
+         typeof value==="string"&&/^[A-Za-z0-9_-]{8,255}$/.test(value)))
+      return false;
+    const target=messageId.toLowerCase()+":"+accountId.toLowerCase()+":"+deviceId;
+    if(seen.has(target))return false;
+    seen.add(target);
+  }
+  return true;
+}
 async function fingerprint(jwk) {
   const canonical=JSON.stringify({crv:jwk.crv,kty:jwk.kty,x:jwk.x,y:jwk.y});
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(canonical))),
@@ -619,6 +649,58 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         p_actor_device:actorDeviceId,p_wraps:body.wraps});
       if(error||!data||typeof data!=="object")
         return json(409,{error:"Group key wraps could not be stored"},cors);
+      return json(200,data,cors);
+    }
+    if(body.action==="history-wraps-get"||body.action==="history-wraps-put") {
+      // 1:1 history sync (reinstall/new device). Wraps live outside the
+      // signed payload; the RPCs validate participant, actor trusted
+      // device, target trusted device and v1 message shape, and never
+      // overwrite an existing wrap. Reads need only an authenticated
+      // participant session (like the directory); writes are bounded
+      // batches from a trusted device. A block in either direction stops
+      // new wraps being created, matching the directory gate, but never
+      // stops a participant reading wraps already made for their devices.
+      const conversationId=body.conversationId;
+      if(typeof conversationId!=="string"||!UUID.test(conversationId))
+        return json(400,{error:"Invalid conversation"},cors);
+      const {data:conversation,error:conversationError}=await db.from("conversations")
+        .select("id,user1_id,user2_id,is_group,is_note")
+        .eq("id",conversationId).maybeSingle();
+      if(conversationError)
+        return json(503,{error:"History sync unavailable"},cors);
+      if(!conversation||conversation.is_group===true||conversation.is_note===true||
+         ![conversation.user1_id,conversation.user2_id].includes(accountId)||
+         !conversation.user1_id||!conversation.user2_id||
+         conversation.user1_id===conversation.user2_id)
+        return json(404,{error:"Private conversation unavailable"},cors);
+      if(body.action==="history-wraps-get") {
+        if(!Array.isArray(body.messageIds)||body.messageIds.length<1||
+           body.messageIds.length>500||
+           body.messageIds.some(id=>typeof id!=="string"||!UUID.test(id)))
+          return json(400,{error:"Invalid message list"},cors);
+        const {data,error}=await db.rpc("e2ee_history_wraps_get",{
+          p_conversation:conversationId,p_actor:accountId,
+          p_message_ids:[...new Set(body.messageIds)]});
+        if(error||!Array.isArray(data))
+          return json(503,{error:"History sync unavailable"},cors);
+        return json(200,{wraps:data},cors);
+      }
+      if(!DEVICE.test(body.actorDeviceId||"")||!validHistoryWraps(body.wraps))
+        return json(400,{error:"Invalid history key wraps"},cors);
+      const peerId=conversation.user1_id===accountId?conversation.user2_id:conversation.user1_id;
+      const [blockedByCaller,blockedByPeer]=await Promise.all([
+        db.from("blocks").select("id").eq("blocker_id",accountId).eq("blocked_id",peerId).maybeSingle(),
+        db.from("blocks").select("id").eq("blocker_id",peerId).eq("blocked_id",accountId).maybeSingle()
+      ]);
+      if(blockedByCaller.error||blockedByPeer.error)
+        return json(503,{error:"History sync unavailable"},cors);
+      if(blockedByCaller.data||blockedByPeer.data)
+        return json(403,{error:"Private conversation unavailable"},cors);
+      const {data,error}=await db.rpc("e2ee_history_wraps_put",{
+        p_conversation:conversationId,p_actor:accountId,
+        p_actor_device:body.actorDeviceId,p_wraps:body.wraps});
+      if(error||!data||typeof data!=="object")
+        return json(409,{error:"History key wraps could not be stored"},cors);
       return json(200,data,cors);
     }
     if(body.action==="conversation-devices") {

@@ -20,8 +20,8 @@ import { signPrivateTextPayload, verifyPrivateTextPayload,
   signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice, resetE2EEDeviceTrust,
   getGroupKeyState, getGroupDirectoryPage, createGroupEpochKey, putGroupKeyWraps,
-  getGroupSignerKeys } from './chat-private-media-device-client.js';
-import { reissuePrivateTextDeviceEnvelope } from './chat-private-text-recovery.js';
+  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js';
+import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js';
 import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
 import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js';
 import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js';
@@ -773,6 +773,48 @@ export async function encryptPrivateChatContent({ sb, userId, conversationId, me
   return encryptEncodedPrivatePlaintext({ sb, userId, conversationId, messageId,
     encodedPlaintext: JSON.stringify(content) });
 }
+// History-sync wrap row -> payload-style envelope. Wraps live outside the
+// signed payload (e2ee_message_key_wraps); decrypt merges them into a
+// copy for unwrapping only, signature verification always uses the
+// original payload exactly as stored.
+function historyEnvelopeFromWrap(wrap) {
+  const stored = wrap?.wrapped_key ?? wrap?.wrappedKey;
+  if (!stored || typeof stored !== 'object') return null;
+  const envelope = {
+    accountId: wrap.account_id ?? wrap.accountId,
+    deviceId: wrap.device_id ?? wrap.deviceId,
+    keyVersion: wrap.key_version ?? wrap.keyVersion,
+    fingerprint: wrap.fingerprint,
+    ephemeralPublicKey: stored.ephemeralPublicKey,
+    salt: stored.salt, nonce: stored.nonce, wrappedKey: stored.wrappedKey
+  };
+  if (!UUID.test(envelope.accountId || '') ||
+      !PRIVATE_DEVICE_ID.test(envelope.deviceId || '') ||
+      !Number.isSafeInteger(envelope.keyVersion) || envelope.keyVersion < 1 ||
+      typeof envelope.fingerprint !== 'string' ||
+      !envelope.ephemeralPublicKey || typeof envelope.salt !== 'string' ||
+      typeof envelope.nonce !== 'string' || typeof envelope.wrappedKey !== 'string')
+    return null;
+  return envelope;
+}
+async function fetchHistoryWraps(sb, userId, conversationId, messageIds) {
+  const byMessage = new Map();
+  if (!messageIds.length) return byMessage;
+  const session = await sessionFor(sb, userId);
+  for (let index = 0; index < messageIds.length; index += 500) {
+    const result = await getHistoryKeyWraps({
+      accessToken: session.access_token, conversationId,
+      messageIds: messageIds.slice(index, index + 500)
+    });
+    for (const wrap of Array.isArray(result?.wraps) ? result.wraps : []) {
+      const envelope = historyEnvelopeFromWrap(wrap);
+      if (!envelope || !UUID.test(wrap.message_id || '')) continue;
+      if (!byMessage.has(wrap.message_id)) byMessage.set(wrap.message_id, []);
+      byMessage.get(wrap.message_id).push(envelope);
+    }
+  }
+  return byMessage;
+}
 export async function decryptPrivateChatMessages({ sb, userId, conversationId, rows }) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
   // Mixed history is normal under default encryption: rows sent before the
@@ -832,6 +874,24 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
           }
         }
       } catch { /* v2 rows placeholder below; v1 and legacy rows still render */ }
+    }
+  }
+  // 1:1 history sync: rows this device has no payload envelope for may
+  // have a sync wrap another participant device made for it (reinstall /
+  // new device). Fetch those wraps once for the batch; failure just
+  // placeholders as waiting, never as plaintext.
+  let historyWraps = new Map();
+  if (!devices.isGroup) {
+    const missingIds = rows
+      .filter(row => row?.encryption_version === 1 &&
+        Array.isArray(row.encrypted_payload?.keyEnvelopes) &&
+        !row.encrypted_payload.keyEnvelopes.some(item =>
+          item.accountId === userId && item.deviceId === identity.id))
+      .map(row => row.id).filter(id => UUID.test(id || ''));
+    if (missingIds.length) {
+      try {
+        historyWraps = await fetchHistoryWraps(sb, userId, conversationId, missingIds);
+      } catch { historyWraps = new Map(); }
     }
   }
   const output = [];
@@ -921,7 +981,15 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
       let ordinaryError = null;
       if (identity) {
         try {
-          text = await decryptPrivateText(payload, context, {
+          // Merge history-sync wraps into a copy for unwrapping only;
+          // the signed payload above was verified exactly as stored.
+          const syncEnvelopes = (historyWraps.get(row.id) || []).filter(item =>
+            !payload.keyEnvelopes.some(existing =>
+              existing.accountId === item.accountId && existing.deviceId === item.deviceId));
+          const decryptPayload = syncEnvelopes.length
+            ? { ...payload, keyEnvelopes: [...payload.keyEnvelopes, ...syncEnvelopes] }
+            : payload;
+          text = await decryptPrivateText(decryptPayload, context, {
             accountId: userId, deviceId: identity.id,
             keyVersion: devices.find(item => item.account_id === userId &&
               item.device_id === identity.id)?.key_version,
@@ -947,7 +1015,17 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
       }
       output.push(decryptedPrivateRow(row, text));
     } catch {
-      output.push({ ...row, text: '', decryption_error: true });
+      // Missing envelope for this device (reinstall/new device, sync not
+      // done yet) is a waiting state, not corruption: another
+      // participant device can still wrap the content key for this one.
+      const payload = row.encrypted_payload;
+      const hasOwnEnvelope = Array.isArray(payload?.keyEnvelopes) &&
+        (payload.keyEnvelopes.some(item =>
+          item.accountId === userId && item.deviceId === identity.id) ||
+         (historyWraps.get(row.id) || []).some(item =>
+          item.accountId === userId && item.deviceId === identity.id));
+      output.push({ ...row, text: '', decryption_error: true,
+        sync_waiting: !devices.isGroup && !hasOwnEnvelope });
     }
   }
   return output;
@@ -1202,61 +1280,178 @@ export async function resetPrivateTextDeviceTrust({ sb, userId }) {
 }
 
 /**
- * Re-wrap recent own encrypted messages for peer devices that appeared after
- * the messages were sent sender-only (peer had no device yet). Bounded to the
- * latest 100 own v1 rows in the conversation, best-effort per message: a row
- * this device cannot unwrap (sent from another own device) is skipped. The
- * sender-owned row update replaces encrypted_payload with the re-signed
- * envelope set; plaintext never leaves the device.
+ * Build history-sync wraps for rows this device can already decrypt.
+ * Pure orchestration over injected rows/wraps/targets so tests can
+ * simulate a reinstall without the device store: the source device
+ * unwraps each content key (payload envelope or earlier sync wrap) and
+ * re-wraps it for every target still missing one. The signed payload is
+ * never modified. Rows that fail verification or unwrap are skipped.
  */
-export async function rewrapMissingPeerEnvelopes({ sb, userId, conversationId, peerId, limit = 100 }) {
+export async function buildHistorySyncWraps({
+  rows, existingWrapsByMessage = new Map(), targets, sourceDevice,
+  sourcePrivateKey, participantAccountIds, verifyRow = null, maxWraps = 1000
+}) {
+  const wraps = [];
+  for (const row of rows || []) {
+    if (wraps.length >= maxWraps) break;
+    try {
+      const payload = row?.encrypted_payload;
+      if (!payload || !Array.isArray(payload.keyEnvelopes)) continue;
+      assertExactPrivatePayloadKeys(payload, 1);
+      const existing = existingWrapsByMessage.get(row.id) || [];
+      const covered = new Set([
+        ...payload.keyEnvelopes.map(item => item.accountId + ':' + item.deviceId),
+        ...existing.map(item => item.accountId + ':' + item.deviceId)
+      ]);
+      const missing = (targets || []).filter(device =>
+        device?.status === 'trusted' &&
+        !covered.has(device.account_id + ':' + device.device_id));
+      if (!missing.length) continue;
+      const sourceEnvelope = payload.keyEnvelopes.find(item =>
+        item.accountId === sourceDevice.account_id &&
+        item.deviceId === sourceDevice.device_id) ||
+        existing.find(item => item.accountId === sourceDevice.account_id &&
+          item.deviceId === sourceDevice.device_id) || null;
+      if (!sourceEnvelope) continue;
+      if (verifyRow && !await verifyRow(row)) continue;
+      for (const targetDevice of missing) {
+        if (wraps.length >= maxWraps) break;
+        const envelope = await createPrivateTextHistoryWrap({
+          payload, context: contextFor(row), sourceDevice, sourcePrivateKey,
+          sourceEnvelope, targetDevice, participantAccountIds
+        });
+        wraps.push({ messageId: row.id, ...serverWrapFromEnvelope(envelope) });
+      }
+    } catch { /* best-effort per message: a later open retries */ }
+  }
+  return wraps;
+}
+
+const HISTORY_SYNC_CURSOR_KEY = 'freeupper.e2ee.history-sync.v1:';
+function historySyncCursor(userId, conversationId, deviceSet) {
+  try {
+    const raw = localStorage.getItem(
+      HISTORY_SYNC_CURSOR_KEY + userId + ':' + conversationId);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed?.devices === deviceSet &&
+        Number.isSafeInteger(parsed.offset) && parsed.offset >= 0)
+      return parsed.offset;
+  } catch { /* cursor is an optimization; rescanning recent rows is safe */ }
+  return 0;
+}
+function saveHistorySyncCursor(userId, conversationId, deviceSet, offset) {
+  try {
+    localStorage.setItem(HISTORY_SYNC_CURSOR_KEY + userId + ':' + conversationId,
+      JSON.stringify({ devices: deviceSet, offset }));
+  } catch { /* see above */ }
+}
+
+/**
+ * History sync for one 1:1 conversation: wrap content keys for every
+ * current trusted device of both participants that is missing one, for
+ * every v1 message this device can decrypt (own or peer-sent, text and
+ * media alike — file keys ride inside the content). This is what makes
+ * a reinstall or new device read old history once any decrypting device
+ * opens or sends in the conversation; the new device itself also runs
+ * this, covering messages it can already read.
+ *
+ * Bounded per call: the latest 200 rows plus one 800-row cursor page
+ * (1,000 rows scanned, at most 1,000 wraps written in 500-wrap
+ * batches), recent first. The cursor advances through older history on
+ * subsequent opens/sends and resets when the trusted-device set changes
+ * or the end is reached, so arbitrarily long history eventually syncs
+ * without one call doing unbounded work.
+ */
+export async function syncPrivateTextHistory({ sb, userId, conversationId, peerId }) {
   if (![userId, conversationId, peerId].every(value => typeof value === 'string' && UUID.test(value)) ||
-      userId === peerId || !Number.isSafeInteger(limit) || limit < 1 || limit > 500)
-    throw new TypeError('Valid rewrap identity is required');
+      userId === peerId)
+    throw new TypeError('Valid history sync identity is required');
   const identity = await localIdentity(sb, userId);
   const devices = await directoryFor(sb, userId, conversationId, { force: true });
-  const peerDevices = devices.filter(item => item.account_id === peerId && item.status === 'trusted');
-  if (!peerDevices.length) return { rewrapped: 0, peerHasDevice: false };
-  const sourceDevice = devices.find(item => item.account_id === userId &&
-    item.device_id === identity.id && item.status === 'trusted');
-  if (!sourceDevice) return { rewrapped: 0, peerHasDevice: true };
-  const { data, error } = await sb.from('messages')
-    .select('id,conversation_id,sender_id,encryption_version,encrypted_payload,created_at')
-    .eq('conversation_id', conversationId)
-    .eq('sender_id', userId)
-    .eq('encryption_version', 1)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw error;
-  let rewrapped = 0;
-  for (const row of data || []) {
-    try {
-      let payload = row.encrypted_payload;
-      if (!payload || !Array.isArray(payload.keyEnvelopes)) continue;
-      const missing = peerDevices.filter(device => !payload.keyEnvelopes.some(item =>
-        item.accountId === device.account_id && item.deviceId === device.device_id));
-      if (!missing.length) continue;
-      if (!payload.keyEnvelopes.some(item =>
-        item.accountId === userId && item.deviceId === identity.id)) continue;
-      let signature = payload.signature;
-      for (const targetDevice of missing) {
-        const result = await reissuePrivateTextDeviceEnvelope({
-          payload, context: contextFor(row), sourceDevice,
-          sourcePrivateKey: identity.privateKey, targetDevice,
-          senderSigningPrivateKey: identity.signing.privateKey,
-          participantAccountIds: [userId, peerId]
-        });
-        payload = result.payload;
-        signature = result.signature;
-      }
-      const { error: updateError } = await sb.from('messages')
-        .update({ encrypted_payload: { ...payload, senderDeviceId: identity.id, signature } })
-        .eq('id', row.id)
-        .eq('sender_id', userId);
-      if (!updateError) rewrapped++;
-    } catch { /* best-effort: a later conversation open retries */ }
+  if (devices.isGroup) return { synced: 0, rewrapped: 0, scanned: 0, peerHasDevice: true };
+  const targets = devices.filter(item => item.status === 'trusted' &&
+    (item.account_id === userId || item.account_id === peerId));
+  const peerHasDevice = targets.some(item => item.account_id === peerId);
+  const sourceDevice = targets.find(item => item.account_id === userId &&
+    item.device_id === identity.id);
+  if (!sourceDevice) return { synced: 0, rewrapped: 0, scanned: 0, peerHasDevice };
+  const deviceSet = targets.map(item => item.account_id + ':' + item.device_id)
+    .sort().join(',');
+  const offset = historySyncCursor(userId, conversationId, deviceSet);
+  const fetchPage = async (from, count) => {
+    const { data, error } = await sb.from('messages')
+      .select('id,conversation_id,sender_id,encryption_version,encrypted_payload,created_at')
+      .eq('conversation_id', conversationId)
+      .eq('encryption_version', 1)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, from + count - 1);
+    if (error) throw error;
+    return data || [];
+  };
+  const [recent, page] = await Promise.all([
+    fetchPage(0, 200),
+    offset > 0 ? fetchPage(offset, 800) : fetchPage(200, 800)
+  ]);
+  const rowsById = new Map();
+  for (const row of [...recent, ...page]) rowsById.set(row.id, row);
+  const rows = [...rowsById.values()];
+  const existingWrapsByMessage = await fetchHistoryWraps(
+    sb, userId, conversationId, rows.map(row => row.id));
+  const verifyRow = async row => {
+    const payload = row.encrypted_payload;
+    const signedPayload = {
+      version: payload.version, algorithm: payload.algorithm, nonce: payload.nonce,
+      ciphertext: payload.ciphertext, keyEnvelopes: payload.keyEnvelopes
+    };
+    const candidates = [
+      ...devices.filter(item => item.account_id === row.sender_id &&
+        item.device_id === payload.senderDeviceId && item.signing_public_key_jwk &&
+        item.signing_fingerprint && ['trusted','revoked','pending'].includes(item.status))
+        .map(item => item.signing_public_key_jwk),
+      ...(devices.historicalSigningKeys || []).filter(item =>
+        item.account_id === row.sender_id &&
+        item.device_id === payload.senderDeviceId && item.public_key_jwk)
+        .map(item => item.public_key_jwk)
+    ];
+    for (const publicKey of candidates) {
+      try {
+        if (await verifyPrivateTextPayload(
+          signedPayload, contextFor(row), payload.signature, publicKey)) return true;
+      } catch { /* try the next authenticated historical signing key */ }
+    }
+    return false;
+  };
+  const wraps = await buildHistorySyncWraps({
+    rows, existingWrapsByMessage, targets, sourceDevice,
+    sourcePrivateKey: identity.privateKey,
+    participantAccountIds: [userId, peerId], verifyRow
+  });
+  let synced = 0;
+  if (wraps.length) {
+    const session = await sessionFor(sb, userId);
+    for (let index = 0; index < wraps.length; index += 500) {
+      const result = await putHistoryKeyWraps({
+        accessToken: session.access_token, conversationId,
+        actorDeviceId: identity.id, wraps: wraps.slice(index, index + 500)
+      });
+      synced += Number.isSafeInteger(result?.inserted) ? result.inserted : 0;
+    }
   }
-  return { rewrapped, peerHasDevice: true };
+  const nextOffset = page.length >= 800 ? (offset > 0 ? offset : 200) + 800 : 0;
+  saveHistorySyncCursor(userId, conversationId, deviceSet, nextOffset);
+  return { synced, rewrapped: synced, scanned: rows.length,
+    peerHasDevice, remaining: nextOffset > 0 };
+}
+
+/**
+ * Compatibility name for the bridge/chat.js conversation-open hook. The
+ * old implementation only re-wrapped own recent messages for a peer
+ * device that appeared later; history sync covers both directions, all
+ * current devices and media payloads, in the separate wrap table.
+ */
+export async function rewrapMissingPeerEnvelopes({ sb, userId, conversationId, peerId }) {
+  return syncPrivateTextHistory({ sb, userId, conversationId, peerId });
 }
 
 /**
