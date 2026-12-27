@@ -5,8 +5,8 @@ const sha=value=>createHash('sha256').update(value).digest('hex');
 test('approved authentication, identity, Chat, publishing and backend fingerprints remain intact',async()=>{
  // Fingerprints are refreshed only for reviewed changes: private-text E2EE
  // fail-closed guards (chatUpgrade), the three-step profile setup
- // onboarding (profileSetupUpgrade) and default E2EE phases 1-2 (1:1 and
- // group text, defaultE2eeUpgrade). Gallery's original pins remain
+ // onboarding (profileSetupUpgrade) and default E2EE phases 1-3 (1:1,
+ // group text and media, defaultE2eeUpgrade). Gallery's original pins remain
  // immutable for every unrelated production surface.
  assert.deepEqual(Object.keys(approved.chatUpgrade.files).sort(),['.github/workflows/chat-ui-release-checks.yml','.github/workflows/cloudflare-tests.yml','chat.html','chat.js']);
  assert.deepEqual(Object.keys(approved.profileSetupUpgrade.files).sort(),['auth.js','chat.html','search.html','settings.html','settings.js']);
@@ -28,7 +28,7 @@ test('cache manifest preserves unrelated main pins and uses the reviewed cache u
  const replacements={...approved.chatUpgrade.cacheReplacements,...approved.profileSetupUpgrade.cacheReplacements,...approved.defaultE2eeUpgrade.cacheReplacements};
  const urls=s=>Array.from(s.matchAll(/  '(\.\/[^']+)'/g),m=>m[1]);for(const url of approved.cacheUrls)assert(urls(source).includes(replacements[url] || url),url);
  assert(!urls(source).includes('./chat.js?v=clean-urls-v1'));
- assert((await readFile('chat.html','utf8')).includes('chat.js?v=e2ee-default-v4'));
+ assert((await readFile('chat.html','utf8')).includes('chat.js?v=e2ee-default-v5'));
  assert(source.includes(approved.defaultE2eeUpgrade.cacheName));
  for(const file of ['posts.js?v=notes-gallery-v1','foryou.js?v=author-header-v3-notes-gallery','post-card.js','inline-video.js','video-player.js','video-player.css','gallery-viewer.html'])assert(source.includes(file));
 });

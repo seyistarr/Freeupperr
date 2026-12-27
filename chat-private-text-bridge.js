@@ -1,5 +1,6 @@
 import {
-  encryptPrivateChatText, decryptPrivateChatMessages,
+  encryptPrivateChatText, encryptPrivateChatContent, validatePrivateContent,
+  decryptPrivateChatMessages,
   preparePrivateTextDevice, consentPrivateChat,
   createAndStorePrivateTextHistoryBackup, fetchCompleteEncryptedPrivateTextHistory,
   restoreStoredPrivateTextHistoryBackup,
@@ -7,9 +8,18 @@ import {
   resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, distributeGroupKeys,
   invalidatePrivateTextDirectory
 } from './chat-private-text-client.js';
+import { encryptPrivateFile, decryptPrivateFile } from './chat-private-file-crypto.js';
 
 const api = {
   encrypt: encryptPrivateChatText,
+  // fu:2 typed content (media/voice/document/poll/poll_vote/view-once
+  // text): validated strictly, then encrypted as the inner plaintext.
+  encryptContent: encryptPrivateChatContent,
+  validateContent: validatePrivateContent,
+  // Per-file chunk encryption for the descriptors carried inside fu:2
+  // content; passthrough so the file-crypto signature stays authoritative.
+  encryptFile: encryptPrivateFile,
+  decryptFile: decryptPrivateFile,
   decrypt: decryptPrivateChatMessages,
   async prepare({ sb, userId }) { return preparePrivateTextDevice({ sb, userId }); },
   async consent({ sb, userId, conversationId }) {
