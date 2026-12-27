@@ -77,7 +77,7 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
   // and retain the latest author-header and legacy API checks above/below.
   assert.equal(createHash('sha256').update(behaviorBaseline).digest('hex'),contracts[name==='video.html'?'video.html_shared_sha256':name+'_sha256']);
  }
- const canonicalSource=source.replace(/^.*window\.GalleryAPI\?\.changed.*\n/gm,'');
+ const canonicalSource=source.replace(/^.*window\.GalleryAPI\?\.changed.*\n/gm,'').replace(/^.*reportEngaged\(postId, '[a-z]+'\).*\n/gm,'');
  for(const name of ['toggleRepostAPI','updateRepostComment','normalizeMedia','mapPost','incrementView'])assert(canonicalSource.includes(contracts[name]),name+' legacy contract changed');
  const f=postsFixture({enabled:false,rows:[outer()],originals:new Map([[id(100),original]])});const [p]=await f.api.loadAllPosts();assert(!('isQuote' in p));assert(!f.calls.some(c=>c.rpc==='load_quote_references'));
  const result=await f.api.toggleRepostAPI(id(200),'Existing video note');assert.equal(result.reposted,true);assert.equal(result.count,3);const call=f.calls.find(c=>c.rpc==='toggle_repost');assert.equal(call.args.p_post_id,id(200));assert.equal(call.args.p_comment,'Existing video note');
