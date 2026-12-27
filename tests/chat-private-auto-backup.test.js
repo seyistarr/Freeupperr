@@ -19,7 +19,8 @@ import {
 } from '../chat-private-text-history-backup.js';
 import {
   createAutoBackupScheduler, selectBoundedSnapshotRows,
-  saveAutoBackupLocalState, loadAutoBackupLocalState, saveAutoBackupLocalStatus
+  saveAutoBackupLocalState, loadAutoBackupLocalState, saveAutoBackupLocalStatus,
+  autoBackupSnapshotDecision, mergeRestoredAutoBackupCandidates
 } from '../chat-private-auto-backup.js';
 
 if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
@@ -409,15 +410,22 @@ test('handler auto-backup actions: opaque only, gated, stale typed, attempt coun
       if (name === 'e2ee_store_auto_backup') {
         if (args.p_envelope.snapshotVersion === 99)
           return { data: null, error: new Error('auto_backup_stale: not newer') };
+        if (args.p_envelope.snapshotVersion === 98)
+          return { data: null, error: new Error('auto_backup_empty: empty') };
         tables.e2ee_auto_backup_snapshots.push({
           account_id: args.p_account_id, backup_id: args.p_backup_id,
           key_version: args.p_key_version, snapshot_version: args.p_envelope.snapshotVersion,
           writer_device_id: args.p_envelope.writerDeviceId, envelope: args.p_envelope,
+          message_key_count: args.p_message_key_count,
+          group_key_count: args.p_group_key_count,
           created_at: new Date().toISOString() });
         if (args.p_flip_pointer) tables.e2ee_auto_backup_current = [{
           account_id: args.p_account_id, backup_id: args.p_backup_id,
           key_version: args.p_key_version, snapshot_version: args.p_envelope.snapshotVersion,
-          writer_device_id: args.p_envelope.writerDeviceId, updated_at: new Date().toISOString() }];
+          writer_device_id: args.p_envelope.writerDeviceId,
+          message_key_count: args.p_message_key_count,
+          group_key_count: args.p_group_key_count,
+          updated_at: new Date().toISOString() }];
         return { data: true, error: null };
       }
       if (name === 'e2ee_record_recovery_restore_attempt')
@@ -444,23 +452,127 @@ test('handler auto-backup actions: opaque only, gated, stale typed, attempt coun
   const envelope = (overrides = {}) => ({
     format: 'freeupper-e2ee-backup', version: 2, accountId, backupId,
     keyVersion: 1, snapshotVersion: 1, writerDeviceId: id('writer_device_1'),
+    messageKeyCount: 2, groupKeyCount: 1,
     kdf: 'PBKDF2-HMAC-SHA-256', kdfIterations: 600000, cipher: 'AES-256-GCM',
     salt: 'A'.repeat(43), nonce: 'B'.repeat(16), ciphertext: 'opaque-ciphertext',
     ...overrides
   });
   const put = env2 => handler(request({ action: 'auto-backup-put', backupId,
-    keyVersion: 1, envelope: env2, checksum: 'a'.repeat(64), flipPointer: true }));
+    keyVersion: 1, envelope: env2, checksum: 'a'.repeat(64), flipPointer: true,
+    messageKeyCount: env2.messageKeyCount, groupKeyCount: env2.groupKeyCount }));
   assert.equal((await put(envelope({ accountId: A }))).status, 400);
   assert.equal((await put(envelope({ plaintext: 'secret' }))).status, 400);
   assert.equal((await put(envelope())).status, 200);
   const stale = await put(envelope({ snapshotVersion: 99 }));
   assert.equal(stale.status, 409);
   assert.equal((await stale.json()).code, 'auto_backup_stale');
+  const empty = await put(envelope({ snapshotVersion: 98,
+    messageKeyCount: 0, groupKeyCount: 0 }));
+  assert.equal(empty.status, 409);
+  assert.equal((await empty.json()).code, 'auto_backup_empty');
   const status = await (await handler(request({ action: 'auto-backup-status' }))).json();
   assert.equal(status.hasBackup, true);
   const got = await (await handler(request({ action: 'auto-backup-get' }))).json();
   assert.equal(got.current.envelope.ciphertext, 'opaque-ciphertext');
+  assert.equal(got.versions.length, 1);
+  assert.equal(status.messageKeyCount, 2);
   const attempt = await (await handler(request({ action: 'recovery-restore-attempt' }))).json();
   assert.equal(attempt.allowed, true);
   assert.equal(JSON.stringify(rpcCalls).includes('recoveryCode'), false);
+});
+
+test('proof sequence: enable, own-sent, wipe, empty attempt blocked, restore keys', async () => {
+  // Enable on the original device, then send own messages: collection
+  // must include own-sent readable rows (sender envelope).
+  const me = await device(A, id('proof_sender_1'));
+  const peer = await device(B, id('proof_peer_1'));
+  const signing = await generatePrivateTextSigningKeyPair();
+  const row1 = await signedRow({ sender: me, recipient: peer, conversationId: C,
+    signing, messageId: '55555555-5555-4555-8555-555555555557',
+    plaintext: 'own sent proof one' });
+  const row2 = await signedRow({ sender: me, recipient: peer, conversationId: C,
+    signing, messageId: '55555555-5555-4555-8555-555555555558',
+    plaintext: 'own sent proof two' });
+  const authority = await generateRecoverableIdentityKeyPair('device-signing');
+  const { code, secret } = generateRecoveryCode();
+  const salt = generateAutoBackupSalt();
+  const backupKey = await deriveRecoveryCodeKey({ secret, salt, iterations: ITERATIONS });
+  const directory = [{ conversationId: C, devices: [me, peer] }];
+  const snapshot = await createAutoEncryptedBackupSnapshot({
+    accountId: A, backupId, keyVersion: 1, snapshotVersion: 2,
+    writerDeviceId: me.device_id, backupKey, salt, kdfIterations: ITERATIONS,
+    rows: [row1, row2], trustedDevicesByConversation: directory,
+    localDeviceId: me.device_id, localPrivateKey: me.privateKey,
+    recoveryAuthorityPrivateKey: authority.backupRecord
+  });
+  assert.equal(snapshot.messageCount, 2, 'own-sent rows must collect');
+  assert.equal(snapshot.envelope.messageKeyCount, 2);
+  assert.equal(snapshot.envelope.groupKeyCount, 0);
+
+  // Wipe + sign in on a fresh device: it cannot unwrap the old rows, so
+  // its snapshot is empty and the guard must refuse to store/flip it
+  // over the existing non-empty backup.
+  const fresh = await device(A, id('proof_fresh_1'));
+  const emptySnapshot = await createAutoEncryptedBackupSnapshot({
+    accountId: A, backupId, keyVersion: 1, snapshotVersion: 3,
+    writerDeviceId: fresh.device_id, backupKey, salt, kdfIterations: ITERATIONS,
+    rows: [row1, row2],
+    trustedDevicesByConversation: [{ conversationId: C, devices: [me, peer, fresh] }],
+    localDeviceId: fresh.device_id, localPrivateKey: fresh.privateKey,
+    recoveryAuthorityPrivateKey: authority.backupRecord
+  });
+  assert.equal(emptySnapshot.messageCount, 0);
+  assert.deepEqual(autoBackupSnapshotDecision({
+    messageCount: emptySnapshot.messageCount,
+    groupEpochCount: emptySnapshot.groupEpochCount,
+    skippedCount: emptySnapshot.skippedCount,
+    hasExistingBackup: true, baselineMessageCount: 2, baselineGroupEpochCount: 0
+  }), { store: false, reason: 'empty-snapshot' });
+  // Shrink below baseline with unreadable rows is also refused.
+  assert.equal(autoBackupSnapshotDecision({
+    messageCount: 1, groupEpochCount: 0, skippedCount: 1,
+    hasExistingBackup: true, baselineMessageCount: 2, baselineGroupEpochCount: 0
+  }).store, false);
+
+  // Restore with the code even if the empty snapshot somehow became
+  // current: retained non-empty version wins via candidate merge.
+  const authenticatedSenderKeys = [{ accountId: A,
+    fingerprint: me.signing_fingerprint,
+    publicKeyJwk: me.signing_public_key_jwk, status: 'trusted' }];
+  const decrypted = [];
+  for (const envelope of [emptySnapshot.envelope, snapshot.envelope]) {
+    decrypted.push({ candidate: { envelope },
+      restored: await restoreAutoEncryptedBackup({
+        accountId: A, recoveryCode: code, encryptedBackup: envelope,
+        authenticatedSenderKeys, allowUnauthenticatedRecords: true }) });
+  }
+  const merged = mergeRestoredAutoBackupCandidates(decrypted);
+  assert.equal(merged.candidate.envelope.snapshotVersion, 2);
+  assert.equal(merged.restored.records.length, 2);
+  const byMessage = new Map(merged.restored.records.map(r => [r.context.messageId, r]));
+  assert.equal(await decryptWithRestoredPrivateTextHistoryKey({
+    row: row1, restoredRecord: byMessage.get(row1.id), authenticatedSenderKeys
+  }), 'own sent proof one');
+
+  // After restore, the fresh device merges restored keys into its next
+  // snapshot, reproducing the baseline instead of emptying it.
+  const restoredByMessage = new Map(merged.restored.records.map(
+    r => [r.context.messageId, r.historyKey]));
+  const afterRestore = await createAutoEncryptedBackupSnapshot({
+    accountId: A, backupId, keyVersion: 1, snapshotVersion: 4,
+    writerDeviceId: fresh.device_id, backupKey, salt, kdfIterations: ITERATIONS,
+    rows: [row1, row2],
+    trustedDevicesByConversation: [{ conversationId: C, devices: [me, peer, fresh] }],
+    localDeviceId: fresh.device_id, localPrivateKey: fresh.privateKey,
+    recoveryAuthorityPrivateKey: authority.backupRecord,
+    restoredHistoryKeysByMessageId: restoredByMessage
+  });
+  assert.equal(afterRestore.messageCount, 2);
+  assert.equal(autoBackupSnapshotDecision({
+    messageCount: afterRestore.messageCount,
+    groupEpochCount: afterRestore.groupEpochCount,
+    skippedCount: afterRestore.skippedCount,
+    hasExistingBackup: true, baselineMessageCount: 2, baselineGroupEpochCount: 0
+  }).store, true);
+  secret.fill(0);
 });

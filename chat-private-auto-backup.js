@@ -161,6 +161,13 @@ export async function saveAutoBackupLocalStatus({ accountId, status, indexedDBIm
     groupEpochCount: Number.isSafeInteger(status?.groupEpochCount) ? status.groupEpochCount : null,
     truncated: status?.truncated === true,
     skippedCount: Number.isSafeInteger(status?.skippedCount) ? status.skippedCount : 0,
+    baselineBackupId: typeof status?.baselineBackupId === 'string' ? status.baselineBackupId : null,
+    baselineSnapshotVersion: Number.isSafeInteger(status?.baselineSnapshotVersion)
+      ? status.baselineSnapshotVersion : null,
+    baselineMessageCount: Number.isSafeInteger(status?.baselineMessageCount)
+      ? status.baselineMessageCount : null,
+    baselineGroupEpochCount: Number.isSafeInteger(status?.baselineGroupEpochCount)
+      ? status.baselineGroupEpochCount : null,
     updatedAt: Date.now()
   };
   await transact('readwrite', store => store.put(record),
@@ -338,4 +345,53 @@ export function decodeGroupEpochKeyRecords(records) {
       rawKey: decodeRawKey(record.rawKey)
     };
   });
+}
+
+/**
+ * Decide whether a freshly built snapshot may replace the current
+ * recovery point. An empty snapshot must never replace an existing
+ * backup, and a snapshot that shrinks below the restored baseline
+ * (rows exist here but are unreadable) must not flip either: both are
+ * the reinstall signature that destroyed history in production proof.
+ */
+export function autoBackupSnapshotDecision({
+  messageCount, groupEpochCount, skippedCount = 0,
+  hasExistingBackup = false, baselineMessageCount = null,
+  baselineGroupEpochCount = null
+} = {}) {
+  const total = (messageCount || 0) + (groupEpochCount || 0);
+  const baselineTotal = (baselineMessageCount || 0) + (baselineGroupEpochCount || 0);
+  if (total === 0 && (hasExistingBackup || baselineTotal > 0 || skippedCount > 0))
+    return { store: false, reason: 'empty-snapshot' };
+  if (baselineMessageCount !== null && messageCount < baselineMessageCount &&
+      skippedCount > 0)
+    return { store: false, reason: 'shrinks-below-baseline' };
+  return { store: true, reason: null };
+}
+
+/**
+ * Merge every decryptable retained candidate: an empty newer snapshot
+ * must never shadow keys in an older retained version.
+ */
+export function mergeRestoredAutoBackupCandidates(decrypted) {
+  if (!Array.isArray(decrypted) || !decrypted.length) return null;
+  const chosen = decrypted.find(item =>
+    item.restored.records.length + item.restored.groupEpochKeys.length > 0) ||
+    decrypted[0];
+  const recordById = new Map();
+  const groupById = new Map();
+  for (const item of decrypted) {
+    for (const record of item.restored.records)
+      recordById.set(record.context.conversationId + ':' + record.context.messageId, record);
+    for (const entry of item.restored.groupEpochKeys)
+      groupById.set(entry.conversationId + ':' + entry.epoch, entry);
+  }
+  return {
+    candidate: chosen.candidate,
+    restored: Object.freeze({
+      ...chosen.restored,
+      records: Object.freeze([...recordById.values()]),
+      groupEpochKeys: [...groupById.values()]
+    })
+  };
 }

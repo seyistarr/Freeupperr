@@ -101,7 +101,7 @@
             setTimeout(async () => {
                 if (ready()) return finish(resolve, ready());
                 try {
-                    await import('/chat-private-text-bridge.js?v=e2ee-default-v12');
+                    await import('/chat-private-text-bridge.js?v=e2ee-default-v13');
                 } catch (error) {
                     console.error('Encryption module failed to load:', error);
                     return finish(reject, new Error(

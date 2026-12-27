@@ -231,14 +231,30 @@ function assertAutoContext(context) {
       !/^[A-Za-z0-9_-]{16,128}$/.test(context.writerDeviceId))
     throw new TypeError('Invalid automatic backup snapshot context');
 }
+function assertAutoCounts(context) {
+  const hasCounts = context.messageKeyCount !== undefined ||
+    context.groupKeyCount !== undefined;
+  if (hasCounts &&
+      (!Number.isSafeInteger(context.messageKeyCount) || context.messageKeyCount < 0 ||
+       !Number.isSafeInteger(context.groupKeyCount) || context.groupKeyCount < 0))
+    throw new TypeError('Invalid automatic backup key counts');
+  return hasCounts;
+}
 function autoAad(context) {
   assertAutoContext(context);
-  return encoder.encode([
+  const parts = [
     'freeupper-e2ee-auto-backup', String(AUTO_BACKUP_VERSION),
     context.accountId.toLowerCase(), context.backupId.toLowerCase(),
     String(context.keyVersion), String(context.snapshotVersion),
     context.writerDeviceId
-  ].join('|'));
+  ];
+  // Key counts are AAD-bound envelope metadata so the server can refuse
+  // an empty snapshot replacing a non-empty recovery point without ever
+  // seeing plaintext or keys. Legacy envelopes without counts keep the
+  // original AAD and remain decryptable.
+  if (assertAutoCounts(context))
+    parts.push(String(context.messageKeyCount), String(context.groupKeyCount));
+  return encoder.encode(parts.join('|'));
 }
 
 /** Generate a recovery code. Display it once; it cannot be retrieved. */
@@ -320,6 +336,10 @@ export async function encryptAutoBackupBundle({ key, bundle, context, salt, iter
     keyVersion: context.keyVersion,
     snapshotVersion: context.snapshotVersion,
     writerDeviceId: context.writerDeviceId,
+    ...(assertAutoCounts(context) ? {
+      messageKeyCount: context.messageKeyCount,
+      groupKeyCount: context.groupKeyCount
+    } : {}),
     kdf: AUTO_BACKUP_KDF,
     kdfIterations: iterations,
     cipher: 'AES-256-GCM',
@@ -337,7 +357,10 @@ export function autoBackupEnvelopeContext(envelope) {
   const context = {
     accountId: envelope.accountId, backupId: envelope.backupId,
     keyVersion: envelope.keyVersion, snapshotVersion: envelope.snapshotVersion,
-    writerDeviceId: envelope.writerDeviceId
+    writerDeviceId: envelope.writerDeviceId,
+    ...(envelope.messageKeyCount !== undefined || envelope.groupKeyCount !== undefined
+      ? { messageKeyCount: envelope.messageKeyCount,
+          groupKeyCount: envelope.groupKeyCount } : {})
   };
   assertAutoContext(context);
   if (!Number.isSafeInteger(envelope.kdfIterations) ||

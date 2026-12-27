@@ -523,7 +523,7 @@
       // with a fresh versioned import and surface the real module error
       // instead of a generic offline message.
       var timer = setTimeout(function () {
-        import('/chat-private-text-bridge.js?v=e2ee-default-v12').then(function () {
+        import('/chat-private-text-bridge.js?v=e2ee-default-v13').then(function () {
           if (window.FreeUpperPrivateText) finish(resolve, window.FreeUpperPrivateText);
           else finish(reject, new Error('Encryption module failed to initialize.'));
         }, function (error) {

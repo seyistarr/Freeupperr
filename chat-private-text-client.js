@@ -13,25 +13,26 @@
  * device wraps are the durable source of truth and are re-unwrapped after
  * a reload.
  */
-import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v12';
+import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v13';
 import { generateGroupEpochKey, encryptGroupText, decryptGroupText,
-  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v12';
+  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v13';
 import { signPrivateTextPayload, verifyPrivateTextPayload,
-  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v12';
+  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v13';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice, resetE2EEDeviceTrust,
   getGroupKeyState, getGroupDirectoryPage, createGroupEpochKey, putGroupKeyWraps,
-  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v12';
-import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v12';
-import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v12';
-import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys, createAutoEncryptedBackupSnapshot, restoreAutoEncryptedBackup, persistRestoredGroupEpochKeys, loadRestoredGroupEpochKey } from './chat-private-text-history-backup.js?v=e2ee-default-v12';
+  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v13';
+import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v13';
+import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v13';
+import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys, createAutoEncryptedBackupSnapshot, restoreAutoEncryptedBackup, persistRestoredGroupEpochKeys, loadRestoredGroupEpochKey } from './chat-private-text-history-backup.js?v=e2ee-default-v13';
 import { generateE2EERecoveryKit, parseE2EERecoveryKit, generateRecoveryCode,
   parseRecoveryCode, isRecoveryCode, deriveRecoveryCodeKey, generateAutoBackupSalt,
-  autoBackupCiphertextChecksum, AUTO_BACKUP_KDF_ITERATIONS } from './chat-private-recovery-crypto.js?v=e2ee-default-v12';
+  autoBackupCiphertextChecksum, AUTO_BACKUP_KDF_ITERATIONS } from './chat-private-recovery-crypto.js?v=e2ee-default-v13';
 import { createAutoBackupScheduler, selectBoundedSnapshotRows,
   loadAutoBackupLocalState, saveAutoBackupLocalState, saveAutoBackupLocalStatus,
-  AUTO_BACKUP_MAX_GROUPS } from './chat-private-auto-backup.js?v=e2ee-default-v12';
-import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery, storeAutoE2EEBackup, fetchAutoE2EEBackup, fetchAutoE2EEBackupStatus, flipAutoE2EEBackupPointer, retireOldAutoE2EEBackups, recordE2EERestoreAttempt } from './chat-private-media-device-client.js?v=e2ee-default-v12';
-import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity, restoreRecoverableDeviceIdentityFromAuthority, saveE2EERecoveryAuthorityRecord } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v12';
+  autoBackupSnapshotDecision, mergeRestoredAutoBackupCandidates,
+  AUTO_BACKUP_MAX_GROUPS } from './chat-private-auto-backup.js?v=e2ee-default-v13';
+import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery, storeAutoE2EEBackup, fetchAutoE2EEBackup, fetchAutoE2EEBackupStatus, flipAutoE2EEBackupPointer, retireOldAutoE2EEBackups, recordE2EERestoreAttempt } from './chat-private-media-device-client.js?v=e2ee-default-v13';
+import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity, restoreRecoverableDeviceIdentityFromAuthority, saveE2EERecoveryAuthorityRecord } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v13';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
@@ -1747,6 +1748,19 @@ async function collectAutoBackupInputs(sb, userId, identity) {
   }
   const { directoriesForConversations, authenticatedSenderKeys } =
     await authenticatedSenderKeysFor(sb, userId, selectedConversationIds);
+  // Restored message keys merge into collection so a restored device's
+  // snapshot reproduces its baseline instead of emptying the backup.
+  const restoredHistoryKeysByMessageId = new Map();
+  for (let index = 0; index < bounded.rows.length; index += 32) {
+    await Promise.all(bounded.rows.slice(index, index + 32).map(async row => {
+      const record = await loadRestoredPrivateTextHistoryKey({
+        accountId: userId,
+        context: { conversationId: row.conversation_id, messageId: row.id,
+          senderId: row.sender_id }
+      }).catch(() => null);
+      if (record) restoredHistoryKeysByMessageId.set(row.id, record);
+    }));
+  }
   const groupEpochKeys = [];
   let groupSkippedCount = 0;
   for (const conversationId of groupIds.slice(0, AUTO_BACKUP_MAX_GROUPS)) {
@@ -1771,6 +1785,7 @@ async function collectAutoBackupInputs(sb, userId, identity) {
     omittedCount: bounded.omittedCount,
     trustedDevicesByConversation: directoriesForConversations,
     authenticatedSenderKeys, groupEpochKeys, groupSkippedCount, historyWrapsByMessageId,
+    restoredHistoryKeysByMessageId,
     conversationIds: allIds
   };
 }
@@ -1791,7 +1806,8 @@ async function buildAndVerifySnapshot(sb, userId, identity, inputs, {
       signingFingerprint: identity.signing.fingerprint
     },
     truncated: inputs.truncated, omittedCount: inputs.omittedCount,
-    historyWrapsByMessageId: inputs.historyWrapsByMessageId || null
+    historyWrapsByMessageId: inputs.historyWrapsByMessageId || null,
+    restoredHistoryKeysByMessageId: inputs.restoredHistoryKeysByMessageId || null
   });
   // Self-verify decryptability locally before upload: a snapshot this
   // device cannot decrypt must never replace the last valid recovery
@@ -1820,6 +1836,17 @@ export async function setupAutoEncryptedBackup({ sb, userId, regenerate = false 
   const session = await sessionFor(sb, userId);
   const identity = await localIdentity(sb, userId);
   const status = await fetchAutoE2EEBackupStatus({ accessToken: session.access_token });
+  if (status?.hasBackup && regenerate) {
+    // A device that has not restored the existing backup must not
+    // regenerate over it: its snapshot would be empty and retiring the
+    // old generation would destroy the only recovery point.
+    const local = await loadAutoBackupLocalState({ accountId: userId }).catch(() => null);
+    const restoredHere = local?.backupId === status.backupId &&
+      local?.writerDeviceId === identity.id &&
+      local?.status?.baselineBackupId === status.backupId;
+    if (!restoredHere)
+      throw new Error('Restore your existing encrypted backup on this device before regenerating the recovery code.');
+  }
   if (status?.hasBackup && !regenerate)
     throw new Error('Encrypted backup is already on. Regenerate the recovery code to replace it; the old code will stop working.');
   const existingBackups = await listE2EERecoveryBackups({ accessToken: session.access_token });
@@ -1846,7 +1873,8 @@ export async function setupAutoEncryptedBackup({ sb, userId, regenerate = false 
     // previous pointer + authority pair as the recovery point.
     await storeAutoE2EEBackup({
       accessToken: session.access_token, backupId, keyVersion,
-      envelope: snapshot.envelope, checksum: snapshot.checksum, flipPointer: false
+      envelope: snapshot.envelope, checksum: snapshot.checksum, flipPointer: false,
+      messageKeyCount: snapshot.messageCount, groupKeyCount: snapshot.groupEpochCount
     });
     await registerE2EERecoveryAuthority({
       accessToken: session.access_token, deviceId: identity.id, backupId, keyVersion,
@@ -1868,7 +1896,10 @@ export async function setupAutoEncryptedBackup({ sb, userId, regenerate = false 
         status: {
           snapshotVersion: 1, lastBackupAt: Date.now(), lastAttemptAt: Date.now(),
           messageCount: snapshot.messageCount, groupEpochCount: snapshot.groupEpochCount,
-          truncated: snapshot.truncated, skippedCount: snapshot.skippedCount
+          truncated: snapshot.truncated, skippedCount: snapshot.skippedCount,
+          baselineBackupId: backupId, baselineSnapshotVersion: 1,
+          baselineMessageCount: snapshot.messageCount,
+          baselineGroupEpochCount: snapshot.groupEpochCount
         }
       });
     } catch { enabledOnThisDevice = false; }
@@ -1886,8 +1917,8 @@ export async function setupAutoEncryptedBackup({ sb, userId, regenerate = false 
 
 async function fetchAutoBackupCandidates(session) {
   const result = await fetchAutoE2EEBackup({ accessToken: session.access_token });
-  const candidates = [result?.current, result?.pending, result?.previous]
-    .filter(item => item?.envelope);
+  const candidates = [result?.current, ...(result?.versions || []),
+    result?.previous, result?.pending].filter(item => item?.envelope);
   const seen = new Set();
   return candidates.filter(item => {
     const id = item.envelope.backupId + ':' + item.envelope.snapshotVersion;
@@ -1917,14 +1948,19 @@ async function decryptAutoBackupWithCode(sb, userId, recoveryCode) {
   const { authenticatedSenderKeys } =
     await authenticatedSenderKeysFor(sb, userId, [...directIds, ...groupIds]);
   let lastError = null;
+  const decrypted = [];
   for (const candidate of candidates) {
     try {
       const restored = await restoreAutoEncryptedBackup({
         accountId: userId, recoveryCode, encryptedBackup: candidate.envelope,
         authenticatedSenderKeys, allowUnauthenticatedRecords: true
       });
-      return { session, candidate, restored, authenticatedSenderKeys };
+      decrypted.push({ candidate, restored });
     } catch (error) { lastError = error; }
+  }
+  if (decrypted.length) {
+    const { candidate, restored } = mergeRestoredAutoBackupCandidates(decrypted);
+    return { session, candidate, restored, authenticatedSenderKeys };
   }
   // Same clear error for wrong code and tampered/substituted backup; no
   // trust or storage state has changed.
@@ -1959,7 +1995,15 @@ export async function enableAutoEncryptedBackupOnDevice({ sb, userId, recoveryCo
   });
   await saveAutoBackupLocalStatus({
     accountId: userId,
-    status: { snapshotVersion: candidate.envelope.snapshotVersion }
+    status: {
+      snapshotVersion: candidate.envelope.snapshotVersion,
+      messageCount: restored.records.length,
+      groupEpochCount: restored.groupEpochKeys.length,
+      baselineBackupId: candidate.envelope.backupId,
+      baselineSnapshotVersion: candidate.envelope.snapshotVersion,
+      baselineMessageCount: restored.records.length,
+      baselineGroupEpochCount: restored.groupEpochKeys.length
+    }
   });
   // Enabling on a new (auto-trusted-for-future) device also restores the
   // backed-up history/group keys locally; the code entry above is the
@@ -2006,6 +2050,23 @@ export async function runAutoEncryptedBackup({ sb, userId, reason = 'activity' }
     }).catch(() => {});
     return { enabled: true, stored: false, conflict: true };
   }
+  if (local.writerDeviceId !== identity.id) {
+    // Backup key state from a different device identity (partial wipe /
+    // surviving storage): this device has not restored, so it must not
+    // snapshot over the existing recovery point.
+    return { enabled: true, stored: false, needsRestore: true };
+  }
+  const baselineMessageCount = local.status?.baselineBackupId === local.backupId
+    ? local.status.baselineMessageCount
+    : (Number.isSafeInteger(local.status?.messageCount)
+        ? local.status.messageCount : null);
+  const baselineGroupEpochCount = local.status?.baselineBackupId === local.backupId
+    ? local.status.baselineGroupEpochCount
+    : (Number.isSafeInteger(local.status?.groupEpochCount)
+        ? local.status.groupEpochCount : null);
+  if (status?.hasBackup && status.backupId === local.backupId &&
+      baselineMessageCount === null && baselineGroupEpochCount === null)
+    return { enabled: true, stored: false, needsRestore: true };
   const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id });
   if (status?.authority?.fingerprint && authority.fingerprint !== status.authority.fingerprint)
     throw new Error('Recovery authority on this device does not match the registered backup. Enter your recovery code in Settings to resume automatic backup.');
@@ -2018,11 +2079,39 @@ export async function runAutoEncryptedBackup({ sb, userId, reason = 'activity' }
       backupKey: local.backupKey, salt: local.salt,
       kdfIterations: local.kdfIterations, authority
     });
+    const decision = autoBackupSnapshotDecision({
+      messageCount: snapshot.messageCount,
+      groupEpochCount: snapshot.groupEpochCount,
+      skippedCount: snapshot.skippedCount + inputs.groupSkippedCount,
+      hasExistingBackup: status?.hasBackup === true,
+      baselineMessageCount, baselineGroupEpochCount
+    });
+    if (!decision.store) {
+      await saveAutoBackupLocalStatus({
+        accountId: userId,
+        status: {
+          snapshotVersion: local.status?.snapshotVersion || 0,
+          lastAttemptAt: Date.now(),
+          messageCount: local.status?.messageCount ?? null,
+          groupEpochCount: local.status?.groupEpochCount ?? null,
+          baselineBackupId: local.status?.baselineBackupId || null,
+          baselineSnapshotVersion: local.status?.baselineSnapshotVersion || null,
+          baselineMessageCount, baselineGroupEpochCount,
+          lastError: 'Snapshot skipped (' + decision.reason +
+            '); keeping the previous encrypted backup.'
+        }
+      }).catch(() => {});
+      return { enabled: true, stored: false, skipped: decision.reason,
+        messageCount: snapshot.messageCount,
+        groupEpochCount: snapshot.groupEpochCount };
+    }
     try {
       await storeAutoE2EEBackup({
         accessToken: session.access_token, backupId: local.backupId,
         keyVersion: local.keyVersion, envelope: snapshot.envelope,
-        checksum: snapshot.checksum, flipPointer: true
+        checksum: snapshot.checksum, flipPointer: true,
+        messageKeyCount: snapshot.messageCount,
+        groupKeyCount: snapshot.groupEpochCount
       });
     } catch (error) {
       if (error?.code === 'auto_backup_stale' && attempt === 0) {
@@ -2040,7 +2129,10 @@ export async function runAutoEncryptedBackup({ sb, userId, reason = 'activity' }
         snapshotVersion, lastBackupAt: Date.now(), lastAttemptAt: Date.now(),
         messageCount: snapshot.messageCount, groupEpochCount: snapshot.groupEpochCount,
         truncated: snapshot.truncated,
-        skippedCount: snapshot.skippedCount + inputs.groupSkippedCount
+        skippedCount: snapshot.skippedCount + inputs.groupSkippedCount,
+        baselineBackupId: local.backupId, baselineSnapshotVersion: snapshotVersion,
+        baselineMessageCount: snapshot.messageCount,
+        baselineGroupEpochCount: snapshot.groupEpochCount
       }
     }).catch(() => {});
     return {
@@ -2182,7 +2274,11 @@ export async function restoreAutoEncryptedBackupWithCode({ sb, userId, recoveryC
         snapshotVersion: envelope.snapshotVersion,
         messageCount: restored.records.length,
         groupEpochCount: restored.groupEpochKeys.length,
-        truncated: restored.truncated
+        truncated: restored.truncated,
+        baselineBackupId: envelope.backupId,
+        baselineSnapshotVersion: envelope.snapshotVersion,
+        baselineMessageCount: restored.records.length,
+        baselineGroupEpochCount: restored.groupEpochKeys.length
       }
     });
   } catch { enabledOnThisDevice = false; }
