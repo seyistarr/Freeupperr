@@ -120,17 +120,38 @@ export async function verifyPrivateTextPayload(payload, context, signature, sign
     ...LEGACY_EPHEMERAL_ORDERS.map(order => jwk => legacyEphemeralPublicKey(jwk, order)),
     jwk => { canonicalEphemeralPublicKey(jwk); return jwk; }];
   const seen = new Set();
-  for (const form of forms) {
+  const tryForm = async form => {
     const bytes = canonicalPayload(payload, context, form);
     const key = new TextDecoder().decode(bytes);
-    if (seen.has(key)) continue;
+    if (seen.has(key)) return false;
     seen.add(key);
-    if (await subtleApi().verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, raw, bytes))
-      return true;
+    return subtleApi().verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, raw, bytes);
+  };
+  for (const form of forms) if (await tryForm(form)) return true;
+  // Safari's exportKey('jwk') member order is none of the known orderings
+  // above, so pre-canonicalization messages from Safari still failed. As a
+  // last resort try every permutation of the members present (at most 6
+  // members, 720 orders, early exit). Every form carries identical key
+  // material, so the signature still binds the exact ephemeral key; only
+  // the serialization order varies. The same order applies to every
+  // envelope, matching how one browser exported them all.
+  const members = [...new Set((payload.keyEnvelopes || [])
+    .flatMap(item => Object.keys(item?.ephemeralPublicKey || {})))];
+  if (members.length > 1 && members.length <= 6) {
+    for (const order of permutations(members)) {
+      if (await tryForm(jwk => legacyEphemeralPublicKey(jwk, order))) return true;
+    }
   }
   return false;
 }
 
+function* permutations(items) {
+  if (items.length <= 1) { yield items; return; }
+  for (let i = 0; i < items.length; i++) {
+    const rest = [...items.slice(0, i), ...items.slice(i + 1)];
+    for (const tail of permutations(rest)) yield [items[i], ...tail];
+  }
+}
 function toBase64Url(bytes) {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
