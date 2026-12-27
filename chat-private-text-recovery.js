@@ -99,8 +99,7 @@ async function wrapContentKey(rawKey, context, target) {
 /**
  * Re-issue a message content-key envelope for a newly trusted device.
  * The source must be an existing device belonging to the original sender;
- * the target must belong to a current conversation participant (the two
- * accounts of a 1:1, or the member list of a group). The
+ * the target must belong to one of the two conversation participants. The
  * signing key must be the authenticated original sender key. Caller must persist both
  * returned objects atomically; do not overwrite the message if either write
  * fails. No server-side plaintext or private key is involved.
@@ -111,7 +110,7 @@ export async function reissuePrivateTextDeviceEnvelope({
 }) {
   if (!payload || payload.version !== 1 || payload.algorithm !== 'A256GCM' ||
       !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 1 ||
-      payload.keyEnvelopes.length >= 500)
+      payload.keyEnvelopes.length >= 100)
     throw new TypeError('Invalid or full private-message envelope set');
   if (!context || !UUID.test(context.conversationId || '') ||
       !UUID.test(context.messageId || '') || !UUID.test(context.senderId || ''))
@@ -121,13 +120,12 @@ export async function reissuePrivateTextDeviceEnvelope({
   // The existing v1 signature covers the complete envelope list. Therefore
   // only the original sender can authorize a new envelope without changing
   // the signature protocol; never let a recipient device rewrite it.
-  if (!Array.isArray(participantAccountIds) || participantAccountIds.length < 2 ||
-      participantAccountIds.some(id => !UUID.test(id || '')) ||
-      new Set(participantAccountIds).size !== participantAccountIds.length ||
+  if (!Array.isArray(participantAccountIds) || participantAccountIds.length !== 2 ||
+      participantAccountIds.some(id => !UUID.test(id)) ||
       !participantAccountIds.includes(context.senderId) ||
       !participantAccountIds.includes(targetDevice.account_id) ||
       sourceDevice.account_id !== context.senderId)
-    throw new Error('Envelope recovery requires an original sender device and a device belonging to a conversation participant');
+    throw new Error('Envelope recovery requires an original sender device and a device belonging to one of the two conversation participants');
   if (payload.keyEnvelopes.some(item => item.accountId === targetDevice.account_id &&
       item.deviceId === targetDevice.device_id))
     throw new Error('The target device already has a message-key envelope');
