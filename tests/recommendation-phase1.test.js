@@ -35,10 +35,19 @@ async function setup() {
       is_hidden boolean DEFAULT false, is_deleted boolean DEFAULT false,
       created_at timestamptz NOT NULL DEFAULT now());
     CREATE TABLE public.blocks(blocker_id uuid, blocked_id uuid);
+    CREATE TABLE public.user_blocks(blocker_id uuid, blocked_id uuid);
     CREATE TABLE public.post_views(
       user_id uuid, post_id uuid, session_id text, viewed_at timestamptz NOT NULL DEFAULT now());
     CREATE TABLE public.profile_setup(user_id uuid PRIMARY KEY, date_of_birth date);
-    CREATE TABLE public.profiles(id uuid PRIMARY KEY, dob date);
+    CREATE TABLE public.profiles(id uuid PRIMARY KEY, dob date,
+      is_private boolean DEFAULT false, suspended boolean DEFAULT false,
+      hide_all_posts boolean DEFAULT false);
+    CREATE FUNCTION public.permanent_post_readable(uuid,uuid) RETURNS boolean
+      LANGUAGE sql STABLE AS $$ SELECT true $$;
+    CREATE FUNCTION public.verification_post_readable(uuid,uuid) RETURNS boolean
+      LANGUAGE sql STABLE AS $$ SELECT true $$;
+    CREATE FUNCTION public.privacy_v2_approved_edge(uuid,uuid) RETURNS boolean
+      LANGUAGE sql STABLE AS $$ SELECT false $$;
     CREATE FUNCTION public.my_age_band() RETURNS text LANGUAGE sql STABLE
       SECURITY DEFINER SET search_path = '' AS $$
       SELECT CASE WHEN dob IS NULL THEN 'unknown'
@@ -67,6 +76,9 @@ async function setup() {
       ('${post(10)}','${author}', now() - interval '10 hours');
     INSERT INTO public.posts(id,user_id,publishing_state) VALUES ('${post(9)}','${author}','draft');
     UPDATE public.posts SET source='studio' WHERE id='${post(10)}';
+    INSERT INTO public.posts(id,user_id,visibility) VALUES
+      ('${post(11)}','${author}','only_me'),
+      ('${post(12)}','${author}','followers');
     INSERT INTO public.blocks VALUES ('${viewer}','${blockedAuthor}');
     INSERT INTO public.post_views VALUES ('${viewer}','${post(2)}', now() - interval '1 day');
   `);
@@ -172,6 +184,8 @@ test('get_home_candidates: seen/hidden/block exclusion, own exception, recycling
     assert.ok(!ids.includes(post(6)), 'engaged-seen excluded from Home');
     assert.ok(!ids.includes(post(9)), 'draft excluded');
     assert.ok(!ids.includes(post(10)), 'studio source excluded from composer pool');
+    assert.ok(!ids.includes(post(11)), 'only_me never recommended to others');
+    assert.ok(!ids.includes(post(12)), 'followers post without approved edge excluded');
     const recycled = rows.find(r => r.post_id === post(7));
     assert.equal(recycled.tier, 1, 'seen >90d unengaged recycles at tier 1');
     assert.equal(rows[rows.length - 1].post_id, post(7), 'recycling tier sorts last');

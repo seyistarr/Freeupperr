@@ -86,6 +86,32 @@ ALTER TABLE public.posts
     CHECK (age_rating_source IS NULL OR age_rating_source IN ('author','classifier','moderator','default')),
   ADD COLUMN IF NOT EXISTS age_rated_at timestamptz;
 
+-- Age rating is not author-writable in Phase 1 (table-level grants +
+-- own-row UPDATE would otherwise let authors self-declare). Client roles
+-- cannot set/change age_rating*; classifier/moderator paths (service
+-- role) and the Phase 5 author-declaration RPC will own writes.
+CREATE OR REPLACE FUNCTION public.guard_post_age_rating()
+RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+  IF current_user IN ('anon', 'authenticated') THEN
+    IF TG_OP = 'INSERT' THEN
+      NEW.age_rating := 'unclassified';
+      NEW.age_rating_source := NULL;
+      NEW.age_rated_at := NULL;
+    ELSIF NEW.age_rating IS DISTINCT FROM OLD.age_rating
+       OR NEW.age_rating_source IS DISTINCT FROM OLD.age_rating_source
+       OR NEW.age_rated_at IS DISTINCT FROM OLD.age_rated_at THEN
+      RAISE EXCEPTION 'age_rating_read_only';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS posts_guard_age_rating ON public.posts;
+CREATE TRIGGER posts_guard_age_rating
+  BEFORE INSERT OR UPDATE ON public.posts
+  FOR EACH ROW EXECUTE FUNCTION public.guard_post_age_rating();
+REVOKE ALL ON FUNCTION public.guard_post_age_rating() FROM PUBLIC, anon, authenticated;
+
 -- RLS-locked, RPC-only (profile_setup pattern): no policies, no client grants.
 ALTER TABLE public.post_impressions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_seen_posts ENABLE ROW LEVEL SECURITY;
@@ -153,8 +179,8 @@ BEGIN
       SELECT 1 FROM public.posts p
       WHERE p.id = v_post
         AND p.publishing_state = 'published'
-        AND COALESCE(p.is_hidden, false) = false
-        AND COALESCE(p.is_deleted, false) = false
+        AND p.is_hidden IS FALSE
+        AND p.is_deleted IS FALSE
     ) THEN CONTINUE; END IF;
 
     INSERT INTO public.post_impressions
@@ -216,9 +242,8 @@ END $$;
 -- teen band only receives general/teen-rated posts; unknown-age keeps
 -- adult-equivalent content eligibility (D1) — contact privileges are
 -- enforced separately, never by ranking.
--- Visibility still applies when the client hydrates post bodies through
--- the existing RLS-protected select; this RPC additionally restricts to
--- published, non-hidden, non-deleted posts.
+-- Visibility gates are replicated in this RPC because SECURITY DEFINER
+-- bypasses posts RLS; hydration through the RLS select is a second check.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.get_home_candidates(
   p_limit int DEFAULT 100,
@@ -249,12 +274,35 @@ BEGIN
          CASE WHEN s.post_id IS NULL THEN 0 ELSE 1 END,
          p.created_at
   FROM public.posts p
+  JOIN public.profiles author ON author.id = p.user_id
   LEFT JOIN public.user_seen_posts s
     ON s.user_id = v_user AND s.post_id = p.id
-  WHERE p.publishing_state = 'published'
-    AND COALESCE(p.is_hidden, false) = false
-    AND COALESCE(p.is_deleted, false) = false
-    AND (p_source IS NULL OR p.source = p_source)
+  WHERE (p_source IS NULL OR p.source = p_source)
+    -- SECURITY DEFINER bypasses posts RLS, so the restrictive SELECT
+    -- policies are replicated explicitly here. Own posts keep the
+    -- policy owner exception; everyone else must pass every gate.
+    AND (
+      p.user_id = v_user
+      OR (
+        p.publishing_state = 'published'
+        AND p.is_deleted IS FALSE
+        AND p.is_hidden IS FALSE
+        AND author.suspended IS FALSE
+        AND author.hide_all_posts IS FALSE
+        AND public.permanent_post_readable(p.id, p.user_id)
+        AND public.verification_post_readable(p.id, p.user_id)
+        AND (
+          (p.visibility = 'public'
+            AND (author.is_private IS FALSE
+                 OR public.privacy_v2_approved_edge(v_user, p.user_id)))
+          OR (p.visibility = 'followers'
+            AND public.privacy_v2_approved_edge(v_user, p.user_id))
+          OR (p.visibility = 'friends'
+            AND public.privacy_v2_approved_edge(v_user, p.user_id)
+            AND public.privacy_v2_approved_edge(p.user_id, v_user))
+        )
+      )
+    )
     -- Hidden by viewer: never recommended again.
     AND NOT EXISTS (
       SELECT 1 FROM public.user_hidden_posts h
@@ -265,6 +313,11 @@ BEGIN
       SELECT 1 FROM public.blocks b
       WHERE (b.blocker_id = v_user AND b.blocked_id = p.user_id)
          OR (b.blocker_id = p.user_id AND b.blocked_id = v_user)
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM public.user_blocks ub
+      WHERE (ub.blocker_id = v_user AND ub.blocked_id = p.user_id)
+         OR (ub.blocker_id = p.user_id AND ub.blocked_id = v_user)
     )
     -- Seen exclusion with own-post exception and 90-day recycling (D8).
     AND (
