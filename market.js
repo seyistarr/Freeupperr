@@ -348,14 +348,22 @@
         document.getElementById('modalLocationText').textContent = product.location + ' • Active Today';
         document.getElementById('modalDesc').textContent = product.description || 'No description provided.';
 
-        const whatsappNumber = product.whatsapp || product.profiles?.phone || '';
-        if (whatsappNumber) {
-            const cleanNumber = whatsappNumber.replace(/\D/g, '');
+        const whatsappNumber = product.whatsapp || '';
+        const showWhatsapp = (number) => {
+        if (number) {
+            const cleanNumber = number.replace(/\D/g, '');
             const message = encodeURIComponent(`Hello ${product.seller}, I saw your listing for "${product.title}" (${product.priceFormatted}) under ${product.category} -> ${product.subcategory} on FreeUpper. Is it available?`);
             document.getElementById('whatsappBtn').href = `https://wa.me/${cleanNumber}?text=${message}`;
             document.getElementById('whatsappBtn').style.display = 'flex';
         } else {
             document.getElementById('whatsappBtn').style.display = 'none';
+        }
+        };
+        showWhatsapp(whatsappNumber);
+        if (!whatsappNumber && window.ListingsAPI?.getListingContact) {
+            window.ListingsAPI.getListingContact(id)
+                .then(contact => { if (currentProductId === id) showWhatsapp(contact?.whatsapp || contact?.phone || ''); })
+                .catch(() => {});
         }
 
         renderModalCarousel();

@@ -213,7 +213,7 @@
                 .from('market_listings')
                 .select(`
                     *,
-                    profiles:seller_id (display_name, avatar_url, verified, phone),
+                    profiles:seller_id (display_name, avatar_url, verified),
                     market_categories (name),
                     market_subcategories (name)
                 `)
@@ -223,13 +223,23 @@
             return data;
         },
 
+        // Seller phone is not bulk-readable (D10): fetch contact for one
+        // active listing via the rate-limited, block-checked RPC.
+        async getListingContact(listingId) {
+            const { data, error } = await window.sb.rpc('get_listing_contact', {
+                p_listing_id: listingId
+            });
+            if (error) throw error;
+            return (data && data[0]) || null;
+        },
+
         // ─── Get listings (filtered, paginated, search) ───
         async getListings(filters = {}) {
             let query = window.sb
                 .from('market_listings')
                 .select(`
                     *,
-                    profiles:seller_id (display_name, avatar_url, verified, phone),
+                    profiles:seller_id (display_name, avatar_url, verified),
                     market_categories (name),
                     market_subcategories (name)
                 `, { count: 'exact' });
@@ -321,7 +331,7 @@
                 .from('market_listings')
                 .select(`
                     *,
-                    profiles:seller_id (display_name, avatar_url, phone)
+                    profiles:seller_id (display_name, avatar_url)
                 `)
                 .eq('category_id', categoryId)
                 .eq('status', 'active')
@@ -408,7 +418,7 @@
                     created_at,
                     market_listings!inner (
                         *,
-                        profiles:seller_id (display_name, avatar_url, verified, phone),
+                        profiles:seller_id (display_name, avatar_url, verified),
                         market_categories (name),
                         market_subcategories (name)
                     )
@@ -448,7 +458,7 @@
                 .from('market_listings')
                 .select(`
                     *,
-                    profiles:seller_id (display_name, avatar_url, verified, phone),
+                    profiles:seller_id (display_name, avatar_url, verified),
                     market_categories (name),
                     market_subcategories (name)
                 `, { count: 'exact' })
