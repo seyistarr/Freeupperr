@@ -2579,7 +2579,12 @@
             }
 
             if (msg.decryption_error) {
-                html += `<div class="system-msg-row"><span>🔒 Encrypted message — unable to decrypt on this device</span></div>`;
+                // Render as a normal bubble aligned by sender (own right,
+                // peer left), not a centered system row, so an undecryptable
+                // message still sits on the correct side of the chat.
+                const errSent = msg.sender_id === currentUserId;
+                const errBubble = `<div class="message-bubble ${errSent ? 'sent' : 'received'}" data-msg-id="${msg.id}" data-sender-id="${msg.sender_id}"><span>🔒 Encrypted message — unable to decrypt on this device</span></div>`;
+                html += errSent ? errBubble : wrapReceivedRow(errBubble, msg);
                 return;
             }
 
