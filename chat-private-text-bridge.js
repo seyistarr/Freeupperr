@@ -4,7 +4,7 @@ import {
   createAndStorePrivateTextHistoryBackup, fetchCompleteEncryptedPrivateTextHistory,
   restoreStoredPrivateTextHistoryBackup,
   listStoredPrivateTextHistoryBackups, listPrivateTextDevices, approvePrivateTextDevice,
-  resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, rewrapMissingGroupEnvelopes,
+  resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, distributeGroupKeys,
   invalidatePrivateTextDirectory
 } from './chat-private-text-client.js';
 
@@ -41,8 +41,13 @@ const api = {
   async rewrapPeerEnvelopes({ sb, userId, conversationId, peerId }) {
     return rewrapMissingPeerEnvelopes({ sb, userId, conversationId, peerId });
   },
+  async distributeGroupKeys({ sb, userId, conversationId }) {
+    return distributeGroupKeys({ sb, userId, conversationId });
+  },
+  // Compatibility name: group epoch-key distribution replaced the old
+  // per-message envelope rewrap.
   async rewrapGroupEnvelopes({ sb, userId, conversationId }) {
-    return rewrapMissingGroupEnvelopes({ sb, userId, conversationId });
+    return distributeGroupKeys({ sb, userId, conversationId });
   },
   invalidateDirectory(conversationId) {
     return invalidatePrivateTextDirectory(conversationId);

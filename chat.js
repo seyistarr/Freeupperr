@@ -1788,7 +1788,7 @@
                     const mine = c.lastMessage.sender_id === currentUserId;
                     const prefix = mine ? 'You: ' : '';
                     const vo = (c.lastMessage.metadata && c.lastMessage.metadata.view_once) ? '🔒 ' : '';
-                    if (chatTab !== 'requests') lastMsg = prefix + vo + ((c.lastMessage.metadata && c.lastMessage.metadata.view_once_text) ? 'View once message' : c.lastMessage.encryption_version === 1 ? '🔒 Encrypted message' : (c.lastMessage.text || mediaLabel(c.lastMessage.message_type)));
+                    if (chatTab !== 'requests') lastMsg = prefix + vo + ((c.lastMessage.metadata && c.lastMessage.metadata.view_once_text) ? 'View once message' : (c.lastMessage.encryption_version === 1 || c.lastMessage.encryption_version === 2) ? '🔒 Encrypted message' : (c.lastMessage.text || mediaLabel(c.lastMessage.message_type)));
                     if (mine) {
                         const seen = (c.lastMessage.message_reads || []).some(r => r.user_id !== currentUserId);
                         readTick = seen
@@ -2136,10 +2136,10 @@
         if (selection !== activitySession || selectedConversationId !== convId) return;
         if (privateTextConversation && (conv.is_group || conv.otherUserId) &&
             typeof privateTextApi === 'function') {
-            // Best-effort: re-wrap own messages for member devices that have
-            // appeared (or members who have joined) since they were sent.
-            // Group rewrap never adds a member to pre-join history. Silent
-            // on failure.
+            // Best-effort: 1:1 re-wraps own messages for a peer device that
+            // appeared later; groups distribute epoch keys (every epoch, so
+            // new members and devices can read the full history). Silent on
+            // failure.
             void (async () => {
                 try {
                     const security = await privateTextApi();
@@ -2152,7 +2152,7 @@
                         : await security.rewrapPeerEnvelopes({
                             sb, userId: currentUserId, conversationId: convId, peerId: conv.otherUserId
                         });
-                    if (result?.rewrapped && selectedConversationId === convId)
+                    if ((result?.rewrapped || result?.distributed) && selectedConversationId === convId)
                         await loadMessages(convId);
                 } catch { /* retried on next conversation open */ }
             })();
@@ -2239,7 +2239,7 @@
             if (convId !== selectedConversationId || session !== activitySession) return;
             let loadedRows = data || [];
             if (isPrivateTextConversation(convId) &&
-                loadedRows.some(row => row.encryption_version === 1)) {
+                loadedRows.some(row => row.encryption_version === 1 || row.encryption_version === 2)) {
                 const security = await privateTextApi();
                 loadedRows = await security.decrypt({
                     sb, userId: currentUserId, conversationId: convId, rows: loadedRows
@@ -2249,9 +2249,10 @@
                 for (const row of loadedRows) {
                     if (row.sender_id !== currentUserId || row.encryption_version !== 1 ||
                         !Array.isArray(row.encrypted_payload?.keyEnvelopes)) continue;
-                    // 1:1: waiting until the peer has an envelope. Group:
-                    // waiting only while no other member has one (mirrors
-                    // the directory's peerHasDevice at send time).
+                    // V1 rows only: 1:1 waiting until the peer has an
+                    // envelope; pre-epoch group rows waiting while no other
+                    // member has one. V2 group rows carry no envelopes, so
+                    // their waiting label comes from send time instead.
                     const reachedOther = loadedConversation?.is_group
                         ? row.encrypted_payload.keyEnvelopes.some(item => item.accountId !== currentUserId)
                         : !!peerId && row.encrypted_payload.keyEnvelopes.some(item => item.accountId === peerId);
@@ -3704,7 +3705,7 @@
                 const prefix = last.sender_id === currentUserId ? 'You: ' : '';
                 const viewOnce = last.metadata && last.metadata.view_once ? '🔒 ' : '';
                 preview = prefix + viewOnce +
-                    (last.encryption_version === 1 ? '🔒 Encrypted message' :
+                    ((last.encryption_version === 1 || last.encryption_version === 2) ? '🔒 Encrypted message' :
                         (last.text || mediaLabel(last.message_type)));
             }
             const time = c.lastMessageTime
@@ -4000,7 +4001,7 @@
         messageSubscription = sb.channel('messages-chat')
             .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
                 const newMsg = payload.new;
-                const encryptedRow = newMsg.encryption_version === 1;
+                const encryptedRow = newMsg.encryption_version === 1 || newMsg.encryption_version === 2;
                 // Sound/notification providers must never receive encrypted
                 // rows before decryption; keep their metadata outside that
                 // boundary. Legacy/media rows in an encrypted chat behave as before.
@@ -4012,7 +4013,7 @@
                 if (isOpenConv) {
                     if (newMsg.sender_id !== currentUserId) clearActivityFor(newMsg.sender_id);
                     if (!messages.some(m => m.id === newMsg.id)) {
-                        if (isPrivateTextConversation(newMsg.conversation_id) && newMsg.encryption_version === 1) {
+                        if (isPrivateTextConversation(newMsg.conversation_id) && (newMsg.encryption_version === 1 || newMsg.encryption_version === 2)) {
                             void (async () => {
                                 try {
                                     const security = await privateTextApi();
@@ -4048,7 +4049,7 @@
             .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
                 const updated = payload.new;
                 if (updated.conversation_id === selectedConversationId) {
-                    if (isPrivateTextConversation(updated.conversation_id) && updated.encryption_version === 1) {
+                    if (isPrivateTextConversation(updated.conversation_id) && (updated.encryption_version === 1 || updated.encryption_version === 2)) {
                         void (async () => {
                             try {
                                 const security = await privateTextApi();
@@ -4071,7 +4072,7 @@
                             // (e.g. an envelope re-wrap) carries no plaintext.
                             const merged = { ...messages[idx], ...updated };
                             if (updated.text == null && messages[idx].text) merged.text = messages[idx].text;
-                            if (updated.encryption_version === 1 && messages[idx].decryption_error)
+                            if ((updated.encryption_version === 1 || updated.encryption_version === 2) && messages[idx].decryption_error)
                                 merged.decryption_error = true;
                             messages[idx] = merged;
                             renderMessages();

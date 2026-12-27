@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createE2EEDevicesHandler } from '../supabase/functions/e2ee-devices/handler.js';
 
-// Phase 2 group device directory: conversation-devices for a group returns
-// trusted devices + historical signing keys for all current members, with
-// participants/joined_at for the client's history boundary. Uses a fake
-// Supabase client (chainable query builder over in-memory rows).
+// Phase 2 group-key epochs: conversation-devices for a group returns only
+// the caller's own trusted devices (no device-count cap), and the
+// group-key-* actions are member-only wrappers over the database RPCs.
+// Uses a fake Supabase client (chainable query builder over in-memory
+// rows plus fake RPCs that record their arguments).
 
 const uid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const cid = n => '33333333-3333-4333-8333-' + String(n).padStart(12, '0');
@@ -24,8 +25,26 @@ function device(account, ch, status = 'trusted') {
   };
 }
 
-function fakeDb(tables) {
+function fakeDb(tables, rpcHandlers = {}, rpcCalls = []) {
   return {
+    async rpc(name, args) {
+      rpcCalls.push([name, args]);
+      if (rpcHandlers[name]) return rpcHandlers[name](args);
+      if (name === 'e2ee_group_key_state') {
+        const members = (tables.conversation_members || [])
+          .filter(row => row.conversation_id === args.p_conversation)
+          .map(row => row.user_id);
+        return { data: {
+          epoch: 1, epochs: [1], needsRotation: false,
+          memberCount: members.length,
+          peerHasDevice: (tables.e2ee_devices || []).some(row =>
+            row.status === 'trusted' && row.account_id !== args.p_account &&
+            members.includes(row.account_id)),
+          myWraps: []
+        }, error: null };
+      }
+      return { data: {}, error: null };
+    },
     from(table) {
       const filters = [];
       let columns = null;
@@ -60,9 +79,10 @@ function fakeDb(tables) {
   };
 }
 
-function handlerFor(tables, callerId) {
-  const db = fakeDb(tables);
-  return createE2EEDevicesHandler({
+function handlerFor(tables, callerId, rpcHandlers = {}) {
+  const rpcCalls = [];
+  const db = fakeDb(tables, rpcHandlers, rpcCalls);
+  const handler = createE2EEDevicesHandler({
     createClient: (endpoint, key) => key === 'anon-key'
       ? { auth: { getUser: async () => ({
           data: { user: { id: callerId, email_confirmed_at: '2026-01-01T00:00:00Z' } },
@@ -75,7 +95,21 @@ function handlerFor(tables, callerId) {
     ]),
     logger: { error() {} }
   });
+  handler.rpcCalls = rpcCalls;
+  return handler;
 }
+
+const wrapFor = (account, ch, overrides = {}) => ({
+  accountId: account,
+  deviceId: 'device_identifier_00000001',
+  keyVersion: 1,
+  fingerprint: fp(ch),
+  wrappedKey: {
+    ephemeralPublicKey: jwk('e'), salt: 's'.repeat(22),
+    nonce: 'n'.repeat(16), wrappedKey: 'w'.repeat(64)
+  },
+  ...overrides
+});
 
 async function call(handler, body) {
   const response = await handler(new Request('https://example.test/e2ee-devices', {
@@ -124,29 +158,23 @@ function groupTables() {
   };
 }
 
-test('group member gets all current members devices, participants and historical keys', async () => {
+test('group conversation-devices returns only the caller own devices', async () => {
   const handler = handlerFor(groupTables(), uid(1));
   const { status, body } = await call(handler,
     { action: 'conversation-devices', conversationId: cid(1) });
   assert.equal(status, 200, JSON.stringify(body));
-  // Own device first, then other members'; revoked and removed-member
-  // devices are not recipient devices. The block row does not gate groups.
-  assert.deepEqual(body.devices.map(row => row.account_id), [uid(1), uid(2), uid(3)]);
+  // Own trusted device only: no other members' devices, no participants
+  // list, no historical keys (those are paged/on-demand group actions).
+  // The block row between caller and uid(2) does not gate groups.
+  assert.deepEqual(body.devices.map(row => row.account_id), [uid(1)]);
+  assert.equal(body.isGroup, true);
   assert.equal(body.peerHasDevice, true);
-  assert.deepEqual(body.participants, [
-    { account_id: uid(1), joined_at: '2026-12-01T00:00:00.000Z' },
-    { account_id: uid(2), joined_at: '2026-12-02T00:00:00.000Z' },
-    { account_id: uid(3), joined_at: '2026-12-03T00:00:00.000Z' },
-    { account_id: uid(5), joined_at: '2026-12-04T00:00:00.000Z' }
-  ]);
-  assert.deepEqual(body.participantsWithoutDevice, [uid(5)]);
-  const historicalAccounts = body.historicalSigningKeys.map(row => row.account_id);
-  assert.ok(historicalAccounts.includes(uid(2)), 'revoked/rotated keys included');
-  assert.ok(!historicalAccounts.includes(uid(4)), 'removed member excluded');
-  assert.ok(body.historicalSigningKeys.some(row =>
-    row.account_id === uid(2) && row.status === 'revoked'));
-  assert.ok(body.historicalSigningKeys.some(row =>
-    row.account_id === uid(2) && row.status === 'historical'));
+  assert.equal(body.memberCount, 4);
+  assert.equal(body.participants, undefined);
+  assert.equal(body.participantsWithoutDevice, undefined);
+  assert.equal(body.historicalSigningKeys, undefined);
+  assert.deepEqual(handler.rpcCalls.map(([name]) => name),
+    ['e2ee_group_key_state']);
 });
 
 test('non-member and note get 404; member without peer devices waits', async () => {
@@ -161,7 +189,8 @@ test('non-member and note get 404; member without peer devices waits', async () 
     { action: 'conversation-devices', conversationId: cid(2) });
   assert.equal(waiting.status, 200, JSON.stringify(waiting.body));
   assert.equal(waiting.body.peerHasDevice, false);
-  assert.deepEqual(waiting.body.participantsWithoutDevice, [uid(5)]);
+  assert.equal(waiting.body.memberCount, 2);
+  assert.equal(waiting.body.isGroup, true);
   assert.deepEqual(waiting.body.devices.map(row => row.account_id), [uid(1)]);
 });
 
@@ -175,15 +204,16 @@ test('consent-conversation answers group members, 404s non-members', async () =>
     { action: 'consent-conversation', conversationId: cid(1) })).status, 404);
 });
 
-test('group over the 500-device envelope cap gets a clear 409', async () => {
+test('group with 501 trusted devices is fine: no directory cap', async () => {
   const tables = groupTables();
-  tables.e2ee_devices = Array.from({ length: 501 }, (_, index) =>
-    device(index % 2 ? uid(2) : uid(1), 'a'));
+  tables.e2ee_devices = [device(uid(1), 'a'),
+    ...Array.from({ length: 500 }, () => device(uid(2), 'b'))];
   const handler = handlerFor(tables, uid(1));
   const { status, body } = await call(handler,
     { action: 'conversation-devices', conversationId: cid(1) });
-  assert.equal(status, 409);
-  assert.match(body.error, /too many devices/);
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(body.devices.map(row => row.account_id), [uid(1)]);
+  assert.equal(body.peerHasDevice, true);
 });
 
 test('1:1 directory behaviour is unchanged, including the block gate', async () => {
@@ -199,4 +229,164 @@ test('1:1 directory behaviour is unchanged, including the block gate', async () 
   const blocked = handlerFor(groupTables(), uid(1));
   assert.equal((await call(blocked,
     { action: 'conversation-devices', conversationId: cid(4) })).status, 403);
+});
+
+const groupActionBodies = [
+  { action: 'group-key-state', conversationId: cid(1) },
+  { action: 'group-directory-page', conversationId: cid(1), offset: 0, limit: 2 },
+  { action: 'group-key-create', conversationId: cid(1), epoch: 1,
+    actorDeviceId: 'device_identifier_00000001', wraps: [wrapFor(uid(1), 'a')] },
+  { action: 'group-key-wraps-put', conversationId: cid(1), epoch: 1,
+    actorDeviceId: 'device_identifier_00000001', wraps: [wrapFor(uid(2), 'b')] },
+  { action: 'group-signer-keys', conversationId: cid(1), accountIds: [uid(2)] }
+];
+
+test('group actions are member-only: non-member, note and 1:1 get 404', async () => {
+  const removed = handlerFor(groupTables(), uid(4));
+  for (const body of groupActionBodies)
+    assert.equal((await call(removed, body)).status, 404, body.action);
+  assert.deepEqual(removed.rpcCalls, [], 'no RPC runs for a non-member');
+  const member = handlerFor(groupTables(), uid(1));
+  for (const body of groupActionBodies) {
+    assert.equal((await call(member,
+      { ...body, conversationId: cid(3) })).status, 404, body.action + ' note');
+    assert.equal((await call(member,
+      { ...body, conversationId: cid(4) })).status, 404, body.action + ' 1:1');
+    assert.equal((await call(member,
+      { ...body, conversationId: cid(99) })).status, 404, body.action + ' missing');
+  }
+  assert.deepEqual(member.rpcCalls, []);
+});
+
+test('group-key-state returns the RPC state plus isGroup', async () => {
+  const state = { epoch: 2, epochs: [1, 2], needsRotation: true,
+    memberCount: 4, peerHasDevice: true, myWraps: [{ epoch: 1 }] };
+  const handler = handlerFor(groupTables(), uid(1), {
+    e2ee_group_key_state: async () => ({ data: state, error: null })
+  });
+  const { status, body } = await call(handler,
+    { action: 'group-key-state', conversationId: cid(1) });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(body, { ...state, isGroup: true });
+  assert.deepEqual(handler.rpcCalls,
+    [['e2ee_group_key_state', { p_conversation: cid(1), p_account: uid(1) }]]);
+});
+
+test('group-directory-page passes pagination, clamps limit, rejects bad pages', async () => {
+  const pageResult = { participants: [{ account_id: uid(1), joined_at: null }],
+    devices: [], totalMembers: 5000, nextOffset: 1000 };
+  const handler = handlerFor(groupTables(), uid(1), {
+    e2ee_group_directory_page: async () => ({ data: pageResult, error: null })
+  });
+  const page = await call(handler, { action: 'group-directory-page',
+    conversationId: cid(1), offset: 500, limit: 1000 });
+  assert.equal(page.status, 200, JSON.stringify(page.body));
+  assert.deepEqual(page.body, pageResult);
+  assert.deepEqual(handler.rpcCalls[0],
+    ['e2ee_group_directory_page',
+     { p_conversation: cid(1), p_offset: 500, p_limit: 500 }]);
+  await call(handler, { action: 'group-directory-page', conversationId: cid(1) });
+  assert.deepEqual(handler.rpcCalls[1][1],
+    { p_conversation: cid(1), p_offset: 0, p_limit: 500 });
+  for (const bad of [{ offset: -1 }, { limit: 0 }, { limit: 2.5 },
+                     { offset: '0' }])
+    assert.equal((await call(handler, { action: 'group-directory-page',
+      conversationId: cid(1), ...bad })).status, 400, JSON.stringify(bad));
+  assert.equal(handler.rpcCalls.length, 2);
+});
+
+test('group-key-create maps first-writer conflict to 409 with the epoch', async () => {
+  const conflict = handlerFor(groupTables(), uid(1), {
+    e2ee_group_create_epoch: async () =>
+      ({ data: { created: false, epoch: 3 }, error: null })
+  });
+  const body = { action: 'group-key-create', conversationId: cid(1), epoch: 3,
+    actorDeviceId: 'device_identifier_00000001',
+    wraps: [wrapFor(uid(1), 'a'), wrapFor(uid(2), 'b')] };
+  const lost = await call(conflict, body);
+  assert.equal(lost.status, 409);
+  assert.equal(lost.body.epoch, 3);
+  assert.match(lost.body.error, /already exists/);
+  assert.deepEqual(conflict.rpcCalls[0],
+    ['e2ee_group_create_epoch', { p_conversation: cid(1), p_epoch: 3,
+      p_actor: uid(1), p_actor_device: 'device_identifier_00000001',
+      p_wraps: body.wraps }]);
+
+  const winner = handlerFor(groupTables(), uid(1), {
+    e2ee_group_create_epoch: async () =>
+      ({ data: { created: true, epoch: 1 }, error: null }),
+    e2ee_group_put_wraps: async () => ({ data: { inserted: 2 }, error: null })
+  });
+  const created = await call(winner, { ...body, epoch: 1 });
+  assert.equal(created.status, 200);
+  assert.deepEqual(created.body, { created: true, epoch: 1 });
+  const put = await call(winner, { action: 'group-key-wraps-put',
+    conversationId: cid(1), epoch: 1,
+    actorDeviceId: 'device_identifier_00000001', wraps: body.wraps });
+  assert.equal(put.status, 200);
+  assert.deepEqual(put.body, { inserted: 2 });
+  assert.equal(winner.rpcCalls[1][0], 'e2ee_group_put_wraps');
+
+  const failing = handlerFor(groupTables(), uid(1), {
+    e2ee_group_create_epoch: async () =>
+      ({ data: null, error: { message: 'target not a member' } })
+  });
+  assert.equal((await call(failing, body)).status, 409);
+});
+
+test('group wrap batches are shape-validated before the RPC', async () => {
+  const handler = handlerFor(groupTables(), uid(1), {
+    e2ee_group_create_epoch: async () =>
+      ({ data: { created: true, epoch: 1 }, error: null })
+  });
+  const base = { action: 'group-key-create', conversationId: cid(1), epoch: 1,
+    actorDeviceId: 'device_identifier_00000001' };
+  const extraEnvelopeKey = wrapFor(uid(1), 'a');
+  extraEnvelopeKey.wrappedKey = { ...extraEnvelopeKey.wrappedKey,
+    accountId: uid(1) };
+  const missingSalt = wrapFor(uid(1), 'a');
+  delete missingSalt.wrappedKey.salt;
+  const badBatches = [
+    [], 'wraps', [null],
+    Array.from({ length: 501 }, (_, i) =>
+      wrapFor(uid(1), 'a', { deviceId: 'device_identifier_' +
+        String(i).padStart(8, '0') })),
+    [wrapFor(uid(1), 'a', { fingerprint: 'not-hex' })],
+    [wrapFor(uid(1), 'a', { keyVersion: 0 })],
+    [wrapFor(uid(1), 'a', { wrappedKey: 'opaque' })],
+    [extraEnvelopeKey], [missingSalt],
+    [wrapFor(uid(1), 'a'), wrapFor(uid(1), 'a')]
+  ];
+  for (const wraps of badBatches)
+    assert.equal((await call(handler, { ...base, wraps })).status, 400,
+      JSON.stringify(wraps).slice(0, 80));
+  assert.equal((await call(handler,
+    { ...base, epoch: 0, wraps: [wrapFor(uid(1), 'a')] })).status, 400);
+  assert.equal((await call(handler,
+    { ...base, actorDeviceId: 'short', wraps: [wrapFor(uid(1), 'a')] })).status,
+    400);
+  assert.deepEqual(handler.rpcCalls, []);
+});
+
+test('group-signer-keys bounds the account list and allows removed senders', async () => {
+  const keys = [{ account_id: uid(4), device_id: 'device_identifier_00000005',
+    public_key_jwk: jwk('Y'), fingerprint: fp('e'), key_version: 1,
+    status: 'revoked' }];
+  const handler = handlerFor(groupTables(), uid(1), {
+    e2ee_group_signer_keys: async () => ({ data: keys, error: null })
+  });
+  // uid(4) is not a current member; their old messages still verify.
+  const { status, body } = await call(handler, { action: 'group-signer-keys',
+    conversationId: cid(1), accountIds: [uid(4), uid(4), uid(2)] });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(body.historicalSigningKeys, keys);
+  assert.deepEqual(body.signerKeys, keys);
+  assert.deepEqual(handler.rpcCalls[0],
+    ['e2ee_group_signer_keys',
+     { p_conversation: cid(1), p_account_ids: [uid(4), uid(2)] }]);
+  for (const accountIds of [[], Array.from({ length: 101 }, () => uid(2)),
+                            ['not-a-uuid'], uid(2)])
+    assert.equal((await call(handler, { action: 'group-signer-keys',
+      conversationId: cid(1), accountIds })).status, 400);
+  assert.equal(handler.rpcCalls.length, 1);
 });

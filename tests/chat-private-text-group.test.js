@@ -2,23 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { webcrypto } from 'node:crypto';
-import { encryptPrivateText, decryptPrivateText } from '../chat-private-text-crypto.js';
-import { reissuePrivateTextDeviceEnvelope } from '../chat-private-text-recovery.js';
-import { missingGroupEnvelopeDevices } from '../chat-private-text-client.js';
-import { generatePrivateTextSigningKeyPair, signPrivateTextPayload,
-  verifyPrivateTextPayload } from '../chat-private-text-signatures.js';
+import { generateGroupEpochKey, encryptGroupText, decryptGroupText,
+  wrapGroupEpochKey, unwrapGroupEpochKey } from '../chat-private-group-crypto.js';
+import { ensureCurrentGroupEpochKey, distributeGroupEpochKeys,
+  missingGroupEpochDevices, groupStateEpochs, groupKeyWaitingError,
+  distributeGroupKeys, rewrapMissingGroupEnvelopes } from '../chat-private-text-client.js';
 
 if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const C = '33333333-3333-4333-8333-333333333333';
-const OUTSIDER = '44444444-4444-4444-8444-444444444444';
-const context = { conversationId: '55555555-5555-4555-8555-555555555555',
+const CONVERSATION = '55555555-5555-4555-8555-555555555555';
+const context = { conversationId: CONVERSATION,
   messageId: '66666666-6666-4666-8666-666666666666', senderId: A };
 const deviceId = suffix => 'device_identifier_' + suffix;
 
-async function device(accountId, id) {
+async function device(accountId, id, wrapEpochs = []) {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
   const publicKeyJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
   const canonical = JSON.stringify({ crv: publicKeyJwk.crv, kty: publicKeyJwk.kty,
@@ -26,98 +26,148 @@ async function device(accountId, id) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
   const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
   return { account_id: accountId, device_id: id, status: 'trusted', key_version: 1,
-    public_key_jwk: publicKeyJwk, fingerprint, privateKey: pair.privateKey };
+    public_key_jwk: publicKeyJwk, fingerprint, privateKey: pair.privateKey, wrapEpochs };
 }
-const decryptAs = (payload, item) => decryptPrivateText(payload, context, {
-  accountId: item.account_id, deviceId: item.device_id,
-  keyVersion: item.key_version, privateKey: item.privateKey
+const conflict = epoch => Object.assign(new Error('epoch already exists'),
+  { status: 409, epoch });
+
+test('send creates the first epoch, and rotates when membership changed', async () => {
+  const created = [];
+  const deps = {
+    createEpoch: async state => {
+      created.push(state);
+      return { epoch: (state.epoch || 0) + 1, rawKey: generateGroupEpochKey() };
+    },
+    loadEpochKey: async () => { throw new Error('must not load'); },
+    refetchState: async () => { throw new Error('must not refetch'); }
+  };
+  assert.equal((await ensureCurrentGroupEpochKey({
+    state: { epoch: null, epochs: [], needsRotation: false }, ...deps })).epoch, 1);
+  assert.equal((await ensureCurrentGroupEpochKey({
+    state: { epoch: 2, epochs: [1, 2], needsRotation: true }, ...deps })).epoch, 3);
+  assert.equal(created.length, 2);
 });
 
-test('group text wraps for every member account device; a non-member device cannot decrypt', async () => {
-  const sender = await device(A, deviceId('group_sender_01'));
-  const memberB = await device(B, deviceId('group_member_b1'));
-  const memberBSecond = await device(B, deviceId('group_member_b2'));
-  const memberC = await device(C, deviceId('group_member_c1'));
-  const outsider = await device(OUTSIDER, deviceId('group_outsider1'));
-  const members = [sender, memberB, memberBSecond, memberC];
-  const payload = await encryptPrivateText('hello group', context, members);
-  assert.equal(payload.keyEnvelopes.length, 4);
-  assert.deepEqual([...new Set(payload.keyEnvelopes.map(item => item.accountId))].sort(), [A, B, C]);
-  for (const item of members) assert.equal(await decryptAs(payload, item), 'hello group');
-  await assert.rejects(() => decryptAs(payload, outsider));
-  // An outsider key presented under a member identity also fails closed.
-  await assert.rejects(() => decryptPrivateText(payload, context, {
-    accountId: B, deviceId: memberB.device_id, keyVersion: 1, privateKey: outsider.privateKey
-  }));
-});
-
-test('device cap is 500, not 100', async () => {
-  const sender = await device(A, deviceId('group_sender_02'));
-  // 101 entries pass the cap check and fail later on duplicates instead.
-  await assert.rejects(
-    () => encryptPrivateText('large group', context, Array.from({ length: 101 }, () => sender)),
-    /Duplicate trusted device/);
-  await assert.rejects(
-    () => encryptPrivateText('too large', context, Array.from({ length: 501 }, () => sender)),
-    /At least one trusted device/);
-});
-
-test('group rewrap targets respect the join cutoff and fail closed', () => {
-  const joined = '2026-12-20T00:00:00.000Z';
-  const participants = [
-    { account_id: A, joined_at: '2026-12-01T00:00:00.000Z' },
-    { account_id: B, joined_at: joined },
-    { account_id: C } // joined_at missing: never targeted
-  ];
-  const devices = [
-    { account_id: A, device_id: deviceId('cutoff_sender1'), status: 'trusted' },
-    { account_id: A, device_id: deviceId('cutoff_sender2'), status: 'trusted' },
-    { account_id: B, device_id: deviceId('cutoff_memberb'), status: 'trusted' },
-    { account_id: C, device_id: deviceId('cutoff_memberc'), status: 'trusted' },
-    { account_id: OUTSIDER, device_id: deviceId('cutoff_outside'), status: 'trusted' },
-    { account_id: B, device_id: deviceId('cutoff_pending'), status: 'pending' }
-  ];
-  const payload = { keyEnvelopes: [{ accountId: A, deviceId: deviceId('cutoff_sender1') }] };
-  const targetsAt = createdAt => missingGroupEnvelopeDevices({
-    devices, participants, payload, createdAt
-  }).map(item => item.device_id);
-
-  // Before B joined: only the sender's own second device may be added.
-  assert.deepEqual(targetsAt('2026-12-19T23:59:59.000Z'), [deviceId('cutoff_sender2')]);
-  // At/after B joined: B's trusted device joins the target set. C (no
-  // joined_at), the outsider and the pending device never appear.
-  assert.deepEqual(targetsAt(joined), [deviceId('cutoff_sender2'), deviceId('cutoff_memberb')]);
-  assert.deepEqual(targetsAt('2026-12-21T00:00:00.000Z'),
-    [deviceId('cutoff_sender2'), deviceId('cutoff_memberb')]);
-  // Unparseable message time or missing directory metadata: no targets.
-  assert.deepEqual(targetsAt('not-a-date'), []);
-  assert.deepEqual(missingGroupEnvelopeDevices({
-    devices, participants: undefined, payload, createdAt: joined
-  }), []);
-});
-
-test('sender re-issues a group envelope for a later member device, never for a non-member', async () => {
-  const sender = await device(A, deviceId('group_sender_03'));
-  const memberB = await device(B, deviceId('group_member_b3'));
-  const lateMember = await device(C, deviceId('group_member_c3'));
-  const outsider = await device(OUTSIDER, deviceId('group_outsider3'));
-  // Sent before C had a device: wraps for A and B only.
-  const payload = await encryptPrivateText('sent before C opened the app', context, [sender, memberB]);
-  const signing = await generatePrivateTextSigningKeyPair();
-  const recovered = await reissuePrivateTextDeviceEnvelope({
-    payload, context, sourceDevice: sender, sourcePrivateKey: sender.privateKey,
-    targetDevice: lateMember, senderSigningPrivateKey: signing.privateKey,
-    participantAccountIds: [A, B, C]
+test('send reuses the current epoch when this device holds its wrap', async () => {
+  const rawKey = generateGroupEpochKey();
+  const result = await ensureCurrentGroupEpochKey({
+    state: { epoch: 2, epochs: [1, 2], needsRotation: false },
+    createEpoch: async () => { throw new Error('must not create a rival epoch'); },
+    loadEpochKey: async state => ({ epoch: state.epoch, rawKey }),
+    refetchState: async () => { throw new Error('must not refetch'); }
   });
-  assert.equal(recovered.payload.keyEnvelopes.length, 3);
-  assert.equal(await verifyPrivateTextPayload(recovered.payload, context, recovered.signature,
-    signing.publicKeyJwk), true);
-  assert.equal(await decryptAs(recovered.payload, lateMember), 'sent before C opened the app');
-  await assert.rejects(reissuePrivateTextDeviceEnvelope({
-    payload, context, sourceDevice: sender, sourcePrivateKey: sender.privateKey,
-    targetDevice: outsider, senderSigningPrivateKey: signing.privateKey,
-    participantAccountIds: [A, B, C]
-  }));
+  assert.equal(result.epoch, 2);
+  assert.equal(result.rawKey, rawKey);
+});
+
+test('losing the epoch-create race adopts the winner epoch', async () => {
+  const winnerKey = generateGroupEpochKey();
+  let refetches = 0;
+  const result = await ensureCurrentGroupEpochKey({
+    state: { epoch: 1, epochs: [1], needsRotation: true },
+    createEpoch: async () => { throw conflict(2); },
+    loadEpochKey: async state => state.epoch === 2
+      ? { epoch: 2, rawKey: winnerKey } : null,
+    refetchState: async () => {
+      refetches++;
+      return { epoch: 2, epochs: [1, 2], needsRotation: false };
+    }
+  });
+  assert.equal(result.epoch, 2);
+  assert.equal(result.rawKey, winnerKey);
+  assert.equal(refetches, 1);
+});
+
+test('no wrap for the current epoch is a waiting state, never a rival epoch', async () => {
+  // Existing epoch, this device was never distributed a wrap.
+  await assert.rejects(() => ensureCurrentGroupEpochKey({
+    state: { epoch: 2, epochs: [1, 2], needsRotation: false },
+    createEpoch: async () => { throw new Error('must not create a rival epoch'); },
+    loadEpochKey: async () => null,
+    refetchState: async () => { throw new Error('must not refetch'); }
+  }), error => error.code === 'group_key_waiting');
+
+  // Same after losing the create race to a winner who did not wrap for us:
+  // the send waits for distribution instead of using the older epoch.
+  await assert.rejects(() => ensureCurrentGroupEpochKey({
+    state: { epoch: 1, epochs: [1], needsRotation: true },
+    createEpoch: async () => { throw conflict(2); },
+    loadEpochKey: async () => null,
+    refetchState: async () => ({ epoch: 2, epochs: [1, 2], needsRotation: false })
+  }), error => error.code === 'group_key_waiting');
+
+  assert.equal(groupKeyWaitingError().code, 'group_key_waiting');
+});
+
+test('distribution wraps every missing epoch, old ones included, page by page', async () => {
+  const epoch1 = generateGroupEpochKey();
+  const epoch2 = generateGroupEpochKey();
+  const sender = await device(A, deviceId('dist_sender_001'), [1, 2]);
+  const established = await device(B, deviceId('dist_member_b01'), [1, 2]);
+  const newMember = await device(C, deviceId('dist_member_c01'), []);
+  const newDevice = await device(B, deviceId('dist_member_b02'), [2]);
+  const pending = { ...(await device(C, deviceId('dist_pending_c1'), [])),
+    status: 'pending' };
+  const pages = new Map([
+    [0, { devices: [sender, established, newMember, pending, newMember],
+      totalMembers: 3, nextOffset: 500 }],
+    [500, { devices: [newDevice], totalMembers: 3, nextOffset: null }]
+  ]);
+  const puts = [];
+  const distributed = await distributeGroupEpochKeys({
+    epochKeys: new Map([[1, epoch1], [2, epoch2]]),
+    fetchPage: async offset => pages.get(offset) || { devices: [], nextOffset: null },
+    wrapDevice: (rawKey, epoch, item) =>
+      wrapGroupEpochKey(rawKey, { conversationId: CONVERSATION, epoch }, item),
+    putWraps: async (epoch, wraps) => { puts.push({ epoch, wraps }); return { inserted: wraps.length }; }
+  });
+
+  // New member gets both epochs (full history), the new device only the
+  // epoch it misses; established devices, the pending device and the
+  // duplicate directory entry get nothing.
+  assert.equal(distributed, 3);
+  const targets = puts.flatMap(({ epoch, wraps }) =>
+    wraps.map(wrap => epoch + ':' + wrap.deviceId)).sort();
+  assert.deepEqual(targets, [
+    '1:' + deviceId('dist_member_b02'),
+    '1:' + deviceId('dist_member_c01'),
+    '2:' + deviceId('dist_member_c01')
+  ]);
+
+  // The wraps actually open: the new member decrypts pre-join history.
+  const history = await encryptGroupText('before C joined', context, 1, epoch1);
+  const historyWrap = puts.find(item => item.epoch === 1).wraps
+    .find(wrap => wrap.deviceId === newMember.device_id);
+  const unwrapped = await unwrapGroupEpochKey(historyWrap,
+    { conversationId: CONVERSATION, epoch: 1 }, {
+      accountId: C, deviceId: newMember.device_id, keyVersion: 1,
+      privateKey: newMember.privateKey
+    });
+  assert.equal(await decryptGroupText(history, context, unwrapped), 'before C joined');
+});
+
+test('distribution is bounded per call and skips devices already wrapped', async () => {
+  let fetches = 0;
+  const distributed = await distributeGroupEpochKeys({
+    epochKeys: new Map([[1, generateGroupEpochKey()]]),
+    fetchPage: async offset => {
+      fetches++;
+      return { devices: [{ account_id: B, device_id: deviceId('bound_member_b1'),
+        status: 'trusted', wrapEpochs: [1] }], nextOffset: offset + 500 };
+    },
+    wrapDevice: async () => { throw new Error('must not wrap'); },
+    putWraps: async () => { throw new Error('must not put'); },
+    maxPages: 20
+  });
+  assert.equal(distributed, 0);
+  assert.equal(fetches, 20);
+  assert.deepEqual(missingGroupEpochDevices(undefined, 1), []);
+  assert.deepEqual(groupStateEpochs({ epoch: 2, epochs: [{ epoch: 1 }, 2, 'x'] }), [1, 2]);
+  assert.deepEqual(groupStateEpochs(null), []);
+});
+
+test('the old group rewrap name remains as the distribution alias', () => {
+  assert.equal(rewrapMissingGroupEnvelopes, distributeGroupKeys);
 });
 
 test('chat predicate covers 1:1 and group shapes, never notes or self-chats', async () => {
@@ -141,4 +191,13 @@ test('chat predicate covers 1:1 and group shapes, never notes or self-chats', as
   assert.equal(predicate('self'), false);
   assert.equal(predicate('incomplete'), false);
   assert.equal(predicate('missing'), false);
+});
+
+test('chat treats version 2 rows as encrypted everywhere version 1 is', async () => {
+  const source = await readFile(new URL('../chat.js', import.meta.url), 'utf8');
+  // The only remaining bare v1 check is the envelope waiting label, which
+  // is v1-only by construction.
+  const bare = source.match(/encryption_version === 1(?!\s*\|\|)/g) || [];
+  assert.deepEqual(bare, []);
+  assert.match(source, /encryption_version !== 1 \|\|/);
 });
