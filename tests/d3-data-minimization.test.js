@@ -39,10 +39,12 @@ async function setup() {
       UNIQUE (user_id, session_id));
     ALTER TABLE public.user_sessions ENABLE ROW LEVEL SECURITY;
     REVOKE ALL ON public.user_sessions FROM PUBLIC, anon, authenticated;
+    -- Legacy row: raw identifiers + city/country, no derived device fields.
     INSERT INTO public.user_sessions(user_id, session_id, ip, user_agent,
-      city, country, country_code, region, device_type, device_label)
-    VALUES ('${me}', 'sess-1', '203.0.113.7', 'Mozilla/5.0 (Linux; Android 14; Pixel 8)',
-      'Lagos', 'Nigeria', 'NG', 'Lagos', 'android', 'Pixel 8');
+      city, country)
+    VALUES ('${me}', 'sess-1', '203.0.113.7',
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+      'Lagos', 'Nigeria');
     CREATE TABLE public.audit_logs(
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       actor_id uuid, action text, target_type text, target_id uuid,
@@ -61,17 +63,22 @@ async function setup() {
 }
 const one = async (db, sql) => (await db.query(sql)).rows[0];
 
-test('existing raw IP/user_agent records are removed, labels coarsened', async () => {
+test('aggregates derived before raw IP/user_agent records are removed', async () => {
   const db = await setup();
-  const s = await one(db, `SELECT ip, user_agent, device_label, city, country_code
+  const s = await one(db, `SELECT ip, user_agent, device_type, device_label,
+                             os_name, browser_name, city, country
                              FROM public.user_sessions WHERE session_id='sess-1'`);
   assert.equal(s.ip, null);
   assert.equal(s.user_agent, null);
-  assert.equal(s.device_label, 'Android phone');
+  // Derived device intelligence preserved, incl. model.
+  assert.equal(s.device_type, 'android');
+  assert.equal(s.device_label, 'Pixel 8');
+  assert.equal(s.os_name, 'Android');
+  assert.equal(s.browser_name, 'Chrome');
   assert.equal(s.city, 'Lagos');
-  assert.equal(s.country_code, 'NG');
+  assert.equal(s.country, 'Nigeria');
   const p = await one(db, `SELECT signup_device_label FROM public.profile_setup`);
-  assert.equal(p.signup_device_label, 'Android phone');
+  assert.equal(p.signup_device_label, 'Pixel 8');
   const a = await one(db, `SELECT count(*)::int AS n FROM public.audit_logs
                             WHERE ip IS NOT NULL OR user_agent IS NOT NULL`);
   assert.equal(a.n, 0);
@@ -94,7 +101,7 @@ test('new registration cannot persist IP/user_agent (new + compat RPC)', async (
     assert.equal(r.ip, null, r.session_id);
     assert.equal(r.user_agent, null, r.session_id);
   }
-  assert.equal(rows[2].device_label, 'Android phone');
+  assert.equal(rows[2].device_label, 'Pixel 8');
   // Direct writes are blocked by CHECK constraints, even privileged.
   await assert.rejects(db.query(
     `UPDATE public.user_sessions SET ip='203.0.113.7' WHERE session_id='sess-2'`));

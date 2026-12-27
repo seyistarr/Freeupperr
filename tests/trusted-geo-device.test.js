@@ -174,10 +174,10 @@ test('parseDevice identifies phones, tablets, desktops and browsers', () => {
     { device_type: 'ios', device_label: 'iPad', os_name: 'iPadOS', browser_name: 'Safari' });
   assert.deepEqual(
     parseDevice('Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A.240105.004) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'),
-    { device_type: 'android', device_label: 'Android phone', os_name: 'Android', browser_name: 'Chrome' });
+    { device_type: 'android', device_label: 'Pixel 8', os_name: 'Android', browser_name: 'Chrome' });
   assert.deepEqual(
     parseDevice('Mozilla/5.0 (Linux; Android 13; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Safari/537.36'),
-    { device_type: 'android', device_label: 'Android tablet', os_name: 'Android', browser_name: 'Samsung Internet' });
+    { device_type: 'android', device_label: 'SM-X710', os_name: 'Android', browser_name: 'Samsung Internet' });
   assert.deepEqual(
     parseDevice('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0'),
     { device_type: 'desktop', device_label: 'Windows PC', os_name: 'Windows', browser_name: 'Edge' });

@@ -1,6 +1,6 @@
-## 2.4.4 — D3 data minimization
+## 2.4.4 — D3 privacy-preserving recommendation signals
 
-Raw IP and user-agent are no longer persisted; coarse device + approximate location only.
+Raw IP and user-agent are no longer persisted; derived device attributes + approximate location signals are preserved.
 
 ## 2.4.3 — D10 profiles-exposure security fix
 

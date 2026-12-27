@@ -1851,7 +1851,15 @@
   window._searchOpenProfile = openProfileSafe;
 
   // ─── SEARCH UI ────────────────────────────────────────────
-  function getRecentSearches() { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { return []; } }
+  // D3: recent searches are device-local only, account-scoped, capped at
+  // 10, and clearable. The legacy browser-global key is deleted
+  // unattributed so searches never leak across account switches.
+  function recentKey() {
+    try { localStorage.removeItem(RECENT_KEY); } catch (e) {}
+    const user = getCurrentUser();
+    return RECENT_KEY + ':' + (user && user.id ? user.id : 'guest');
+  }
+  function getRecentSearches() { try { return JSON.parse(localStorage.getItem(recentKey()) || '[]'); } catch (e) { return []; } }
   // ★ FIX: collapse prefix duplicates so typing "Monis" replaces "Mon", "Moni", etc.
   function addRecentSearch(q) {
     if (!q || q.trim().length < 2) return;
@@ -1864,13 +1872,13 @@
       return true;
     });
     list.unshift(val);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 10)));
+    localStorage.setItem(recentKey(), JSON.stringify(list.slice(0, 10)));
   }
   function removeRecentSearch(q) {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(getRecentSearches().filter(x => x.toLowerCase() !== q.toLowerCase())));
+    localStorage.setItem(recentKey(), JSON.stringify(getRecentSearches().filter(x => x.toLowerCase() !== q.toLowerCase())));
     renderDiscovery();
   }
-  function clearAllRecent() { localStorage.removeItem(RECENT_KEY); renderDiscovery(); }
+  function clearAllRecent() { localStorage.removeItem(recentKey()); renderDiscovery(); }
 
   function showNormalHeader(show) { const el = document.getElementById('normalHeader'); if (el) el.style.display = show ? 'block' : 'none'; }
   function showTabs(show) { const el = document.getElementById('searchTabs'); if (el) el.classList.toggle('visible', show); }

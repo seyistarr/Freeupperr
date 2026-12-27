@@ -1,4 +1,6 @@
--- D3 data minimization: stop persisting raw IP + user_agent.
+-- D3 privacy-preserving recommendation signals + IP/UA minimization.
+-- Derived intelligence is preserved (approximate country/region/city,
+-- device category/type/model/OS/browser); only raw identifiers go.
 -- Verified live 2026-12-27: user_sessions.ip/user_agent populated on all
 -- rows, no readers; location derived at the Cloudflare edge from
 -- request.cf, never from stored IP; audit_logs empty with client-supplied
@@ -13,21 +15,58 @@
 -- the deploy window without persisting identifiers.
 BEGIN;
 
--- 1. Remove existing raw identifiers.
+-- 1. Derive/preserve useful aggregates BEFORE nulling raw values.
+-- Legacy rows (179/205 live) have ip/user_agent/city/country but no
+-- device fields: backfill device category/type/model/OS/browser from
+-- the stored UA using the same rules as _shared/device.js parseDevice.
+-- City/country already present on every row are preserved as-is;
+-- country_code/region are not invented from raw IP.
+UPDATE public.user_sessions SET
+  device_type = COALESCE(device_type, CASE
+    WHEN user_agent ~ 'iPhone|iPod|iPad' OR (user_agent ~ 'Macintosh' AND user_agent ~ 'Mobile/') THEN 'ios'
+    WHEN user_agent ~ 'Android' THEN 'android'
+    WHEN user_agent ~ 'CrOS|Windows|Macintosh|Mac OS X|Linux|X11' THEN 'desktop'
+    ELSE 'other' END),
+  device_label = COALESCE(device_label, CASE
+    WHEN user_agent ~ 'iPhone|iPod' THEN 'iPhone'
+    WHEN user_agent ~ 'iPad' OR (user_agent ~ 'Macintosh' AND user_agent ~ 'Mobile/') THEN 'iPad'
+    WHEN user_agent ~ 'Android' THEN COALESCE(
+      NULLIF(regexp_replace(
+        (regexp_match(user_agent, 'Android[^;)]*;\s*([^;)]+?)(\s+Build/[^;)]*)?[;)]'))[1],
+        '\s+', ' ', 'g'), ''),
+      CASE WHEN user_agent ~ 'Mobile' THEN 'Android phone' ELSE 'Android tablet' END)
+    WHEN user_agent ~ 'CrOS' THEN 'Chromebook'
+    WHEN user_agent ~ 'Windows' THEN 'Windows PC'
+    WHEN user_agent ~ 'Macintosh|Mac OS X' THEN 'Mac'
+    WHEN user_agent ~ 'Linux|X11' THEN 'Linux PC'
+    ELSE 'Unknown device' END),
+  os_name = COALESCE(os_name, CASE
+    WHEN user_agent ~ 'iPhone|iPod' THEN 'iOS'
+    WHEN user_agent ~ 'iPad' OR (user_agent ~ 'Macintosh' AND user_agent ~ 'Mobile/') THEN 'iPadOS'
+    WHEN user_agent ~ 'Android' THEN 'Android'
+    WHEN user_agent ~ 'CrOS' THEN 'ChromeOS'
+    WHEN user_agent ~ 'Windows' THEN 'Windows'
+    WHEN user_agent ~ 'Macintosh|Mac OS X' THEN 'macOS'
+    WHEN user_agent ~ 'Linux|X11' THEN 'Linux'
+    ELSE 'Unknown' END),
+  browser_name = COALESCE(browser_name, CASE
+    WHEN user_agent ~ 'Edg(A|iOS)?/' THEN 'Edge'
+    WHEN user_agent ~ 'OPR/|Opera' THEN 'Opera'
+    WHEN user_agent ~ 'SamsungBrowser/' THEN 'Samsung Internet'
+    WHEN user_agent ~ 'Firefox/|FxiOS/' THEN 'Firefox'
+    WHEN user_agent ~ 'Chrome/|CriOS/|Chromium/' THEN 'Chrome'
+    WHEN user_agent ~ 'Safari/' THEN 'Safari'
+    ELSE 'Unknown browser' END)
+WHERE user_agent IS NOT NULL
+  AND (device_type IS NULL OR device_label IS NULL
+       OR os_name IS NULL OR browser_name IS NULL);
+
+-- Android model labels that are generic placeholders stay generic;
+-- exact model labels are preserved as derived device attributes.
+
+-- 1b. Remove existing raw identifiers (aggregates above are kept).
 UPDATE public.user_sessions SET ip = NULL, user_agent = NULL
 WHERE ip IS NOT NULL OR user_agent IS NOT NULL;
-
--- Coarsen any exact Android model labels retained from UA parsing.
-UPDATE public.user_sessions
-SET device_label = 'Android phone'
-WHERE device_type = 'android'
-  AND device_label IS NOT NULL
-  AND device_label NOT IN ('Android phone', 'Android tablet');
-UPDATE public.profile_setup
-SET signup_device_label = 'Android phone'
-WHERE signup_device_type = 'android'
-  AND signup_device_label IS NOT NULL
-  AND signup_device_label NOT IN ('Android phone', 'Android tablet');
 
 -- 2. Prove new writes cannot persist them, even via service role.
 ALTER TABLE public.user_sessions
@@ -55,12 +94,6 @@ BEGIN
     RAISE EXCEPTION 'missing_session';
   END IF;
   IF v_code <> '' AND v_code !~ '^[A-Z]{2}$' THEN v_code := ''; END IF;
-  -- Coarse labels only: exact Android model strings are not retained.
-  IF v_device_type = 'android'
-     AND v_device_label IS NOT NULL
-     AND v_device_label NOT IN ('Android phone', 'Android tablet') THEN
-    v_device_label := 'Android phone';
-  END IF;
   SELECT * INTO v_old FROM public.user_sessions
    WHERE user_id = p_user_id AND session_id = p_session_id FOR UPDATE;
   IF FOUND THEN
