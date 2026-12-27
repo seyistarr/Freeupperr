@@ -1,7 +1,11 @@
 importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 
 // Bump this version when precached app assets change so installed PWAs refresh.
-const CACHE_NAME = 'freeupper-pwa-v56-e2ee-default-v13';
+// APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
+// Bump APP_VERSION and CACHE_NAME together on every release.
+// CACHE_NAME is the versioned precache that release downloads into.
+const APP_VERSION = '2.4.0';
+const CACHE_NAME = 'freeupper-pwa-v57-smart-updates-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -74,7 +78,7 @@ const URLS_TO_CACHE = [
   './js/screen-lifecycle.js?v=sidebar-v1',
   './bottom-nav.js?v=interaction-sounds-v4',
   './global.css',
-  './global.js?v=author-header-v2',
+  './global.js?v=smart-updates-v1',
   './foryou.js?v=author-header-v2',
   './theme.js?v=2',
   './theme.css?v=2',
@@ -84,19 +88,65 @@ const URLS_TO_CACHE = [
   './apple-touch-icon.png'
 ];
 
+// Smart Updates: precache the new release into its own versioned cache and
+// report download progress to open windows. The new worker then waits — it
+// never activates on its own, so retained drafts and the current session are
+// untouched until the user taps Update in the app.
+async function broadcastUpdateProgress(completed, total) {
+  try {
+    const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windowClients) {
+      client.postMessage({ type: 'FU_UPDATE_PROGRESS', version: APP_VERSION, cacheName: CACHE_NAME, completed, total });
+    }
+  } catch (error) { /* progress is best-effort; the update itself is not */ }
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(URLS_TO_CACHE))
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    let completed = 0;
+    await broadcastUpdateProgress(0, URLS_TO_CACHE.length);
+    // Bounded parallelism: fast on a phone without flooding the connection.
+    // cache:'reload' so an update never precaches stale HTTP-cached shells.
+    const queue = [...URLS_TO_CACHE];
+    const workers = Array.from({ length: 6 }, async () => {
+      while (queue.length) {
+        const url = queue.shift();
+        const response = await fetch(url, { cache: 'reload' });
+        if (!response.ok) throw new Error(`Precache failed for ${url}: ${response.status}`);
+        await cache.put(url, response);
+        completed += 1;
+        await broadcastUpdateProgress(completed, URLS_TO_CACHE.length);
+      }
+    });
+    await Promise.all(workers);
+  })());
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys().then(keys => Promise.all(
+  event.waitUntil((async () => {
+    // Remove only obsolete FreeUpper app-shell caches. Login sessions,
+    // localStorage and IndexedDB (including encryption keys) are never
+    // touched by an update.
+    const keys = await caches.keys();
+    await Promise.all(
       keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
         .map(key => caches.delete(key))
-    ))
-  );
+    );
+    await self.clients.claim();
+  })());
+});
+
+// The page drives activation: FU_SKIP_WAITING is sent only when the user
+// taps Update. FU_GET_VERSION lets the update card and Settings show the
+// real release number of the waiting/active worker.
+self.addEventListener('message', event => {
+  const type = event.data && event.data.type;
+  if (type === 'FU_SKIP_WAITING') {
+    event.waitUntil(self.skipWaiting());
+  } else if (type === 'FU_GET_VERSION' && event.ports && event.ports[0]) {
+    event.ports[0].postMessage({ type: 'FU_VERSION', version: APP_VERSION, cacheName: CACHE_NAME });
+  }
 });
 
 // Only bundled static assets may enter the runtime cache. Never cache HTML
