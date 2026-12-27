@@ -523,7 +523,7 @@
       // with a fresh versioned import and surface the real module error
       // instead of a generic offline message.
       var timer = setTimeout(function () {
-        import('/chat-private-text-bridge.js?v=e2ee-default-v8').then(function () {
+        import('/chat-private-text-bridge.js?v=e2ee-default-v10').then(function () {
           if (window.FreeUpperPrivateText) finish(resolve, window.FreeUpperPrivateText);
           else finish(reject, new Error('Encryption module failed to initialize.'));
         }, function (error) {
@@ -564,9 +564,15 @@
           /^Encrypted recovery backup was not found/.test(message) ||
           /^Encryption module failed to load/.test(message))
         return message;
+      // Short stage code for support diagnostics, e.g.
+      // "Backup could not be created (BK-3: signing-identity)." The code and
+      // stage are ours; raw error text is never shown.
+      var diagnostic = error && /^BK-\d+$/.test(error.code || '') &&
+          /^[a-z-]+$/.test(error.stage || '')
+        ? ' (' + error.code + ': ' + error.stage + ')' : '';
       return action === 'restore'
-        ? 'Restore could not be completed on this device. Check the backup ID and recovery kit, then try again.'
-        : 'Backup could not be created on this device. Please try again; if it keeps happening, reopen FreeUpper and retry.';
+        ? 'Restore could not be completed on this device' + diagnostic + '. Check the backup ID and recovery kit, then try again.'
+        : 'Backup could not be created' + diagnostic + '. Please try again; if it keeps happening, reopen FreeUpper and retry.';
     }
     async function fetchRecoveryConversationIds(userId) {
       var ids = [];
@@ -639,13 +645,27 @@
       status.textContent = 'Reading all encrypted messages…';
       try {
         var security = await privateTextApi();
-        await security.prepare({ sb: sb, userId: userId });
+        try { await security.prepare({ sb: sb, userId: userId }); }
+        catch (prepareError) {
+          if (!/^BK-\d+$/.test(prepareError && prepareError.code || '')) {
+            prepareError.code = 'BK-1'; prepareError.stage = 'identity';
+          }
+          throw prepareError;
+        }
         var conversationIds = await fetchRecoveryConversationIds(userId);
         if (!conversationIds.length)
           throw new Error('No private chats to back up yet.');
-        var rows = await security.fetchCompleteEncryptedHistory({
-          sb: sb, userId: userId, conversationIds: conversationIds
-        });
+        var rows;
+        try {
+          rows = await security.fetchCompleteEncryptedHistory({
+            sb: sb, userId: userId, conversationIds: conversationIds
+          });
+        } catch (historyError) {
+          if (!/^BK-\d+$/.test(historyError && historyError.code || '')) {
+            historyError.code = 'BK-2'; historyError.stage = 'history';
+          }
+          throw historyError;
+        }
         var result = await security.createRecoveryBackup({ sb: sb, userId: userId, rows: rows });
         status.textContent = 'Backup saved. Keep both the backup ID and recovery kit somewhere safe. FreeUpper cannot retrieve your recovery kit.';
         var backupIdLabel = document.createElement('div');

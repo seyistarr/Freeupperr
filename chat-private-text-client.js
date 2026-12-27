@@ -13,20 +13,20 @@
  * device wraps are the durable source of truth and are re-unwrapped after
  * a reload.
  */
-import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v8';
+import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v10';
 import { generateGroupEpochKey, encryptGroupText, decryptGroupText,
-  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v8';
+  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v10';
 import { signPrivateTextPayload, verifyPrivateTextPayload,
-  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v8';
+  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v10';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice, resetE2EEDeviceTrust,
   getGroupKeyState, getGroupDirectoryPage, createGroupEpochKey, putGroupKeyWraps,
-  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v8';
-import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v8';
-import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v8';
-import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js?v=e2ee-default-v8';
-import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js?v=e2ee-default-v8';
-import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery } from './chat-private-media-device-client.js?v=e2ee-default-v8';
-import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v8';
+  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v10';
+import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v10';
+import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v10';
+import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js?v=e2ee-default-v10';
+import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js?v=e2ee-default-v10';
+import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery } from './chat-private-media-device-client.js?v=e2ee-default-v10';
+import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v10';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
@@ -1081,6 +1081,21 @@ export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, con
   return rows;
 }
 
+// Stage-coded backup diagnostics: every create-backup stage failure carries
+// a short code (BK-n) and stage label on the error so Settings can show e.g.
+// "Backup could not be created (BK-3: signing-identity)." without surfacing
+// raw storage text. The original error stays on `cause` for console logs.
+async function backupStage(code, stage, operation) {
+  try { return await operation(); }
+  catch (error) {
+    if (error && typeof error === 'object' && /^BK-\d+$/.test(error.code || '')) throw error;
+    const coded = new Error(error?.message || 'Encrypted backup failed');
+    coded.code = code;
+    coded.stage = stage;
+    coded.cause = error;
+    throw coded;
+  }
+}
 /**
  * Create and upload a recovery-kit-encrypted history backup from the complete
  * encrypted rows supplied by the caller. The recovery kit is returned once and
@@ -1092,35 +1107,39 @@ export async function createAndStorePrivateTextHistoryBackup({ sb, userId, rows 
     throw new TypeError('Complete encrypted message history is required');
   if (rows.some(row => row?.encryption_version !== 1))
     throw new Error('History backup requires encrypted-only message rows');
-  const session = await sessionFor(sb, userId);
-  const identity = await localIdentity(sb, userId);
+  const session = await backupStage('BK-1', 'identity', () => sessionFor(sb, userId));
+  const identity = await backupStage('BK-1', 'identity', () => localIdentity(sb, userId));
   const conversationIds = [...new Set(rows.map(row => row.conversation_id))];
   if (conversationIds.some(id => !UUID.test(id || '')))
     throw new Error('Encrypted history contains an invalid conversation ID');
-  const trustedDevicesByConversation = await Promise.all(conversationIds.map(async conversationId => ({
-    conversationId, devices: await directoryFor(sb, userId, conversationId)
-  })));
-  const existingBackups = await listE2EERecoveryBackups({ accessToken:session.access_token });
-  const versions = (existingBackups.backups || []).map(item => item.key_version);
-  const keyVersion = versions.length ? Math.max(...versions) + 1 : 1;
-  if (!Number.isSafeInteger(keyVersion) || keyVersion < 1)
-    throw new Error('Recovery backup version space is exhausted');
+  const { trustedDevicesByConversation, keyVersion } = await backupStage('BK-2', 'history', async () => {
+    const trustedDevicesByConversation = await Promise.all(conversationIds.map(async conversationId => ({
+      conversationId, devices: await directoryFor(sb, userId, conversationId)
+    })));
+    const existingBackups = await listE2EERecoveryBackups({ accessToken:session.access_token });
+    const versions = (existingBackups.backups || []).map(item => item.key_version);
+    const keyVersion = versions.length ? Math.max(...versions) + 1 : 1;
+    if (!Number.isSafeInteger(keyVersion) || keyVersion < 1)
+      throw new Error('Recovery backup version space is exhausted');
+    return { trustedDevicesByConversation, keyVersion };
+  });
   const { kit, secret } = generateE2EERecoveryKit();
   const backupId = crypto.randomUUID();
   try {
-    const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id, rotate: true });
-    const envelope = await createPrivateTextHistoryBackup({
+    const authority = await backupStage('BK-3', 'signing-identity',
+      () => ensureE2EERecoveryAuthority({ deviceId: identity.id, rotate: true }));
+    const envelope = await backupStage('BK-4', 'envelope', () => createPrivateTextHistoryBackup({
       accountId: userId, backupId, keyVersion, recoverySecret: secret,
       rows, trustedDevicesByConversation, localDeviceId: identity.id,
       localPrivateKey: identity.privateKey,
       recoveryAuthorityPrivateKey: authority.backupRecord
-    });
-    await storeE2EERecoveryBackup({
+    }));
+    await backupStage('BK-5', 'upload', () => storeE2EERecoveryBackup({
       accessToken: session.access_token, backupId, keyVersion, envelope
-    });
-    await registerE2EERecoveryAuthority({ accessToken:session.access_token,
+    }));
+    await backupStage('BK-6', 'authority-register', () => registerE2EERecoveryAuthority({ accessToken:session.access_token,
       deviceId:identity.id, backupId, keyVersion,
-      publicKeyJwk:authority.publicKeyJwk, fingerprint:authority.fingerprint });
+      publicKeyJwk:authority.publicKeyJwk, fingerprint:authority.fingerprint }));
     return Object.freeze({
       backupId, keyVersion, recoveryKit: kit,
       encryptedMessageCount: rows.length,

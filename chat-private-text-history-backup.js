@@ -6,11 +6,11 @@
 import {
   encodeE2EERecoveryBundle, encryptE2EERecoveryBundle,
   decryptE2EERecoveryBundle, decodeE2EERecoveryBundle
-} from './chat-private-recovery-crypto.js?v=e2ee-default-v8';
+} from './chat-private-recovery-crypto.js?v=e2ee-default-v10';
 import {
   exportPrivateTextHistoryKey, decryptPrivateTextWithRecoveredHistoryKey
-} from './chat-private-text-recovery.js?v=e2ee-default-v8';
-import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v8';
+} from './chat-private-text-recovery.js?v=e2ee-default-v10';
+import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v10';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

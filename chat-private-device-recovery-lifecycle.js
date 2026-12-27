@@ -10,9 +10,9 @@ import {
   generateE2EERecoveryKit, encodeE2EERecoveryBundle,
   encryptE2EERecoveryBundle, decryptE2EERecoveryBundle,
   decodeE2EERecoveryBundle, importRecoverableIdentityPrivateKey
-} from './chat-private-recovery-crypto.js?v=e2ee-default-v8';
-import { generateRecoverableIdentityKeyPair } from './chat-private-recovery-crypto.js?v=e2ee-default-v8';
-import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v8';
+} from './chat-private-recovery-crypto.js?v=e2ee-default-v10';
+import { generateRecoverableIdentityKeyPair } from './chat-private-recovery-crypto.js?v=e2ee-default-v10';
+import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v10';
 
 const DB_NAME = 'freeupper-e2ee-device-keys';
 const DB_VERSION = 2;
@@ -201,8 +201,17 @@ export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl, rot
   const authorityRecordId = deviceId + ':recovery-authority';
   const db = await openDb(indexedDBImpl);
   try {
-    const [existing, storedAuthority] = await readDeviceRecords(db, [deviceId, authorityRecordId]);
-    if (!existing?.privateKey || !existing?.signingPrivateKey || !existing?.signingPublicKeyJwk)
+    // Signing identity and a promoted ECDH key may live in separate records
+    // (never merged into the retrieved identity record — Safari re-clone
+    // abort); accept inline legacy fields or the separate records.
+    const [existing, storedAuthority, storedSigning, ecdhPointer] =
+      await readDeviceRecords(db, [deviceId, authorityRecordId,
+        deviceId + ':signing-identity', deviceId + ':ecdh-identity']);
+    const hasEcdh = !!(existing?.privateKey || ecdhPointer?.ecdhRecordId);
+    const hasSigning = !!((existing?.signingPrivateKey && existing?.signingPublicKeyJwk) ||
+      (storedSigning?.forDeviceId === deviceId && storedSigning.signingPublicKeyJwk &&
+        (storedSigning.signingPrivateKey || storedSigning.signingRecordId)));
+    if (!existing || !hasEcdh || !hasSigning)
       throw new Error('A fully registered local device identity is required');
     const separateAuthority = storedAuthority?.forDeviceId === deviceId &&
       storedAuthority.privateKey && storedAuthority.wrapKey && storedAuthority.iv &&
@@ -366,7 +375,7 @@ export async function restoreRecoverableDeviceIdentity({
   label = 'Recovered device', indexedDBImpl
 } = {}) {
   assertInputs({ deviceId, accountId, backupId, keyVersion });
-  const secret = (await import('./chat-private-recovery-crypto.js?v=e2ee-default-v8')).parseE2EERecoveryKit(recoveryKit);
+  const secret = (await import('./chat-private-recovery-crypto.js?v=e2ee-default-v10')).parseE2EERecoveryKit(recoveryKit);
   let decoded;
   try {
     const plaintext = await decryptE2EERecoveryBundle({
