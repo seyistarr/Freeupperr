@@ -6,11 +6,11 @@
 import {
   encodeE2EERecoveryBundle, encryptE2EERecoveryBundle,
   decryptE2EERecoveryBundle, decodeE2EERecoveryBundle
-} from './chat-private-recovery-crypto.js?v=e2ee-default-v7';
+} from './chat-private-recovery-crypto.js?v=e2ee-default-v8';
 import {
   exportPrivateTextHistoryKey, decryptPrivateTextWithRecoveredHistoryKey
-} from './chat-private-text-recovery.js?v=e2ee-default-v7';
-import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v7';
+} from './chat-private-text-recovery.js?v=e2ee-default-v8';
+import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v8';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -234,24 +234,52 @@ function decodeHistoryBytes(value) {
 function historyKeyAad(accountId, id) {
   return historyEncoder.encode(['freeupper-e2ee-local-history-key-v1', accountId, id].join('|'));
 }
+
+// Safari can throw synchronously (e.g. DataCloneError re-cloning a CryptoKey
+// retrieved from IndexedDB) inside an event handler; uncaught, that aborts
+// the transaction with raw "IDBTransaction will abort..." text. Every handler
+// below is guarded and raw storage errors are replaced with friendly copy,
+// keeping the original on `cause` for console diagnostics.
+const RAW_IDB_ERROR_NAMES = new Set(['AbortError', 'ConstraintError', 'DataCloneError',
+  'DataError', 'InvalidStateError', 'NotFoundError', 'QuotaExceededError',
+  'ReadOnlyError', 'TransactionInactiveError', 'VersionError']);
+function friendlyStorageError(error, fallback) {
+  const message = String(error?.message || error || '');
+  if (error instanceof Error && !RAW_IDB_ERROR_NAMES.has(error.name) &&
+      !/IDBTransaction|DataCloneError/i.test(message)) return error;
+  const friendly = new Error(fallback);
+  if (error) friendly.cause = error;
+  return friendly;
+}
+function abortQuietly(tx) { try { tx.abort(); } catch { /* already finished */ } }
 function openHistoryDb(indexedDBImpl = globalThis.indexedDB) {
   if (!indexedDBImpl?.open) throw new Error('IndexedDB is unavailable for recovered message keys');
   return new Promise((resolve, reject) => {
-    const request = indexedDBImpl.open(HISTORY_DB, HISTORY_DB_VERSION);
+    let request;
+    try { request = indexedDBImpl.open(HISTORY_DB, HISTORY_DB_VERSION); }
+    catch (error) { reject(friendlyStorageError(error, 'Unable to open recovered history-key storage')); return; }
     request.onupgradeneeded = event => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(HISTORY_STORE)) {
-        db.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
-      } else if (event.oldVersion < 2) {
-        // Version 1 stored raw content-key records. They were never production
-        // released; discard them rather than silently retaining plaintext keys.
-        request.transaction.objectStore(HISTORY_STORE).clear();
+      try {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(HISTORY_STORE)) {
+          db.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
+        } else if (event.oldVersion < 2) {
+          // Version 1 stored raw content-key records. They were never production
+          // released; discard them rather than silently retaining plaintext keys.
+          request.transaction.objectStore(HISTORY_STORE).clear();
+        }
+        if (!db.objectStoreNames.contains(HISTORY_WRAPPING_STORE))
+          db.createObjectStore(HISTORY_WRAPPING_STORE, { keyPath: 'accountId' });
+      } catch (error) {
+        abortQuietly(request.transaction);
+        reject(friendlyStorageError(error, 'Unable to open recovered history-key storage'));
       }
-      if (!db.objectStoreNames.contains(HISTORY_WRAPPING_STORE))
-        db.createObjectStore(HISTORY_WRAPPING_STORE, { keyPath: 'accountId' });
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Unable to open recovered history-key storage'));
+    request.onsuccess = () => {
+      try { resolve(request.result); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to open recovered history-key storage')); }
+    };
+    request.onerror = () => reject(friendlyStorageError(request.error, 'Unable to open recovered history-key storage'));
     request.onblocked = () => reject(new Error('Recovered history-key storage upgrade is blocked'));
   });
 }
@@ -260,21 +288,40 @@ async function localHistoryWrappingKey(db, accountId) {
     { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
   );
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(HISTORY_WRAPPING_STORE, 'readwrite');
-    const store = tx.objectStore(HISTORY_WRAPPING_STORE);
-    const get = store.get(accountId);
+    let tx;
+    try { tx = db.transaction(HISTORY_WRAPPING_STORE, 'readwrite'); }
+    catch (error) { reject(friendlyStorageError(error, 'Unable to access local history-key wrapper')); return; }
     let selected = null;
-    get.onsuccess = () => {
-      if (get.result?.key) selected = get.result.key;
-      else {
-        selected = generated;
-        store.add({ accountId, key: generated, createdAt: Date.now() });
-      }
+    let failure;
+    try {
+      const store = tx.objectStore(HISTORY_WRAPPING_STORE);
+      const get = store.get(accountId);
+      get.onsuccess = () => {
+        try {
+          if (get.result?.key) selected = get.result.key;
+          else {
+            selected = generated;
+            store.add({ accountId, key: generated, createdAt: Date.now() });
+          }
+        } catch (error) {
+          failure = friendlyStorageError(error, 'Unable to access local history-key wrapper');
+          abortQuietly(tx);
+        }
+      };
+      get.onerror = () => {
+        failure = friendlyStorageError(get.error, 'Unable to access local history-key wrapper');
+        abortQuietly(tx);
+      };
+    } catch (error) {
+      failure = friendlyStorageError(error, 'Unable to access local history-key wrapper');
+      abortQuietly(tx);
+    }
+    tx.oncomplete = () => {
+      try { selected ? resolve(selected) : reject(new Error('Local history-key wrapper unavailable')); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to access local history-key wrapper')); }
     };
-    get.onerror = () => { try { tx.abort(); } catch {} };
-    tx.oncomplete = () => selected ? resolve(selected) : reject(new Error('Local history-key wrapper unavailable'));
-    tx.onerror = () => reject(tx.error || new Error('Unable to access local history-key wrapper'));
-    tx.onabort = () => reject(tx.error || new Error('Local history-key wrapper transaction aborted'));
+    tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to access local history-key wrapper'));
+    tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to access local history-key wrapper'));
   });
 }
 export async function persistRestoredPrivateTextHistoryKeys({ accountId, records, indexedDBImpl } = {}) {
@@ -304,12 +351,20 @@ export async function persistRestoredPrivateTextHistoryKeys({ accountId, records
       };
     }));
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(HISTORY_STORE, 'readwrite');
-      const store = tx.objectStore(HISTORY_STORE);
-      for (const record of prepared) store.put(record);
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error || new Error('Unable to persist recovered history keys'));
-      tx.onabort = () => reject(tx.error || new Error('Recovered history-key transaction aborted'));
+      let tx;
+      try { tx = db.transaction(HISTORY_STORE, 'readwrite'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to persist recovered history keys')); return; }
+      let failure;
+      try {
+        const store = tx.objectStore(HISTORY_STORE);
+        for (const record of prepared) store.put(record);
+      } catch (error) {
+        failure = friendlyStorageError(error, 'Unable to persist recovered history keys');
+        abortQuietly(tx);
+      }
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyStorageError(error, 'Unable to persist recovered history keys')); } };
+      tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to persist recovered history keys'));
+      tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to persist recovered history keys'));
     });
     return { stored: prepared.length };
   } finally { db.close(); }
@@ -319,19 +374,51 @@ export async function loadRestoredPrivateTextHistoryKey({ accountId, context, in
   const db = await openHistoryDb(indexedDBImpl);
   try {
     const stored = await new Promise((resolve, reject) => {
-      const tx = db.transaction(HISTORY_STORE, 'readonly');
-      const request = tx.objectStore(HISTORY_STORE).get(id);
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error || new Error('Unable to read recovered history key'));
+      let tx;
+      try { tx = db.transaction(HISTORY_STORE, 'readonly'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to read recovered history key')); return; }
+      let failure;
+      try {
+        const request = tx.objectStore(HISTORY_STORE).get(id);
+        request.onsuccess = () => {
+          try { resolve(request.result || null); }
+          catch (error) { failure = friendlyStorageError(error, 'Unable to read recovered history key'); abortQuietly(tx); }
+        };
+        request.onerror = () => {
+          failure = friendlyStorageError(request.error, 'Unable to read recovered history key');
+          abortQuietly(tx);
+        };
+      } catch (error) {
+        failure = friendlyStorageError(error, 'Unable to read recovered history key');
+        abortQuietly(tx);
+      }
+      tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to read recovered history key'));
+      tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to read recovered history key'));
     });
     if (!stored) return null;
     if (stored.accountId !== accountId || stored.id !== id || stored.schemaVersion !== 1)
       throw new Error('Stored local history key has invalid account binding');
     const wrappingKey = await new Promise((resolve, reject) => {
-      const tx = db.transaction(HISTORY_WRAPPING_STORE, 'readonly');
-      const request = tx.objectStore(HISTORY_WRAPPING_STORE).get(accountId);
-      request.onsuccess = () => resolve(request.result?.key || null);
-      request.onerror = () => reject(request.error || new Error('Unable to read local history-key wrapper'));
+      let tx;
+      try { tx = db.transaction(HISTORY_WRAPPING_STORE, 'readonly'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to read local history-key wrapper')); return; }
+      let failure;
+      try {
+        const request = tx.objectStore(HISTORY_WRAPPING_STORE).get(accountId);
+        request.onsuccess = () => {
+          try { resolve(request.result?.key || null); }
+          catch (error) { failure = friendlyStorageError(error, 'Unable to read local history-key wrapper'); abortQuietly(tx); }
+        };
+        request.onerror = () => {
+          failure = friendlyStorageError(request.error, 'Unable to read local history-key wrapper');
+          abortQuietly(tx);
+        };
+      } catch (error) {
+        failure = friendlyStorageError(error, 'Unable to read local history-key wrapper');
+        abortQuietly(tx);
+      }
+      tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to read local history-key wrapper'));
+      tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to read local history-key wrapper'));
     });
     if (!wrappingKey || wrappingKey.type !== 'secret' || wrappingKey.extractable !== false ||
         wrappingKey.algorithm?.name !== 'AES-GCM')
@@ -353,19 +440,36 @@ export async function clearRestoredPrivateTextHistoryKeys({ accountId, indexedDB
   const db = await openHistoryDb(indexedDBImpl);
   try {
     await new Promise((resolve, reject) => {
-      const tx = db.transaction([HISTORY_STORE, HISTORY_WRAPPING_STORE], 'readwrite');
-      const store = tx.objectStore(HISTORY_STORE);
-      const request = store.openCursor();
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor) return;
-        if (cursor.value?.accountId === accountId) cursor.delete();
-        cursor.continue();
-      };
-      tx.objectStore(HISTORY_WRAPPING_STORE).delete(accountId);
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error || new Error('Unable to clear recovered history keys'));
-      tx.onabort = () => reject(tx.error || new Error('Recovered history-key clear aborted'));
+      let tx;
+      try { tx = db.transaction([HISTORY_STORE, HISTORY_WRAPPING_STORE], 'readwrite'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to clear recovered history keys')); return; }
+      let failure;
+      try {
+        const store = tx.objectStore(HISTORY_STORE);
+        const request = store.openCursor();
+        request.onsuccess = () => {
+          try {
+            const cursor = request.result;
+            if (!cursor) return;
+            if (cursor.value?.accountId === accountId) cursor.delete();
+            cursor.continue();
+          } catch (error) {
+            failure = friendlyStorageError(error, 'Unable to clear recovered history keys');
+            abortQuietly(tx);
+          }
+        };
+        request.onerror = () => {
+          failure = friendlyStorageError(request.error, 'Unable to clear recovered history keys');
+          abortQuietly(tx);
+        };
+        tx.objectStore(HISTORY_WRAPPING_STORE).delete(accountId);
+      } catch (error) {
+        failure = friendlyStorageError(error, 'Unable to clear recovered history keys');
+        abortQuietly(tx);
+      }
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyStorageError(error, 'Unable to clear recovered history keys')); } };
+      tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to clear recovered history keys'));
+      tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to clear recovered history keys'));
     });
   } finally { db.close(); }
 }

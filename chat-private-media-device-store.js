@@ -28,16 +28,44 @@ function assertPublicJwk(jwk) {
     throw new TypeError('A public P-256 JWK without private material is required');
   }
 }
+
+// Safari can throw synchronously (e.g. DataCloneError re-cloning a CryptoKey
+// retrieved from IndexedDB) inside an event handler; uncaught, that aborts
+// the transaction with raw "IDBTransaction will abort..." text. Every handler
+// below is guarded and raw storage errors are replaced with friendly copy,
+// keeping the original on `cause` for console diagnostics.
+const RAW_IDB_ERROR_NAMES = new Set(['AbortError', 'ConstraintError', 'DataCloneError',
+  'DataError', 'InvalidStateError', 'NotFoundError', 'QuotaExceededError',
+  'ReadOnlyError', 'TransactionInactiveError', 'VersionError']);
+function friendlyStorageError(error, fallback) {
+  const message = String(error?.message || error || '');
+  if (error instanceof Error && !RAW_IDB_ERROR_NAMES.has(error.name) &&
+      !/IDBTransaction|DataCloneError/i.test(message)) return error;
+  const friendly = new Error(fallback);
+  if (error) friendly.cause = error;
+  return friendly;
+}
+function abortQuietly(tx) { try { tx.abort(); } catch { /* already finished */ } }
 function openDatabase(indexedDBImpl = globalThis.indexedDB) {
   if (!indexedDBImpl?.open) throw new Error('IndexedDB is unavailable on this device');
   return new Promise((resolve, reject) => {
-    const request = indexedDBImpl.open(DB_NAME, DB_VERSION);
+    let request;
+    try { request = indexedDBImpl.open(DB_NAME, DB_VERSION); }
+    catch (error) { reject(friendlyStorageError(error, 'Unable to open device-key storage')); return; }
     request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: 'deviceId' });
+      try {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: 'deviceId' });
+      } catch (error) {
+        abortQuietly(request.transaction);
+        reject(friendlyStorageError(error, 'Unable to open device-key storage'));
+      }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Unable to open device-key storage'));
+    request.onsuccess = () => {
+      try { resolve(request.result); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to open device-key storage')); }
+    };
+    request.onerror = () => reject(friendlyStorageError(request.error, 'Unable to open device-key storage'));
     request.onblocked = () => reject(new Error('Device-key storage upgrade is blocked'));
   });
 }
@@ -45,21 +73,34 @@ async function withStore(mode, operation, indexedDBImpl) {
   const db = await openDatabase(indexedDBImpl);
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, mode);
+      let tx;
+      try { tx = db.transaction(STORE_NAME, mode); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to access device-key storage')); return; }
       let result;
       let operationError = null;
       try {
         const request = operation(tx.objectStore(STORE_NAME));
         if (!request || typeof request !== 'object') throw new Error('Invalid IndexedDB request');
-        request.onsuccess = () => { result = request.result; };
-        request.onerror = () => { operationError = request.error; };
+        request.onsuccess = () => {
+          try { result = request.result; }
+          catch (error) {
+            operationError = friendlyStorageError(error, 'Unable to access device-key storage');
+            abortQuietly(tx);
+          }
+        };
+        request.onerror = () => {
+          operationError = friendlyStorageError(request.error, 'Unable to access device-key storage');
+        };
       } catch (error) {
-        operationError = error;
-        tx.abort();
+        operationError = friendlyStorageError(error, 'Unable to access device-key storage');
+        abortQuietly(tx);
       }
-      tx.oncomplete = () => resolve(result);
-      tx.onerror = () => reject(operationError || tx.error || new Error('Device-key transaction failed'));
-      tx.onabort = () => reject(operationError || tx.error || new Error('Device-key transaction aborted'));
+      tx.oncomplete = () => {
+        try { resolve(result); }
+        catch (error) { reject(friendlyStorageError(error, 'Unable to access device-key storage')); }
+      };
+      tx.onerror = () => reject(operationError || friendlyStorageError(tx.error, 'Unable to access device-key storage'));
+      tx.onabort = () => reject(operationError || friendlyStorageError(tx.error, 'Unable to access device-key storage'));
     });
   } finally { db.close(); }
 }
@@ -117,7 +158,28 @@ export async function loadDevicePrivateKey(deviceId, indexedDBImpl) {
 }
 export async function deleteDevicePrivateKey(deviceId, indexedDBImpl) {
   assertDeviceId(deviceId);
-  await withStore('readwrite', store => store.delete(deviceId), indexedDBImpl);
+  const db = await openDatabase(indexedDBImpl);
+  try {
+    await new Promise((resolve, reject) => {
+      let tx;
+      try { tx = db.transaction(STORE_NAME, 'readwrite'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to delete device identity')); return; }
+      let failure;
+      try {
+        const store = tx.objectStore(STORE_NAME);
+        store.delete(deviceId);
+        // The recovery authority is a separate record keyed off the device;
+        // remove it with the identity so it can never bind to a later one.
+        store.delete(deviceId + ':recovery-authority');
+      } catch (error) {
+        failure = friendlyStorageError(error, 'Unable to delete device identity');
+        abortQuietly(tx);
+      }
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyStorageError(error, 'Unable to delete device identity')); } };
+      tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to delete device identity'));
+      tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to delete device identity'));
+    });
+  } finally { db.close(); }
   return { deviceId, deleted: true };
 }
 
@@ -150,36 +212,52 @@ export async function ensureDeviceIdentity(deviceId, { label = 'This device', in
   const db = await openDatabase(indexedDBImpl);
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
+      let tx;
+      try { tx = db.transaction(STORE_NAME, 'readwrite'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to create device identity')); return; }
       let identity;
       let operationError;
-      const get = store.get(deviceId);
-      get.onsuccess = () => {
-        const existing = get.result;
-        if (existing) {
+      try {
+        const store = tx.objectStore(STORE_NAME);
+        const get = store.get(deviceId);
+        get.onsuccess = () => {
           try {
-            assertDeviceKey(existing.privateKey);
-            if (!existing.publicKeyJwk || !existing.fingerprint) {
-              throw new Error('Legacy device key has no public identity metadata; refusing to replace it');
+            const existing = get.result;
+            if (existing) {
+              assertDeviceKey(existing.privateKey);
+              if (!existing.publicKeyJwk || !existing.fingerprint) {
+                throw new Error('Legacy device key has no public identity metadata; refusing to replace it');
+              }
+              assertPublicJwk(existing.publicKeyJwk);
+              identity = existing;
+              return;
             }
-            assertPublicJwk(existing.publicKeyJwk);
-            identity = existing;
-          } catch (error) { operationError = error; tx.abort(); }
-          return;
-        }
-        identity = {
-          deviceId, privateKey: pair.privateKey, publicKeyJwk, fingerprint,
-          label: String(label).trim().slice(0, 80) || 'This device',
-          keyAlgorithm: 'ECDH-P256', schemaVersion: 2,
-          registrationState: 'pending', savedAt: Date.now()
+            identity = {
+              deviceId, privateKey: pair.privateKey, publicKeyJwk, fingerprint,
+              label: String(label).trim().slice(0, 80) || 'This device',
+              keyAlgorithm: 'ECDH-P256', schemaVersion: 2,
+              registrationState: 'pending', savedAt: Date.now()
+            };
+            store.add(identity);
+          } catch (error) {
+            operationError = friendlyStorageError(error, 'Unable to create device identity');
+            abortQuietly(tx);
+          }
         };
-        store.add(identity);
+        get.onerror = () => {
+          operationError = friendlyStorageError(get.error, 'Unable to create device identity');
+          abortQuietly(tx);
+        };
+      } catch (error) {
+        operationError = friendlyStorageError(error, 'Unable to create device identity');
+        abortQuietly(tx);
+      }
+      tx.oncomplete = () => {
+        try { resolve(identity); }
+        catch (error) { reject(friendlyStorageError(error, 'Unable to create device identity')); }
       };
-      get.onerror = () => { operationError = get.error; tx.abort(); };
-      tx.oncomplete = () => resolve(identity);
-      tx.onerror = () => reject(operationError || tx.error || new Error('Unable to create device identity'));
-      tx.onabort = () => reject(operationError || tx.error || new Error('Unable to create device identity'));
+      tx.onerror = () => reject(operationError || friendlyStorageError(tx.error, 'Unable to create device identity'));
+      tx.onabort = () => reject(operationError || friendlyStorageError(tx.error, 'Unable to create device identity'));
     });
   } finally { db.close(); }
 }
@@ -278,42 +356,61 @@ export async function ensureDeviceSigningIdentity(deviceId, indexedDBImpl) {
         record.signingPrivateKey.algorithm?.namedCurve !== 'P-256' ||
         !record.signingPrivateKey.usages?.includes('sign'))
       throw new Error('Stored signing identity is invalid; refusing replacement');
-    const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v7');
+    const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v8');
     if (await fingerprintSigningPublicKey(record.signingPublicKeyJwk) !== record.signingFingerprint)
       throw new Error('Stored signing-key fingerprint mismatch');
     return { privateKey: record.signingPrivateKey, publicKeyJwk: record.signingPublicKeyJwk,
       fingerprint: record.signingFingerprint };
   }
-  const { generateDeviceSigningKeyPair } = await import('./chat-private-device-signing.js?v=e2ee-default-v7');
+  const { generateDeviceSigningKeyPair } = await import('./chat-private-device-signing.js?v=e2ee-default-v8');
   const pair = await generateDeviceSigningKeyPair();
   const db = await openDatabase(indexedDBImpl);
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const get = store.get(deviceId);
+      let tx;
+      try { tx = db.transaction(STORE_NAME, 'readwrite'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to save signing identity')); return; }
       let identity;
       let failure;
-      get.onsuccess = () => {
-        const current = get.result;
-        if (!current || current.fingerprint !== record.fingerprint) {
-          failure = new Error('ECDH identity changed while binding signing key');
-          tx.abort(); return;
-        }
-        if (current.signingPrivateKey || current.signingPublicKeyJwk || current.signingFingerprint) {
-          failure = new Error('Signing identity changed concurrently; reload device state');
-          tx.abort(); return;
-        }
-        identity = { ...current, signingPrivateKey: pair.privateKey,
-          signingPublicKeyJwk: pair.publicKeyJwk, signingFingerprint: pair.fingerprint,
-          signingKeyVersion: 1, schemaVersion: 2, signingCreatedAt: Date.now() };
-        store.put(identity);
+      try {
+        const store = tx.objectStore(STORE_NAME);
+        const get = store.get(deviceId);
+        get.onsuccess = () => {
+          try {
+            const current = get.result;
+            if (!current || current.fingerprint !== record.fingerprint) {
+              failure = new Error('ECDH identity changed while binding signing key');
+              abortQuietly(tx); return;
+            }
+            if (current.signingPrivateKey || current.signingPublicKeyJwk || current.signingFingerprint) {
+              failure = new Error('Signing identity changed concurrently; reload device state');
+              abortQuietly(tx); return;
+            }
+            identity = { ...current, signingPrivateKey: pair.privateKey,
+              signingPublicKeyJwk: pair.publicKeyJwk, signingFingerprint: pair.fingerprint,
+              signingKeyVersion: 1, schemaVersion: 2, signingCreatedAt: Date.now() };
+            store.put(identity);
+          } catch (error) {
+            failure = friendlyStorageError(error, 'Unable to save signing identity');
+            abortQuietly(tx);
+          }
+        };
+        get.onerror = () => {
+          failure = friendlyStorageError(get.error, 'Unable to save signing identity');
+          abortQuietly(tx);
+        };
+      } catch (error) {
+        failure = friendlyStorageError(error, 'Unable to save signing identity');
+        abortQuietly(tx);
+      }
+      tx.oncomplete = () => {
+        try {
+          resolve({ privateKey: identity.signingPrivateKey,
+            publicKeyJwk: identity.signingPublicKeyJwk, fingerprint: identity.signingFingerprint });
+        } catch (error) { reject(friendlyStorageError(error, 'Unable to save signing identity')); }
       };
-      get.onerror = () => { failure = get.error; tx.abort(); };
-      tx.oncomplete = () => resolve({ privateKey: identity.signingPrivateKey,
-        publicKeyJwk: identity.signingPublicKeyJwk, fingerprint: identity.signingFingerprint });
-      tx.onerror = () => reject(failure || tx.error || new Error('Unable to save signing identity'));
-      tx.onabort = () => reject(failure || tx.error || new Error('Unable to save signing identity'));
+      tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to save signing identity'));
+      tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to save signing identity'));
     });
   } finally { db.close(); }
 }
@@ -326,7 +423,7 @@ export async function loadDeviceSigningIdentity(deviceId, indexedDBImpl) {
       record.signingPrivateKey.algorithm?.namedCurve !== 'P-256' ||
       !record.signingPrivateKey.usages?.includes('sign'))
     throw new Error('Stored signing key is not a non-extractable P-256 ECDSA key');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v7');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v8');
   if (await fingerprintSigningPublicKey(record.signingPublicKeyJwk) !== record.signingFingerprint)
     throw new Error('Stored signing-key fingerprint mismatch');
   return { privateKey: record.signingPrivateKey, publicKeyJwk: record.signingPublicKeyJwk,
@@ -357,7 +454,7 @@ export async function replaceDeviceSigningIdentity(deviceId, identity, indexedDB
       !identity.privateKey.usages?.includes('sign') || !identity.publicKeyJwk ||
       !/^[a-f0-9]{64}$/.test(identity.fingerprint || ''))
     throw new TypeError('Invalid replacement signing key');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v7');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v8');
   if (await fingerprintSigningPublicKey(identity.publicKeyJwk) !== identity.fingerprint)
     throw new Error('Replacement signing-key fingerprint mismatch');
   const existing = await withStore('readonly', store => store.get(deviceId), indexedDBImpl);
@@ -379,7 +476,7 @@ export async function loadTemporaryDeviceSigningIdentity(deviceId, indexedDBImpl
       !record.privateKey.usages?.includes('sign') || !record.publicKeyJwk ||
       !/^[a-f0-9]{64}$/.test(record.fingerprint || ''))
     throw new Error('Temporary signing identity is invalid');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v7');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v8');
   if (await fingerprintSigningPublicKey(record.publicKeyJwk) !== record.fingerprint)
     throw new Error('Temporary signing-key fingerprint mismatch');
   return { privateKey: record.privateKey, publicKeyJwk: record.publicKeyJwk,

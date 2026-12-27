@@ -13,20 +13,20 @@
  * device wraps are the durable source of truth and are re-unwrapped after
  * a reload.
  */
-import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v7';
+import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v8';
 import { generateGroupEpochKey, encryptGroupText, decryptGroupText,
-  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v7';
+  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v8';
 import { signPrivateTextPayload, verifyPrivateTextPayload,
-  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v7';
+  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v8';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice, resetE2EEDeviceTrust,
   getGroupKeyState, getGroupDirectoryPage, createGroupEpochKey, putGroupKeyWraps,
-  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v7';
-import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v7';
-import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v7';
-import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js?v=e2ee-default-v7';
-import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js?v=e2ee-default-v7';
-import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery } from './chat-private-media-device-client.js?v=e2ee-default-v7';
-import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v7';
+  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v8';
+import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v8';
+import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v8';
+import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js?v=e2ee-default-v8';
+import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js?v=e2ee-default-v8';
+import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery } from './chat-private-media-device-client.js?v=e2ee-default-v8';
+import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v8';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';

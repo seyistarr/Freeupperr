@@ -8,8 +8,8 @@ import {
   resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, syncPrivateTextHistory,
   distributeGroupKeys,
   invalidatePrivateTextDirectory
-} from './chat-private-text-client.js?v=e2ee-default-v7';
-import { encryptPrivateFile, decryptPrivateFile } from './chat-private-file-crypto.js?v=e2ee-default-v7';
+} from './chat-private-text-client.js?v=e2ee-default-v8';
+import { encryptPrivateFile, decryptPrivateFile } from './chat-private-file-crypto.js?v=e2ee-default-v8';
 
 const api = {
   encrypt: encryptPrivateChatText,

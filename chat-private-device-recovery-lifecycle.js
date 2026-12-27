@@ -10,9 +10,9 @@ import {
   generateE2EERecoveryKit, encodeE2EERecoveryBundle,
   encryptE2EERecoveryBundle, decryptE2EERecoveryBundle,
   decodeE2EERecoveryBundle, importRecoverableIdentityPrivateKey
-} from './chat-private-recovery-crypto.js?v=e2ee-default-v7';
-import { generateRecoverableIdentityKeyPair } from './chat-private-recovery-crypto.js?v=e2ee-default-v7';
-import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v7';
+} from './chat-private-recovery-crypto.js?v=e2ee-default-v8';
+import { generateRecoverableIdentityKeyPair } from './chat-private-recovery-crypto.js?v=e2ee-default-v8';
+import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v8';
 
 const DB_NAME = 'freeupper-e2ee-device-keys';
 const DB_VERSION = 2;
@@ -47,18 +47,74 @@ function assertInputs({ deviceId, accountId, backupId, keyVersion }) {
     throw new TypeError('Valid device, account and backup context is required');
   }
 }
+// Safari can throw synchronously (e.g. DataCloneError re-cloning a CryptoKey
+// retrieved from IndexedDB) inside an event handler; uncaught, that aborts
+// the transaction with raw "IDBTransaction will abort..." text. Every handler
+// below is guarded and raw storage errors are replaced with friendly copy,
+// keeping the original on `cause` for console diagnostics.
+const RAW_IDB_ERROR_NAMES = new Set(['AbortError', 'ConstraintError', 'DataCloneError',
+  'DataError', 'InvalidStateError', 'NotFoundError', 'QuotaExceededError',
+  'ReadOnlyError', 'TransactionInactiveError', 'VersionError']);
+function friendlyStorageError(error, fallback) {
+  const message = String(error?.message || error || '');
+  if (error instanceof Error && !RAW_IDB_ERROR_NAMES.has(error.name) &&
+      !/IDBTransaction|DataCloneError/i.test(message)) return error;
+  const friendly = new Error(fallback);
+  if (error) friendly.cause = error;
+  return friendly;
+}
+function abortQuietly(tx) { try { tx.abort(); } catch { /* already finished */ } }
 function openDb(indexedDBImpl = globalThis.indexedDB) {
   if (!indexedDBImpl?.open) throw new Error('IndexedDB is unavailable');
   return new Promise((resolve, reject) => {
-    const request = indexedDBImpl.open(DB_NAME, DB_VERSION);
+    let request;
+    try { request = indexedDBImpl.open(DB_NAME, DB_VERSION); }
+    catch (error) { reject(friendlyStorageError(error, 'Unable to open E2EE key storage')); return; }
     request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME))
-        db.createObjectStore(STORE_NAME, { keyPath: 'deviceId' });
+      try {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE_NAME))
+          db.createObjectStore(STORE_NAME, { keyPath: 'deviceId' });
+      } catch (error) {
+        abortQuietly(request.transaction);
+        reject(friendlyStorageError(error, 'Unable to open E2EE key storage'));
+      }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Unable to open E2EE key storage'));
+    request.onsuccess = () => {
+      try { resolve(request.result); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to open E2EE key storage')); }
+    };
+    request.onerror = () => reject(friendlyStorageError(request.error, 'Unable to open E2EE key storage'));
     request.onblocked = () => reject(new Error('E2EE key storage upgrade is blocked'));
+  });
+}
+function readDeviceRecords(db, keys) {
+  return new Promise((resolve, reject) => {
+    let tx;
+    try { tx = db.transaction(STORE_NAME, 'readonly'); }
+    catch (error) { reject(friendlyStorageError(error, 'Unable to read E2EE key storage')); return; }
+    const results = new Array(keys.length).fill(null);
+    let failure;
+    try {
+      const store = tx.objectStore(STORE_NAME);
+      keys.forEach((key, index) => {
+        const request = store.get(key);
+        request.onsuccess = () => {
+          try { results[index] = request.result || null; }
+          catch (error) { failure = friendlyStorageError(error, 'Unable to read E2EE key storage'); abortQuietly(tx); }
+        };
+        request.onerror = () => {
+          failure = friendlyStorageError(request.error, 'Unable to read E2EE key storage');
+          abortQuietly(tx);
+        };
+      });
+    } catch (error) {
+      failure = friendlyStorageError(error, 'Unable to read E2EE key storage');
+      abortQuietly(tx);
+    }
+    tx.oncomplete = () => { try { resolve(results); } catch (error) { reject(friendlyStorageError(error, 'Unable to read E2EE key storage')); } };
+    tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to read E2EE key storage'));
+    tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to read E2EE key storage'));
   });
 }
 function fingerprintEcdh(jwk) {
@@ -91,22 +147,37 @@ async function persistNewIdentity(record, indexedDBImpl) {
   const db = await openDb(indexedDBImpl);
   try {
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const get = store.get(record.deviceId);
+      let tx;
+      try { tx = db.transaction(STORE_NAME, 'readwrite'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to persist recoverable device identity')); return; }
       let failure;
-      get.onsuccess = () => {
-        if (get.result) {
-          failure = new Error('Device identity already exists; refusing replacement');
-          tx.abort();
-          return;
-        }
-        store.add(record);
-      };
-      get.onerror = () => { failure = get.error; tx.abort(); };
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(failure || tx.error || new Error('Unable to persist recoverable device identity'));
-      tx.onabort = () => reject(failure || tx.error || new Error('Unable to persist recoverable device identity'));
+      try {
+        const store = tx.objectStore(STORE_NAME);
+        const get = store.get(record.deviceId);
+        get.onsuccess = () => {
+          try {
+            if (get.result) {
+              failure = new Error('Device identity already exists; refusing replacement');
+              abortQuietly(tx);
+              return;
+            }
+            store.add(record);
+          } catch (error) {
+            failure = friendlyStorageError(error, 'Unable to persist recoverable device identity');
+            abortQuietly(tx);
+          }
+        };
+        get.onerror = () => {
+          failure = friendlyStorageError(get.error, 'Unable to persist recoverable device identity');
+          abortQuietly(tx);
+        };
+      } catch (error) {
+        failure = friendlyStorageError(error, 'Unable to persist recoverable device identity');
+        abortQuietly(tx);
+      }
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyStorageError(error, 'Unable to persist recoverable device identity')); } };
+      tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to persist recoverable device identity'));
+      tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to persist recoverable device identity'));
     });
   } finally { db.close(); }
 }
@@ -122,30 +193,48 @@ async function persistNewIdentity(record, indexedDBImpl) {
  * is passed into the recovery-kit-encrypted history bundle. */
 export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl, rotate = false } = {}) {
   if (typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId)) throw new TypeError('Valid device ID required');
+  // The authority lives in its own record, never merged into the identity
+  // record: re-putting a retrieved identity record re-clones its CryptoKeys,
+  // which Safari throws on synchronously inside the IDB event handler,
+  // aborting the transaction (live iOS backup failure). The separate record
+  // contains only freshly generated values, so nothing retrieved is re-cloned.
+  const authorityRecordId = deviceId + ':recovery-authority';
   const db = await openDb(indexedDBImpl);
   try {
-    const existing = await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const request = tx.objectStore(STORE_NAME).get(deviceId);
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
+    const [existing, storedAuthority] = await readDeviceRecords(db, [deviceId, authorityRecordId]);
     if (!existing?.privateKey || !existing?.signingPrivateKey || !existing?.signingPublicKeyJwk)
       throw new Error('A fully registered local device identity is required');
+    const separateAuthority = storedAuthority?.forDeviceId === deviceId &&
+      storedAuthority.privateKey && storedAuthority.wrapKey && storedAuthority.iv &&
+      storedAuthority.ciphertext && storedAuthority.publicKeyJwk && storedAuthority.fingerprint
+      ? storedAuthority : null;
+    // Legacy fallback: authorities written before this fix are inline fields
+    // on the identity record. They are read-only here; the next mint/rotate
+    // writes the separate record and takes precedence from then on.
+    const legacyAuthority = !separateAuthority && existing.recoveryAuthorityPrivateKey &&
+      existing.recoveryAuthorityBackupCiphertext && existing.recoveryAuthorityBackupIv &&
+      existing.recoveryAuthorityWrapKey && existing.recoveryAuthorityPublicKeyJwk &&
+      existing.recoveryAuthorityFingerprint
+      ? { privateKey: existing.recoveryAuthorityPrivateKey,
+          wrapKey: existing.recoveryAuthorityWrapKey,
+          iv: existing.recoveryAuthorityBackupIv,
+          ciphertext: existing.recoveryAuthorityBackupCiphertext,
+          publicKeyJwk: existing.recoveryAuthorityPublicKeyJwk,
+          fingerprint: existing.recoveryAuthorityFingerprint }
+      : null;
+    const currentAuthority = separateAuthority || legacyAuthority;
     // rotate:true mints a fresh authority for a new backup generation, so a
     // previously saved envelope + old recovery kit can no longer authorize
     // recovery against the new backup.
-    if (!rotate && existing.recoveryAuthorityPrivateKey && existing.recoveryAuthorityBackupCiphertext &&
-        existing.recoveryAuthorityBackupIv && existing.recoveryAuthorityWrapKey &&
-        existing.recoveryAuthorityPublicKeyJwk && existing.recoveryAuthorityFingerprint) {
+    if (!rotate && currentAuthority) {
       const plaintext = await crypto.subtle.decrypt({
-        name:'AES-GCM', iv:existing.recoveryAuthorityBackupIv,
+        name:'AES-GCM', iv:currentAuthority.iv,
         additionalData:encoder.encode('freeupper-e2ee-recovery-authority-local-v1|' + deviceId)
-      }, existing.recoveryAuthorityWrapKey, existing.recoveryAuthorityBackupCiphertext);
-      return { privateKey:existing.recoveryAuthorityPrivateKey,
+      }, currentAuthority.wrapKey, currentAuthority.ciphertext);
+      return { privateKey:currentAuthority.privateKey,
         backupRecord:JSON.parse(new TextDecoder().decode(plaintext)),
-        publicKeyJwk:existing.recoveryAuthorityPublicKeyJwk,
-        fingerprint:existing.recoveryAuthorityFingerprint };
+        publicKeyJwk:currentAuthority.publicKeyJwk,
+        fingerprint:currentAuthority.fingerprint };
     }
     const authority = await generateRecoverableIdentityKeyPair('device-signing');
     const publicKeyJwk = await crypto.subtle.exportKey('jwk', authority.publicKey);
@@ -153,34 +242,62 @@ export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl, rot
     const wrapKey = await crypto.subtle.generateKey(
       {name:'AES-GCM',length:256}, false, ['encrypt','decrypt']);
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const backupCiphertext = await crypto.subtle.encrypt({
+    const ciphertext = await crypto.subtle.encrypt({
       name:'AES-GCM',iv,
       additionalData:encoder.encode('freeupper-e2ee-recovery-authority-local-v1|' + deviceId)
     }, wrapKey, encoder.encode(JSON.stringify(authority.backupRecord)));
+    const expectedFingerprint = currentAuthority?.fingerprint || undefined;
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const get = store.get(deviceId);
+      let tx;
+      try { tx = db.transaction(STORE_NAME, 'readwrite'); }
+      catch (error) { reject(friendlyStorageError(error, 'Unable to persist recovery authority')); return; }
       let failure;
-      get.onsuccess = () => {
-        const current = get.result;
-        if (!current || (!rotate && current.recoveryAuthorityPrivateKey) ||
-            (rotate && current.recoveryAuthorityFingerprint !==
-              (existing.recoveryAuthorityFingerprint || undefined) &&
-             current.recoveryAuthorityFingerprint)) {
-          failure = new Error('Recovery authority changed concurrently; reload device state');
-          tx.abort(); return;
+      const current = { identity: undefined, authority: undefined };
+      let pending = 2;
+      const decide = () => {
+        try {
+          const currentFingerprint = current.authority?.fingerprint ||
+            current.identity?.recoveryAuthorityFingerprint || undefined;
+          if (!current.identity ||
+              (currentFingerprint && currentFingerprint !== expectedFingerprint)) {
+            failure = new Error('Recovery authority changed concurrently; reload device state');
+            abortQuietly(tx); return;
+          }
+          tx.objectStore(STORE_NAME).put({
+            deviceId: authorityRecordId, forDeviceId: deviceId,
+            privateKey: authority.privateKey, wrapKey, iv, ciphertext,
+            publicKeyJwk, fingerprint, createdAt: Date.now()
+          });
+        } catch (error) {
+          failure = friendlyStorageError(error, 'Unable to persist recovery authority');
+          abortQuietly(tx);
         }
-        store.put({ ...current, recoveryAuthorityPrivateKey:authority.privateKey,
-          recoveryAuthorityWrapKey:wrapKey, recoveryAuthorityBackupIv:iv,
-          recoveryAuthorityBackupCiphertext,
-          recoveryAuthorityPublicKeyJwk:publicKeyJwk,
-          recoveryAuthorityFingerprint:fingerprint, recoveryAuthorityCreatedAt:Date.now() });
       };
-      get.onerror = () => { failure = get.error; tx.abort(); };
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(failure || tx.error || new Error('Unable to persist recovery authority'));
-      tx.onabort = () => reject(failure || tx.error || new Error('Unable to persist recovery authority'));
+      try {
+        const store = tx.objectStore(STORE_NAME);
+        [['identity', deviceId], ['authority', authorityRecordId]].forEach(([slot, key]) => {
+          const get = store.get(key);
+          get.onsuccess = () => {
+            try {
+              current[slot] = get.result || null;
+              if (--pending === 0) decide();
+            } catch (error) {
+              failure = friendlyStorageError(error, 'Unable to persist recovery authority');
+              abortQuietly(tx);
+            }
+          };
+          get.onerror = () => {
+            failure = friendlyStorageError(get.error, 'Unable to persist recovery authority');
+            abortQuietly(tx);
+          };
+        });
+      } catch (error) {
+        failure = friendlyStorageError(error, 'Unable to persist recovery authority');
+        abortQuietly(tx);
+      }
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyStorageError(error, 'Unable to persist recovery authority')); } };
+      tx.onerror = () => reject(failure || friendlyStorageError(tx.error, 'Unable to persist recovery authority'));
+      tx.onabort = () => reject(failure || friendlyStorageError(tx.error, 'Unable to persist recovery authority'));
     });
     return { privateKey:authority.privateKey, backupRecord:authority.backupRecord, publicKeyJwk, fingerprint };
   } finally { db.close(); }
@@ -193,12 +310,7 @@ export async function createRecoverableDeviceIdentity({
   assertInputs({ deviceId, accountId, backupId, keyVersion });
   const db = await openDb(indexedDBImpl);
   try {
-    const existing = await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const request = tx.objectStore(STORE_NAME).get(deviceId);
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
+    const [existing] = await readDeviceRecords(db, [deviceId]);
     if (existing) throw new Error('Device identity already exists; use explicit recovery or rotation');
   } finally { db.close(); }
 
@@ -254,7 +366,7 @@ export async function restoreRecoverableDeviceIdentity({
   label = 'Recovered device', indexedDBImpl
 } = {}) {
   assertInputs({ deviceId, accountId, backupId, keyVersion });
-  const secret = (await import('./chat-private-recovery-crypto.js?v=e2ee-default-v7')).parseE2EERecoveryKit(recoveryKit);
+  const secret = (await import('./chat-private-recovery-crypto.js?v=e2ee-default-v8')).parseE2EERecoveryKit(recoveryKit);
   let decoded;
   try {
     const plaintext = await decryptE2EERecoveryBundle({
