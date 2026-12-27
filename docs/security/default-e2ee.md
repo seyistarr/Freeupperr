@@ -22,3 +22,5 @@ notes are not encrypted conversations.
   "Waiting to sync history…".
 - An optional recovery kit lives in Settings under Security. It is the
   fallback when no device that can read the history ever comes back.
+
+<!-- Deploy retrigger 2026-12-27: main run regressions flake skipped deploy-production for BK-4 fix. -->
