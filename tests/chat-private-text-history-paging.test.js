@@ -39,9 +39,18 @@ test('complete encrypted history fetch pages older rows and includes the final s
   assert.equal(calls.every(call=>call.filters.some(([key,value])=>key==='conversation_id'&&value===conversationId)),true);
 });
 
-test('complete history backup refuses to skip legacy plaintext or mixed-mode rows',async()=>{
+test('history backup skips legacy plaintext rows and keeps only encrypted rows',async()=>{
+  const legacy=row(20,{encryption_version:null,encrypted_payload:null,text:'legacy plaintext'});
+  const media=row(23,{encryption_version:null,encrypted_payload:null,text:'caption',message_type:'image'});
+  const {sb}=client([legacy,row(1),media,row(2)]);
+  const result=await fetchCompleteEncryptedPrivateTextHistory({
+    sb,userId,conversationIds:[conversationId],pageSize:2
+  });
+  assert.deepEqual(result.map(x=>x.id),[row(1).id,row(2).id]);
+});
+
+test('history backup still refuses corrupt encrypted rows and empty history',async()=>{
   for(const invalid of [
-    row(20,{encryption_version:null,encrypted_payload:null,text:'legacy plaintext'}),
     row(21,{text:'plaintext leaked alongside ciphertext'}),
     row(22,{encrypted_payload:null})
   ]) {
@@ -50,6 +59,10 @@ test('complete history backup refuses to skip legacy plaintext or mixed-mode row
       sb,userId,conversationIds:[conversationId],pageSize:1
     }),/not stored as encrypted-only ciphertext/);
   }
+  const legacyOnly=client([row(20,{encryption_version:null,encrypted_payload:null,text:'legacy'})]);
+  await assert.rejects(fetchCompleteEncryptedPrivateTextHistory({
+    sb:legacyOnly.sb,userId,conversationIds:[conversationId]
+  }),/No encrypted messages to back up yet/);
 });
 
 test('history fetch rejects invalid conversation IDs before querying messages',async()=>{

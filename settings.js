@@ -509,6 +509,336 @@
     await sb.auth.signOut();
   }
 
+
+  // ─── ENCRYPTED BACKUP (optional recovery kit) ─────────────
+  // Private 1:1 text is encrypted by default; this panel is the only
+  // user-facing encryption surface. Logic is account-scoped: it covers all
+  // of the user's 1:1 conversations, not one chat.
+  function privateTextApi() {
+    if (window.FreeUpperPrivateText) return Promise.resolve(window.FreeUpperPrivateText);
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      function finish(fn, value) { if (!settled) { settled = true; fn(value); } }
+      // A stale/mixed-version module graph fails to link silently; retry
+      // with a fresh versioned import and surface the real module error
+      // instead of a generic offline message.
+      var timer = setTimeout(function () {
+        import('/chat-private-text-bridge.js?v=e2ee-default-v13').then(function () {
+          if (window.FreeUpperPrivateText) finish(resolve, window.FreeUpperPrivateText);
+          else finish(reject, new Error('Encryption module failed to initialize.'));
+        }, function (error) {
+          console.error('Encryption module failed to load:', error);
+          finish(reject, new Error('Encryption module failed to load: ' +
+            (error && error.message || error)));
+        });
+      }, 8000);
+      window.addEventListener('freeupper-private-text-ready', function () {
+        clearTimeout(timer);
+        finish(resolve, window.FreeUpperPrivateText);
+      }, { once: true });
+      if (window.FreeUpperPrivateText) {
+        clearTimeout(timer);
+        finish(resolve, window.FreeUpperPrivateText);
+      }
+    });
+  }
+  function bindEncryptedBackupPanel() {
+    var panel = document.getElementById('fuE2EERecoveryPanel');
+    if (!panel || panel.dataset.bound) return;
+    panel.dataset.bound = '1';
+    var status = panel.querySelector('#fuE2EERecoveryStatus');
+    function currentUserId() {
+      var user = getCurrentUser();
+      return user && user.id;
+    }
+    // Never surface raw storage/clone errors (Safari IndexedDB abort text
+    // reached users verbatim); keep only known safe, actionable messages.
+    function friendlyBackupError(error, action) {
+      console.error('Encrypted backup ' + action + ' failed:', error);
+      var message = error && error.message || '';
+      if (/^No private chats/.test(message) ||
+          /^Sign in again/.test(message) ||
+          /^No encrypted private-text messages/.test(message) ||
+          /recovery kit is incorrect/i.test(message) ||
+          /Invalid FreeUpper recovery kit/i.test(message) ||
+          /^Encrypted recovery backup was not found/.test(message) ||
+          /^Encryption module failed to load/.test(message) ||
+          /^Too many recovery attempts/.test(message) ||
+          /^Enter a valid recovery code/.test(message) ||
+          /^No encrypted backup was found/.test(message) ||
+          /recovery code is incorrect/i.test(message) ||
+          /^This backup generation is not the registered one/.test(message) ||
+          /^Recovery authority on this device does not match/.test(message) ||
+          /^This backup belongs to a different account/.test(message) ||
+          /enter your recovery code again/.test(message))
+        return message;
+      var diagnostic = error && /^BK-\d+[a-z]?$/.test(error.code || '') &&
+          /^[a-z-]+$/.test(error.stage || '')
+        ? ' (' + error.code + ': ' + error.stage + ')' : '';
+      if (action === 'restore')
+        return 'Restore could not be completed on this device' + diagnostic + '. Check the backup ID and recovery kit, then try again.';
+      if (action === 'approve')
+        return 'Approval could not be completed on this device' + diagnostic + '. Please try again.';
+      if (action === 'auto-restore')
+        return 'Restore could not be completed on this device' + diagnostic + '. Check your recovery code, then try again.';
+      return 'Backup could not be created' + diagnostic + '. Please try again; if it keeps happening, reopen FreeUpper and retry.';
+    }
+    async function fetchRecoveryConversationIds(userId) {
+      var ids = [];
+      for (var offset = 0; ; offset += 500) {
+        var result = await sb.from('conversations')
+          .select('id')
+          .eq('is_group', false).eq('is_note', false)
+          .or('user1_id.eq.' + userId + ',user2_id.eq.' + userId)
+          .order('id', { ascending: true })
+          .range(offset, offset + 499);
+        if (result.error) throw result.error;
+        ids.push.apply(ids, (result.data || []).map(function (item) { return item.id; }));
+        if (!result.data || result.data.length < 500) break;
+      }
+      return ids;
+    }
+    async function refreshPendingDevices() {
+      var container = panel.querySelector('#fuE2EEPendingDevices');
+      var userId = currentUserId();
+      if (!container || !userId) return;
+      try {
+        var security = await privateTextApi();
+        var listed = await security.listDevices({ sb: sb, userId: userId });
+        var pending = (listed.devices || []).filter(function (item) {
+          return item.status === 'pending' && item.device_id !== listed.ownDeviceId;
+        });
+        container.innerHTML = '';
+        if (!pending.length) return;
+        var heading = document.createElement('div');
+        heading.style.cssText = 'font-size:13px;font-weight:700;margin:16px 0 8px';
+        heading.textContent = 'Devices awaiting approval (' + pending.length + ')';
+        container.appendChild(heading);
+        pending.forEach(function (item) {
+          var row = document.createElement('div');
+          row.style.cssText = 'display:flex;gap:12px;align-items:center;margin-top:8px;padding:12px;border:1px solid rgba(128,128,128,.22);border-radius:14px;background:rgba(128,128,128,.07)';
+          var info = document.createElement('div');
+          info.style.cssText = 'flex:1 1 auto;min-width:0;text-align:left';
+          var label = document.createElement('div');
+          label.style.cssText = 'font-size:13.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+          label.textContent = item.label || 'Recovered device';
+          var fingerprint = document.createElement('div');
+          fingerprint.style.cssText = 'font-size:11px;opacity:.6;margin-top:2px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+          fingerprint.textContent = 'Key ' + String(item.fingerprint || '').slice(0, 16);
+          info.append(label, fingerprint);
+          var approve = document.createElement('button');
+          approve.type = 'button';
+          approve.style.cssText = 'width:auto;flex:none;padding:9px 16px;border-radius:10px;border:none;background:var(--p);color:#fff;font-size:13px;font-weight:650;cursor:pointer';
+          approve.textContent = 'Approve';
+          approve.onclick = async function () {
+            approve.disabled = true;
+            try {
+              await security.approveDevice({ sb: sb, userId: userId, targetDeviceId: item.device_id });
+              status.textContent = 'Device approved. It can now use its restored encrypted history.';
+              await refreshPendingDevices();
+            } catch (error) {
+              status.textContent = friendlyBackupError(error, 'approve');
+              approve.disabled = false;
+            }
+          };
+          row.append(info, approve);
+          container.appendChild(row);
+        });
+      } catch (e) { /* Device list is best-effort in this panel. */ }
+    }
+    var autoStatusEl = panel.querySelector('#fuAutoBackupStatus');
+    var setupButton = panel.querySelector('#fuSetupAutoBackup');
+    var summaryEl = document.getElementById('fuAutoBackupSummary');
+    var autoBackupState = null;
+    function formatBackupTime(value) {
+      if (!value) return '';
+      var date = new Date(value);
+      return isNaN(date.getTime()) ? '' : date.toLocaleString();
+    }
+    async function refreshAutoBackupStatus() {
+      var userId = currentUserId();
+      if (!userId || !autoStatusEl) return;
+      try {
+        var security = await privateTextApi();
+        autoBackupState = await security.autoBackupStatus({ sb: sb, userId: userId });
+        if (!autoBackupState.hasBackup) {
+          autoStatusEl.textContent = 'Encrypted backup is off. Turn it on to protect your history if you lose this device.';
+          if (summaryEl) summaryEl.textContent = 'Off — set up a recovery code';
+          setupButton.textContent = 'Turn on encrypted backup';
+        } else if (autoBackupState.enabledOnThisDevice) {
+          autoStatusEl.textContent = 'Encrypted backup is on for this device.' +
+            (autoBackupState.lastBackedUpAt
+              ? ' Last backed up ' + formatBackupTime(autoBackupState.lastBackedUpAt) + '.' : '') +
+            (autoBackupState.truncated
+              ? ' Only your most recent history fits one snapshot; older history still syncs from your other devices.' : '');
+          if (summaryEl) summaryEl.textContent = 'On' +
+            (autoBackupState.lastBackedUpAt
+              ? ' — last backed up ' + formatBackupTime(autoBackupState.lastBackedUpAt) : '');
+          setupButton.textContent = 'Regenerate recovery code';
+        } else {
+          autoStatusEl.textContent = 'An encrypted backup exists, but automatic backup is not enabled on this device. Enter your recovery code below to restore your history and resume automatic backup here.';
+          if (summaryEl) summaryEl.textContent = 'Backup found — enter recovery code on this device';
+          setupButton.textContent = 'Regenerate recovery code';
+          var input = panel.querySelector('#fuRecoveryCodeInput');
+          if (input && window.location.hash === '#encrypted-backup') input.focus();
+        }
+        if (autoBackupState.lastError)
+          autoStatusEl.textContent += ' Last attempt: ' +
+            (/IDBTransaction|DataCloneError|AbortError|ConstraintError|QuotaExceededError/i.test(autoBackupState.lastError)
+              ? 'could not be saved on this device; it will retry automatically.'
+              : autoBackupState.lastError);
+      } catch (e) {
+        autoStatusEl.textContent = 'Encrypted backup status is unavailable right now.';
+      }
+    }
+    setupButton.onclick = async function () {
+      var userId = currentUserId();
+      if (!userId) { status.textContent = 'Sign in again to set up encrypted backup.'; return; }
+      var regenerate = !!(autoBackupState && autoBackupState.hasBackup);
+      if (regenerate && !window.confirm('Regenerate your recovery code?\n\nYour old code will stop working once the new backup is saved. Save the new code somewhere safe.'))
+        return;
+      setupButton.disabled = true;
+      status.textContent = 'Creating your encrypted backup…';
+      try {
+        var security = await privateTextApi();
+        await security.prepare({ sb: sb, userId: userId });
+        var result = await security.setupAutoBackup({
+          sb: sb, userId: userId, regenerate: regenerate
+        });
+        status.textContent = '';
+        var heading = document.createElement('div');
+        heading.style.cssText = 'font-size:13px;font-weight:700';
+        heading.textContent = 'Save your recovery code now — it is shown only once.';
+        status.appendChild(heading);
+        var note = document.createElement('div');
+        note.style.cssText = 'margin-top:6px';
+        note.textContent = result.warning +
+          ' Backed up ' + result.messageCount + ' message keys and ' +
+          result.groupEpochCount + ' group keys.' +
+          (result.skippedCount ? ' ' + result.skippedCount + ' not readable on this device yet and skipped.' : '') +
+          (result.enabledOnThisDevice ? '' : ' Automatic backup could not be enabled on this device; enter the code below to enable it.');
+        status.appendChild(note);
+        var codeBox = document.createElement('textarea');
+        codeBox.readOnly = true;
+        codeBox.value = result.recoveryCode;
+        codeBox.setAttribute('aria-label', 'Your one-time recovery code');
+        codeBox.style.cssText = 'width:100%;min-height:56px;margin-top:8px;padding:10px;border-radius:8px;user-select:all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;box-sizing:border-box';
+        status.appendChild(codeBox);
+        var copy = document.createElement('button');
+        copy.type = 'button'; copy.textContent = 'Copy recovery code';
+        copy.style.cssText = 'width:100%;margin-top:6px;padding:10px;border-radius:10px;font-weight:600;cursor:pointer';
+        copy.onclick = async function () {
+          try { await navigator.clipboard.writeText(result.recoveryCode); copy.textContent = 'Copied'; }
+          catch (e) { codeBox.focus(); codeBox.select(); }
+        };
+        status.appendChild(copy);
+        var download = document.createElement('button');
+        download.type = 'button'; download.textContent = 'Download recovery code';
+        download.style.cssText = 'width:100%;margin-top:6px;padding:10px;border-radius:10px;font-weight:600;cursor:pointer';
+        download.onclick = function () {
+          var blob = new Blob([
+            'FreeUpper recovery code\n\n' + result.recoveryCode +
+            '\n\nKeep this somewhere safe. Anyone with this code and access to your account can restore your encrypted chat history. FreeUpper cannot retrieve it.\n'
+          ], { type: 'text/plain' });
+          var url = URL.createObjectURL(blob);
+          var link = document.createElement('a');
+          link.href = url;
+          link.download = 'freeupper-recovery-code.txt';
+          link.click();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        };
+        status.appendChild(download);
+        var saved = document.createElement('button');
+        saved.type = 'button'; saved.textContent = 'I saved my recovery code';
+        saved.style.cssText = 'width:100%;margin-top:6px;padding:10px;border-radius:10px;font-weight:650;cursor:pointer';
+        saved.onclick = function () {
+          codeBox.value = '';
+          status.textContent = 'Encrypted backup is on. New snapshots upload automatically after you send or open chats.';
+          refreshAutoBackupStatus();
+        };
+        status.appendChild(saved);
+        await refreshAutoBackupStatus();
+      } catch (error) {
+        status.textContent = friendlyBackupError(error, 'create');
+      } finally { setupButton.disabled = false; }
+    };
+    panel.querySelector('#fuRestoreAutoBackup').onclick = async function () {
+      var input = panel.querySelector('#fuRecoveryCodeInput');
+      var recoveryCode = (input.value || '').trim();
+      var userId = currentUserId();
+      if (!recoveryCode) { status.textContent = 'Enter your recovery code first.'; input.focus(); return; }
+      if (!userId) { status.textContent = 'Sign in again to restore your encrypted backup.'; return; }
+      var button = panel.querySelector('#fuRestoreAutoBackup');
+      button.disabled = true;
+      status.textContent = 'Decrypting your encrypted backup on this device…';
+      try {
+        var security = await privateTextApi();
+        var result;
+        try {
+          // Trusted/auto-trusted device: enable + restore history keys.
+          result = await security.enableAutoBackup({
+            sb: sb, userId: userId, recoveryCode: recoveryCode
+          });
+          status.textContent = 'History restored (' + result.restoredMessageCount +
+            ' message keys, ' + result.groupEpochCount + ' group keys). ' +
+            'Automatic encrypted backup is now on for this device.';
+        } catch (enableError) {
+          if (!/awaiting approval|revoked|pending|trusted device/i.test(enableError?.message || ''))
+            throw enableError;
+          // Pending/revoked device: the code is the explicit approval
+          // factor that trusts a fresh device identity.
+          result = await security.restoreAutoBackup({
+            sb: sb, userId: userId, recoveryCode: recoveryCode
+          });
+          status.textContent = result.deviceApprovalStillRequired
+            ? 'Restored ' + result.restoredMessageCount + ' message keys locally. This device is pending approval by an existing trusted device.'
+            : 'History restored and this device is now trusted for encryption (' +
+              result.restoredMessageCount + ' message keys, ' +
+              result.restoredGroupEpochCount + ' group keys).';
+        }
+        input.value = '';
+        await refreshAutoBackupStatus();
+        await refreshPendingDevices();
+      } catch (error) {
+        status.textContent = friendlyBackupError(error, 'auto-restore');
+      } finally { button.disabled = false; }
+    };
+    panel.querySelector('#fuRestoreE2EEBackup').onclick = async function () {
+      var backupId = window.prompt('Enter the backup ID from your recovery record:');
+      if (!backupId) return;
+      var recoveryKit = window.prompt('Enter your recovery kit. It is never sent to FreeUpper:');
+      if (!recoveryKit) return;
+      var button = panel.querySelector('#fuRestoreE2EEBackup');
+      var userId = currentUserId();
+      if (!userId) { status.textContent = 'Sign in again to restore an encrypted backup.'; return; }
+      button.disabled = true;
+      status.textContent = 'Decrypting and validating the backup…';
+      try {
+        var security = await privateTextApi();
+        var conversationIds = await fetchRecoveryConversationIds(userId);
+        if (!conversationIds.length)
+          throw new Error('No private chats were found for this account.');
+        var result = await security.restoreRecoveryBackup({
+          sb: sb, userId: userId, backupId: backupId,
+          recoveryKit: recoveryKit, conversationIds: conversationIds
+        });
+        status.textContent = result.deviceApprovalStillRequired
+          ? 'Restored ' + result.restoredMessageCount + ' historical message keys locally. This device is pending approval by an existing trusted device.'
+          : 'History restored and this device is now trusted for encryption (' + result.restoredMessageCount + ' historical message keys).';
+        await refreshPendingDevices();
+      } catch (error) {
+        status.textContent = friendlyBackupError(error, 'restore');
+      } finally { button.disabled = false; }
+    };
+    refreshPendingDevices();
+    refreshAutoBackupStatus();
+    if (window.location.hash === '#encrypted-backup')
+      document.getElementById('encrypted-backup')?.scrollIntoView();
+  }
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', bindEncryptedBackupPanel);
+  else bindEncryptedBackupPanel();
+
   // ─── EXPOSE ───────────────────────────────────────────────
   window.SettingsAPI = {
     updateFlags,

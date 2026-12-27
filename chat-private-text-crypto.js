@@ -4,9 +4,9 @@
  * Uses the existing non-extractable P-256 ECDH device identity and trusted
  * public-device directory. Every trusted sender/recipient device receives an
  * independently wrapped AES-256-GCM content key. This module does not decide
- * whether a conversation has been opted in; callers must fail closed.
+ * whether a conversation is a private 1:1; callers must fail closed.
  */
-import { fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
+import { fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v13';
 
 const VERSION = 1;
 const encoder = new TextEncoder();
@@ -79,8 +79,11 @@ export async function encryptPrivateText(plaintext, context, trustedDevices) {
   assertContext(context);
   if (typeof plaintext !== 'string' || !plaintext.length) throw new TypeError('Message text is required');
   if (encoder.encode(plaintext).byteLength > 64 * 1024) throw new Error('Private text message is too large');
-  if (!Array.isArray(trustedDevices) || trustedDevices.length < 2 || trustedDevices.length > 100)
-    throw new Error('Both participants must have trusted devices before private messaging');
+  // One device is enough: when the peer has no device yet the content key is
+  // wrapped for the sender's devices only and re-wrapped for the peer later.
+  // Zero devices would mean no envelope at all, which must never send.
+  if (!Array.isArray(trustedDevices) || trustedDevices.length < 1 || trustedDevices.length > 100)
+    throw new Error('At least one trusted device is required before private messaging');
   const seen = new Set();
   for (const device of trustedDevices) {
     assertDevice(device);

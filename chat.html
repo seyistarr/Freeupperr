@@ -60,7 +60,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer>
     </script>
     <script src="/js/freeupper-time.js"></script>
-    <script src="global.js?v=clean-urls-v1" defer></script>
+    <script src="global.js?v=smart-updates-v1" defer></script>
 <script src="auth.js?v=profile-setup-v1" defer></script>
 <script src="router.js?v=clean-urls-v1" defer></script>
 <script src="settings.js?v=interaction-sounds-v4" defer></script>
@@ -4401,9 +4401,9 @@ body .mfs{background:linear-gradient(180deg,var(--cl-bg1),var(--cl-bg2))}
                             <!-- ═══ end §2 ═══ -->
                         </div>
                         <div class="chat-actions">
-                            <button type="button" id="privateE2EEToggle" onclick="enablePrivateChatE2EE()" title="End-to-end encryption" style="display:none;align-items:center;gap:6px;padding:8px 10px;border:1px solid rgba(139,92,246,.28);border-radius:12px;background:var(--cl-card);color:var(--cl-text);font-size:12px;font-weight:600;">
-                                <span aria-hidden="true">🔒</span><span id="privateE2EEToggleLabel">Enable encryption</span>
-                            </button>
+                            <span id="privateE2EEIndicator" title="Messages in this chat are end-to-end encrypted" aria-label="End-to-end encrypted" style="display:none;align-items:center;gap:6px;padding:8px 10px;border:1px solid rgba(139,92,246,.28);border-radius:12px;background:var(--cl-card);color:var(--cl-text);font-size:12px;font-weight:600;">
+                                <span aria-hidden="true">🔒</span><span>Encrypted</span>
+                            </span>
                             <button onclick="openGroupSearch()" title="Search in conversation">
                                 <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                             </button>
@@ -5023,8 +5023,8 @@ body .mfs{background:linear-gradient(180deg,var(--cl-bg1),var(--cl-bg2))}
          The external script is loaded here (classic script, NOT module)
          so inline HTML handlers like onclick="sendComposer()" keep working.
          ============================================================ -->
-    <script type="module" src="/chat-private-text-bridge.js?v=e2ee-recovery-v3"></script>
-<script src="/chat.js?v=e2ee-recovery-v3" defer></script>
+    <script type="module" src="/chat-private-text-bridge.js?v=e2ee-default-v13"></script>
+<script src="/chat.js?v=e2ee-default-v13" defer></script>
 
     <!-- Styles for full-screen modal (new chat) -->
     <style>
