@@ -252,7 +252,7 @@
             sb, userId: currentUserId, conversationId: convId, rows: [data]
         });
         decoded.waitingForPeer = peerHasDevice === false;
-        kickHistorySync(convId);
+        if (typeof kickHistorySync === 'function') kickHistorySync(convId);
         Object.assign(decoded, localRow);
         prepareEncryptedMediaRow(decoded);
         return decoded;
@@ -2357,7 +2357,8 @@
 
         // Kick history sync BEFORE loading/rendering: wrap production for a
         // waiting peer device must not be gated behind this device's load.
-        if (privateTextConversation && !conv.is_group) kickHistorySync(convId);
+        if (privateTextConversation && !conv.is_group &&
+            typeof kickHistorySync === 'function') kickHistorySync(convId);
         await loadMessages(convId);
         if (selection !== activitySession || selectedConversationId !== convId) return;
         if (privateTextConversation && (conv.is_group || conv.otherUserId) &&
@@ -4346,7 +4347,7 @@
                     sb, userId: currentUserId, conversationId: convId, rows: [data]
                 });
                 savedMessage.waitingForPeer = !peerHasDevice;
-                kickHistorySync(convId);
+                if (typeof kickHistorySync === 'function') kickHistorySync(convId);
             }
             if (selectedConversationId !== convId) return;
             const idx = messages.findIndex(m => m.id === tempId);
