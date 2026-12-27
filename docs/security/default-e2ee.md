@@ -22,3 +22,7 @@ notes are not encrypted conversations.
   "Waiting to sync history…".
 - An optional recovery kit lives in Settings under Security. It is the
   fallback when no device that can read the history ever comes back.
+- Creating an encrypted backup backs up every message this device can
+  read and skips (and counts) rows it cannot read yet, instead of
+  aborting the whole backup; Settings shows the backed-up and skipped
+  counts alongside the recovery kit to save.
