@@ -174,6 +174,296 @@ function decodePrivatePlaintext(plaintext) {
   return { text: plaintext, replyTo: null };
 }
 // ---------------------------------------------------------------------------
+// Typed content (inner plaintext version fu:2, Phase 3)
+//
+// Media, voice, document and poll messages carry their whole payload inside
+// the encrypted plaintext, so the server only ever sees the outer
+// message_type plus ciphertext: captions, reply linkage, encrypted-file
+// descriptors (asset id, URL and the per-file key), poll text and poll
+// votes never reach the server in plaintext. The shape is
+//   { fu: 2, kind, caption, replyTo, items?, poll?, pollVote?,
+//     viewOnce?, voiceDuration? }
+// with kind one of text|media|image|video|voice|document|poll|poll_vote,
+// and validation is strict: exact keys per kind, capped strings and
+// descriptors checked field by field. Anything else fails closed, on send
+// (throw) and on receipt (decryption_error placeholder), never rendering
+// partially trusted content.
+// ---------------------------------------------------------------------------
+const PRIVATE_CONTENT_KINDS = new Set(
+  ['text', 'media', 'image', 'video', 'voice', 'document', 'poll', 'poll_vote']);
+const PRIVATE_ITEM_TYPES = new Set(['image', 'video', 'audio', 'document']);
+const B64URL = /^[A-Za-z0-9_-]+$/;
+const ISO_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function contentError(label) {
+  return new TypeError('Invalid private content: ' + label);
+}
+function assertExactKeys(value, required, optional, label) {
+  if (!isPlainObject(value)) throw contentError(label + ' must be an object');
+  const allowed = new Set([...required, ...optional]);
+  for (const key of required)
+    if (!Object.hasOwn(value, key)) throw contentError(label + ' is missing ' + key);
+  for (const key of Object.keys(value))
+    if (!allowed.has(key)) throw contentError(label + ' has unexpected key ' + key);
+}
+function assertCappedString(value, maxLength, label, { minLength = 0 } = {}) {
+  if (typeof value !== 'string' || value.length < minLength || value.length > maxLength)
+    throw contentError(label + ' must be a string of at most ' + maxLength + ' characters');
+}
+function assertHttpsUrl(value, label) {
+  assertCappedString(value, 4096, label, { minLength: 1 });
+  let url;
+  try { url = new URL(value); } catch { throw contentError(label + ' must be an https URL'); }
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password)
+    throw contentError(label + ' must be an https URL without credentials');
+}
+function assertB64Url(value, label, { minLength = 1, maxLength = 256 } = {}) {
+  if (typeof value !== 'string' || value.length < minLength ||
+      value.length > maxLength || !B64URL.test(value))
+    throw contentError(label + ' must be base64url');
+}
+// Canonical unpadded base64url of an exact byte length, matching the
+// descriptors chat-private-file-crypto.js produces: a 32-byte key is 43
+// characters and an 8-byte nonce prefix 11, with the unused trailing
+// bits of the final character zero.
+const B64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+function assertCanonicalB64Url(value, label, exactLength) {
+  assertB64Url(value, label, { minLength: exactLength, maxLength: exactLength });
+  if (B64URL_ALPHABET.indexOf(value[value.length - 1]) % 4 !== 0)
+    throw contentError(label + ' must be canonical base64url');
+}
+function assertDescriptorCore(descriptor, label) {
+  if (typeof descriptor.assetId !== 'string' || !UUID.test(descriptor.assetId))
+    throw contentError(label + '.assetId must be a UUID');
+  assertHttpsUrl(descriptor.url, label + '.url');
+  // Per-file content key and nonce prefix, exactly as the file-crypto
+  // descriptor carries them; anything else cannot decrypt the asset.
+  assertCanonicalB64Url(descriptor.key, label + '.key', 43);
+  assertCanonicalB64Url(descriptor.noncePrefix, label + '.noncePrefix', 11);
+  if (!Number.isSafeInteger(descriptor.chunkSize) ||
+      descriptor.chunkSize < 16 * 1024 || descriptor.chunkSize > 4 * 1024 * 1024)
+    throw contentError(label + '.chunkSize is out of range');
+  if (!Number.isSafeInteger(descriptor.size) || descriptor.size < 1)
+    throw contentError(label + '.size is out of range');
+  assertCappedString(descriptor.mime, 255, label + '.mime', { minLength: 3 });
+  if (!/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(descriptor.mime))
+    throw contentError(label + '.mime must be a canonical media type');
+}
+function validatePrivateItem(item, label) {
+  assertExactKeys(item,
+    ['assetId', 'url', 'key', 'noncePrefix', 'chunkSize', 'size', 'mime', 'name', 'type'],
+    ['width', 'height', 'duration', 'thumb'], label);
+  assertDescriptorCore(item, label);
+  assertCappedString(item.name, 255, label + '.name');
+  if (!PRIVATE_ITEM_TYPES.has(item.type))
+    throw contentError(label + '.type is not a supported item type');
+  for (const dimension of ['width', 'height']) {
+    if (item[dimension] !== undefined &&
+        (!Number.isFinite(item[dimension]) || item[dimension] <= 0 || item[dimension] > 1_000_000))
+      throw contentError(label + '.' + dimension + ' is out of range');
+  }
+  if (item.duration !== undefined &&
+      (!Number.isFinite(item.duration) || item.duration < 0 || item.duration > 604_800))
+    throw contentError(label + '.duration is out of range');
+  if (item.thumb !== undefined) {
+    assertExactKeys(item.thumb,
+      ['assetId', 'url', 'key', 'noncePrefix', 'chunkSize', 'size', 'mime'],
+      [], label + '.thumb');
+    assertDescriptorCore(item.thumb, label + '.thumb');
+  }
+}
+function validatePrivatePoll(poll) {
+  assertExactKeys(poll, ['question', 'options', 'expiresAt'], [], 'poll');
+  assertCappedString(poll.question, 300, 'poll.question', { minLength: 1 });
+  if (!poll.question.trim()) throw contentError('poll.question must not be blank');
+  if (!Array.isArray(poll.options) || poll.options.length < 2 || poll.options.length > 6)
+    throw contentError('poll.options must hold 2 to 6 options');
+  poll.options.forEach((option, index) => {
+    assertCappedString(option, 60, 'poll.options[' + index + ']', { minLength: 1 });
+    if (!option.trim()) throw contentError('poll.options[' + index + '] must not be blank');
+  });
+  if (poll.expiresAt !== null &&
+      (typeof poll.expiresAt !== 'string' || !ISO_TIMESTAMP.test(poll.expiresAt) ||
+       Number.isNaN(Date.parse(poll.expiresAt))))
+    throw contentError('poll.expiresAt must be an ISO timestamp or null');
+}
+function validatePrivatePollVote(pollVote) {
+  assertExactKeys(pollVote, ['pollId', 'optionIndex'], [], 'pollVote');
+  if (typeof pollVote.pollId !== 'string' || !UUID.test(pollVote.pollId))
+    throw contentError('pollVote.pollId must be a UUID');
+  if (pollVote.optionIndex !== null &&
+      (!Number.isSafeInteger(pollVote.optionIndex) ||
+       pollVote.optionIndex < 0 || pollVote.optionIndex > 5))
+    throw contentError('pollVote.optionIndex must be an integer from 0 to 5 or null');
+}
+// Item types each media-bearing kind may carry, and whether the kind is a
+// single-item message (an album is kind 'media', never kind 'image' x N).
+const PRIVATE_KIND_ITEMS = {
+  media: { types: ['image', 'video'], single: false },
+  image: { types: ['image'], single: false },
+  video: { types: ['video'], single: true },
+  voice: { types: ['audio'], single: true },
+  document: { types: ['document'], single: false }
+};
+/**
+ * Strictly validate one fu:2 typed-content object. Exact keys per kind:
+ * every kind carries fu/kind/caption/replyTo; media-bearing kinds add
+ * items (and may add viewOnce; voice may add voiceDuration), poll adds
+ * poll, poll_vote adds pollVote, and text may add viewOnce. Throws a
+ * TypeError on the first violation and returns the content unchanged.
+ */
+export function validatePrivateContent(content) {
+  if (!isPlainObject(content)) throw contentError('content must be an object');
+  if (content.fu !== 2) throw contentError('fu must be 2');
+  if (!PRIVATE_CONTENT_KINDS.has(content.kind))
+    throw contentError('kind is not a supported content kind');
+  const required = ['fu', 'kind', 'caption', 'replyTo'];
+  const optional = [];
+  if (content.kind === 'text') optional.push('viewOnce');
+  else if (content.kind === 'poll') required.push('poll');
+  else if (content.kind === 'poll_vote') required.push('pollVote');
+  else {
+    required.push('items');
+    optional.push('viewOnce');
+    if (content.kind === 'voice') optional.push('voiceDuration');
+  }
+  assertExactKeys(content, required, optional, 'content');
+  assertCappedString(content.caption, 8000, 'caption',
+    { minLength: content.kind === 'text' ? 1 : 0 });
+  if (content.replyTo !== null &&
+      (typeof content.replyTo !== 'string' || !UUID.test(content.replyTo)))
+    throw contentError('replyTo must be a UUID or null');
+  if (content.viewOnce !== undefined && typeof content.viewOnce !== 'boolean')
+    throw contentError('viewOnce must be a boolean');
+  if (content.voiceDuration !== undefined &&
+      (!Number.isFinite(content.voiceDuration) ||
+       content.voiceDuration < 0 || content.voiceDuration > 604_800))
+    throw contentError('voiceDuration is out of range');
+  if (content.items !== undefined) {
+    if (!Array.isArray(content.items) ||
+        content.items.length < 1 || content.items.length > 20)
+      throw contentError('items must hold 1 to 20 descriptors');
+    const rule = PRIVATE_KIND_ITEMS[content.kind];
+    if (rule.single && content.items.length !== 1)
+      throw contentError(content.kind + ' content carries exactly one item');
+    content.items.forEach((item, index) => {
+      validatePrivateItem(item, 'items[' + index + ']');
+      if (!rule.types.includes(item.type))
+        throw contentError('items[' + index + '].type does not match kind ' + content.kind);
+    });
+  }
+  if (content.poll !== undefined) validatePrivatePoll(content.poll);
+  if (content.pollVote !== undefined) validatePrivatePollVote(content.pollVote);
+  return content;
+}
+/**
+ * Decode a decrypted fu:2 plaintext into the row shape the renderer
+ * already understands, with every server-visible content field replaced
+ * by the decrypted values (outer metadata/media/poll fields are never
+ * merged in: the server must not be able to inject view-once state,
+ * media items or poll data into an encrypted row). Returns null when the
+ * plaintext is not fu:2 content (raw text or a fu:1 reply), and throws
+ * when it claims to be fu:2 but is invalid or its kind does not match
+ * the row's outer message_type, so the caller placeholders the row.
+ */
+export function decodePrivateContentRow(row, plaintext) {
+  if (typeof plaintext !== 'string' || !plaintext.startsWith('{')) return null;
+  let parsed;
+  try { parsed = JSON.parse(plaintext); } catch { return null; }
+  if (!isPlainObject(parsed) || parsed.fu !== 2) return null;
+  validatePrivateContent(parsed);
+  if (row?.message_type !== parsed.kind)
+    throw contentError('kind does not match the message type');
+  return {
+    ...row,
+    text: parsed.caption || '',
+    reply_to: parsed.replyTo,
+    decryption_error: false,
+    _encryptedContent: parsed,
+    metadata: {
+      ...(parsed.viewOnce ? { view_once: true } : {}),
+      ...(parsed.items ? { media_items: parsed.items.map(item => ({
+        type: item.type, url: null, name: item.name, size: item.size,
+        encrypted: item
+      })) } : {})
+    },
+    media_url: null,
+    media_urls: null,
+    poll_data: parsed.poll ? {
+      question: parsed.poll.question,
+      options: parsed.poll.options.map(text => ({ text, votes: 0 })),
+      totalVotes: 0,
+      expiresAt: parsed.poll.expiresAt,
+      _encrypted: true
+    } : null,
+    voice_duration: parsed.voiceDuration || null,
+    _pollVote: parsed.pollVote || null
+  };
+}
+// One decrypted plaintext to its renderable row: fu:2 typed content when
+// present (throwing on invalid content or a kind/message_type mismatch),
+// otherwise the legacy raw-text / fu:1-reply decoding.
+function decryptedPrivateRow(row, plaintext) {
+  const contentRow = decodePrivateContentRow(row, plaintext);
+  if (contentRow) return contentRow;
+  const decoded = decodePrivatePlaintext(plaintext);
+  return { ...row, text: decoded.text,
+    reply_to: decoded.replyTo || row.reply_to || null, decryption_error: false };
+}
+// The stored encrypted_payload must carry exactly the fields the sender
+// signed: extra keys are how plaintext (or a second, unsigned meaning)
+// would otherwise ride along inside the payload column. Checked at
+// decrypt entry for both payload versions, before signature verification
+// or any use of the payload. Envelope JWKs may carry the usual extra
+// members browsers export (use, key_ops, ext, alg) but never a private
+// component.
+const PRIVATE_DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
+export function assertExactPrivatePayloadKeys(payload, encryptionVersion) {
+  const label = 'encrypted payload';
+  if (encryptionVersion !== 1 && encryptionVersion !== 2)
+    throw contentError(label + ' version is unsupported');
+  assertExactKeys(payload, encryptionVersion === 1
+    ? ['version', 'algorithm', 'nonce', 'ciphertext', 'keyEnvelopes',
+       'senderDeviceId', 'signature']
+    : ['version', 'algorithm', 'epoch', 'nonce', 'ciphertext',
+       'senderDeviceId', 'signature'], [], label);
+  if (payload.version !== encryptionVersion || payload.algorithm !== 'A256GCM' ||
+      typeof payload.nonce !== 'string' || !payload.nonce ||
+      typeof payload.ciphertext !== 'string' || !payload.ciphertext ||
+      typeof payload.senderDeviceId !== 'string' ||
+      !PRIVATE_DEVICE_ID.test(payload.senderDeviceId))
+    throw contentError(label + ' fields are invalid');
+  assertExactKeys(payload.signature, ['algorithm', 'signature'], [], label + ' signature');
+  if (payload.signature.algorithm !== 'ES256' ||
+      typeof payload.signature.signature !== 'string' || !payload.signature.signature)
+    throw contentError(label + ' signature is invalid');
+  if (encryptionVersion === 2) {
+    if (!Number.isSafeInteger(payload.epoch) || payload.epoch < 1)
+      throw contentError(label + ' epoch is invalid');
+    return true;
+  }
+  if (!Array.isArray(payload.keyEnvelopes) ||
+      payload.keyEnvelopes.length < 1 || payload.keyEnvelopes.length > 100)
+    throw contentError(label + ' key envelopes are invalid');
+  for (const envelope of payload.keyEnvelopes) {
+    assertExactKeys(envelope,
+      ['accountId', 'deviceId', 'keyVersion', 'fingerprint',
+       'ephemeralPublicKey', 'salt', 'nonce', 'wrappedKey'], [],
+      label + ' key envelope');
+    const jwk = envelope.ephemeralPublicKey;
+    if (!isPlainObject(jwk) || 'd' in jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' ||
+        typeof jwk.x !== 'string' || !jwk.x || typeof jwk.y !== 'string' || !jwk.y)
+      throw contentError(label + ' key envelope public key is invalid');
+  }
+  return true;
+}
+// ---------------------------------------------------------------------------
 // Group epoch keys (payload version 2)
 // ---------------------------------------------------------------------------
 
@@ -405,11 +695,18 @@ export async function distributeGroupEpochKeys({ epochKeys, fetchPage, wrapDevic
   return distributed;
 }
 
-export async function encryptPrivateChatText({ sb, userId, conversationId, messageId, plaintext, replyTo = null }) {
-  if (replyTo !== null && !UUID.test(replyTo || ''))
-    throw new TypeError('Invalid encrypted-message reply target');
+function assertEncryptIdentity({ userId, conversationId, messageId }) {
   if (![userId, conversationId, messageId].every(value => typeof value === 'string' && UUID.test(value)))
     throw new TypeError('Invalid encrypted-message identity');
+}
+/**
+ * Encrypt one already-encoded inner plaintext (raw text, a fu:1 reply
+ * envelope or a fu:2 typed-content document) for the conversation: 1:1
+ * wraps a per-message key per device (payload v1), groups encrypt under
+ * the current epoch key (payload v2). The encoded form is the only thing
+ * that differs between text and typed content.
+ */
+async function encryptEncodedPrivatePlaintext({ sb, userId, conversationId, messageId, encodedPlaintext }) {
   const [identity, devices] = await Promise.all([
     localIdentity(sb, userId), directoryFor(sb, userId, conversationId)
   ]);
@@ -427,8 +724,7 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
     const { epoch, rawKey } = await obtainCurrentGroupEpochKey({
       sb, userId, conversationId, identity, ownDevices: devices, state
     });
-    const payload = await encryptGroupText(
-      encodePrivatePlaintext(plaintext, replyTo), context, epoch, rawKey);
+    const payload = await encryptGroupText(encodedPlaintext, context, epoch, rawKey);
     const signature = await signGroupTextPayload(payload, context, identity.signing.privateKey);
     // Fill in wraps for member devices beyond the first page (and any old
     // epochs new devices still miss) without blocking the send.
@@ -440,7 +736,7 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
         : typeof devices.peerHasDevice === 'boolean' ? devices.peerHasDevice : true
     };
   }
-  const payload = await encryptPrivateText(encodePrivatePlaintext(plaintext, replyTo), context, devices);
+  const payload = await encryptPrivateText(encodedPlaintext, context, devices);
   const signature = await signPrivateTextPayload(payload, context, identity.signing.privateKey);
   return {
     encryption_version: 1,
@@ -450,13 +746,40 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
       : devices.some(item => item.account_id !== userId)
   };
 }
+/**
+ * Encrypt a plain text message. Wire-compatible with already-deployed
+ * clients: a non-reply message stays the raw string, a reply rides in
+ * the fu:1 envelope so the server never learns the reply target.
+ */
+export async function encryptPrivateChatText({ sb, userId, conversationId, messageId, plaintext, replyTo = null }) {
+  if (replyTo !== null && !UUID.test(replyTo || ''))
+    throw new TypeError('Invalid encrypted-message reply target');
+  if (typeof plaintext !== 'string' || !plaintext.length)
+    throw new TypeError('Message text is required');
+  assertEncryptIdentity({ userId, conversationId, messageId });
+  return encryptEncodedPrivatePlaintext({ sb, userId, conversationId, messageId,
+    encodedPlaintext: encodePrivatePlaintext(plaintext, replyTo) });
+}
+/**
+ * Encrypt one fu:2 typed-content message (media, voice, document, poll,
+ * poll vote, or view-once text). The content is strictly validated
+ * before any device or directory work, then JSON-encoded as the inner
+ * plaintext; the caller stores it under message_type === content.kind
+ * with every plaintext content column null.
+ */
+export async function encryptPrivateChatContent({ sb, userId, conversationId, messageId, content }) {
+  assertEncryptIdentity({ userId, conversationId, messageId });
+  validatePrivateContent(content);
+  return encryptEncodedPrivatePlaintext({ sb, userId, conversationId, messageId,
+    encodedPlaintext: JSON.stringify(content) });
+}
 export async function decryptPrivateChatMessages({ sb, userId, conversationId, rows }) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
   // Mixed history is normal under default encryption: rows sent before the
-  // phase-1 rollout (and media/voice/poll/document rows, which are a later
-  // phase) are legacy plaintext and render as-is. V1 rows (1:1, and group
-  // rows from before epoch keys) and v2 group rows decrypt; anything else
-  // passes through untouched.
+  // phase-1 rollout (and media/voice/poll/document rows sent before the
+  // typed-content phase) are legacy plaintext and render as-is. V1 rows
+  // (1:1, and group rows from before epoch keys) and v2 group rows
+  // decrypt; anything else passes through untouched.
   const isEncryptedRow = row =>
     row?.encryption_version === 1 || row?.encryption_version === 2;
   if (!rows.some(isEncryptedRow))
@@ -517,6 +840,14 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
       output.push({ ...row, decryption_error: false });
       continue;
     }
+    // Exact-key payload shape first: a payload carrying fields beyond
+    // the signed set never reaches signature verification or decryption.
+    try {
+      assertExactPrivatePayloadKeys(row.encrypted_payload, row.encryption_version);
+    } catch {
+      output.push({ ...row, text: '', decryption_error: true });
+      continue;
+    }
     if (row.encryption_version === 2) {
       try {
         if (!devices.isGroup) throw new Error('Group payload outside a group conversation');
@@ -547,9 +878,7 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
         const rawKey = groupEpochKeyByEpoch.get(payload.epoch);
         if (!rawKey) throw groupKeyWaitingError();
         const text = await decryptGroupText(payload, context, rawKey);
-        const decoded = decodePrivatePlaintext(text);
-        output.push({ ...row, text: decoded.text,
-          reply_to: decoded.replyTo || row.reply_to || null, decryption_error: false });
+        output.push(decryptedPrivateRow(row, text));
       } catch {
         output.push({ ...row, text: '', decryption_error: true });
       }
@@ -616,9 +945,7 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
           row, restoredRecord: { context, historyKey }, authenticatedSenderKeys
         });
       }
-      const decoded = decodePrivatePlaintext(text);
-      output.push({ ...row, text: decoded.text,
-        reply_to: decoded.replyTo || row.reply_to || null, decryption_error: false });
+      output.push(decryptedPrivateRow(row, text));
     } catch {
       output.push({ ...row, text: '', decryption_error: true });
     }

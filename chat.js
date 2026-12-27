@@ -64,8 +64,8 @@
     let sb;
 
     // Encryption is on by default for private 1:1 and group chats: the
-    // predicate is the conversation shape, not an opt-in flag. It gates TEXT
-    // sends only; media/voice/poll/document keep their existing path for now.
+    // predicate is the conversation shape, not an opt-in flag. It gates
+    // text, media, voice, document and poll sends; notes stay plaintext.
     // (Name kept from phase 1: test pins and isolated harnesses reference it.)
     function isPrivateTextConversation(conversationId) {
         return conversations.some(conversation => conversation.id === conversationId &&
@@ -96,6 +96,153 @@
             // Close the race where the bridge initializes between the first read and listener registration.
             if (window.FreeUpperPrivateText) onReady();
         });
+    }
+
+    // ── Phase 3: encrypted media / voice / document / poll ──────────────────
+    // File bytes are encrypted on-device before upload; only ciphertext
+    // reaches Cloudinary (raw, generic name, no thumbnail/poster/metadata).
+    // The per-file key and all descriptors ride inside the v1/v2 message
+    // ciphertext. Decrypted bytes live only as in-memory object URLs.
+    const encryptedMediaObjectUrls = new Map(); // assetId -> object URL
+    const encryptedMediaHydrating = new Map();  // assetId -> Promise
+    const ENC_PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="100%" height="100%" fill="#241b3a"/><text x="50%" y="52%" fill="#a78bfa" font-family="sans-serif" font-size="15" text-anchor="middle">🔒 Encrypted media</text></svg>');
+
+    async function uploadEncryptedFile(file, kind, onProgress, signal) {
+        const security = await privateTextApi();
+        if (typeof security.encryptFile !== 'function')
+            throw new Error('Encrypted media module failed to initialize');
+        const assetId = privateTextMessageId();
+        const { ciphertext, descriptor } = await security.encryptFile(file, { assetId });
+        const generic = new File([ciphertext], assetId + '.bin',
+            { type: 'application/octet-stream' });
+        const result = await uploadToCloudinary(generic, 'raw', onProgress, signal);
+        return {
+            ...descriptor, url: result.url, type: kind,
+            name: file.name || '', size: file.size || descriptor.size
+        };
+    }
+
+    function encryptedItemObjectUrl(item) {
+        return item?.encrypted ? encryptedMediaObjectUrls.get(item.encrypted.assetId) || null : null;
+    }
+
+    async function hydrateEncryptedItem(item) {
+        const descriptor = item?.encrypted;
+        if (!descriptor) return item?.url || null;
+        const cached = encryptedMediaObjectUrls.get(descriptor.assetId);
+        if (cached) { item.url = cached; return cached; }
+        if (!encryptedMediaHydrating.has(descriptor.assetId)) {
+            encryptedMediaHydrating.set(descriptor.assetId, (async () => {
+                const security = await privateTextApi();
+                const response = await fetch(descriptor.url);
+                if (!response.ok) throw new Error('Encrypted media download failed');
+                const { assetId, key, noncePrefix, chunkSize, size, mime } = descriptor;
+                const plain = await security.decryptFile(await response.blob(),
+                    { assetId, key, noncePrefix, chunkSize, size, mime });
+                const objectUrl = URL.createObjectURL(plain);
+                encryptedMediaObjectUrls.set(descriptor.assetId, objectUrl);
+                return objectUrl;
+            })().finally(() => encryptedMediaHydrating.delete(descriptor.assetId)));
+        }
+        const objectUrl = await encryptedMediaHydrating.get(descriptor.assetId);
+        item.url = objectUrl;
+        if (item.type === 'image') item.thumb = objectUrl;
+        return objectUrl;
+    }
+
+    // After decryption, point the legacy render fields at placeholders and
+    // hydrate visible media lazily; object URLs then drive the existing
+    // gallery / lightbox / voice / document renderers unchanged.
+    function prepareEncryptedMediaRow(msg) {
+        const items = msg?.metadata?.media_items;
+        if (!Array.isArray(items) || !items.some(item => item.encrypted)) return msg;
+        if (msg.metadata.view_once) return msg; // decrypt only on open
+        for (const item of items) {
+            const ready = encryptedItemObjectUrl(item);
+            item.url = ready || ENC_PLACEHOLDER;
+            if (item.type === 'image' || item.type === 'video')
+                item.thumb = ready || ENC_PLACEHOLDER;
+        }
+        msg.media_url = items[0].url;
+        msg.media_urls = items.map(item => item.url);
+        if (msg.message_type === 'document' && items[0]) {
+            msg.metadata = { ...msg.metadata, name: items[0].name,
+                size: items[0].size, ext: docExt(items[0].name || '') };
+        }
+        return msg;
+    }
+
+    async function hydrateEncryptedMediaInView() {
+        const pending = [];
+        for (const msg of messages) {
+            const items = msg?.metadata?.media_items;
+            if (!Array.isArray(items) || msg.metadata.view_once) continue;
+            for (const item of items) {
+                if (item.encrypted && !encryptedItemObjectUrl(item) &&
+                    (item.type === 'image' || item.type === 'video'))
+                    pending.push(hydrateEncryptedItem(item).catch(() => null));
+            }
+        }
+        if (!pending.length) return;
+        await Promise.allSettled(pending);
+        for (const msg of messages) prepareEncryptedMediaRow(msg);
+        if (selectedConversationId) renderMessages();
+    }
+
+    async function sendEncryptedContent(convId, content, localRow = {}) {
+        const messageId = privateTextMessageId();
+        const security = await privateTextApi();
+        const encrypted = await security.encryptContent({
+            sb, userId: currentUserId, conversationId: convId, messageId, content
+        });
+        const { peerHasDevice, ...encryptedRow } = encrypted;
+        const payload = {
+            id: messageId, conversation_id: convId, sender_id: currentUserId,
+            text: null, message_type: content.kind, media_url: null,
+            media_urls: null, thumbnail_url: null, file_name: null,
+            reply_to: null, poll_data: null, link_previews: null,
+            voice_duration: null, duration: null, metadata: {},
+            ...encryptedRow
+        };
+        const { data, error } = await sb.from('messages').insert(payload).select().single();
+        if (error) throw error;
+        const [decoded] = await security.decrypt({
+            sb, userId: currentUserId, conversationId: convId, rows: [data]
+        });
+        decoded.waitingForPeer = peerHasDevice === false;
+        Object.assign(decoded, localRow);
+        prepareEncryptedMediaRow(decoded);
+        return decoded;
+    }
+
+    function applyEncryptedPollVotes() {
+        const latest = new Map(); // pollId|sender -> {optionIndex, at}
+        for (const msg of messages) {
+            if (msg.message_type !== 'poll_vote' || !msg._pollVote || msg.decryption_error) continue;
+            const key = msg._pollVote.pollId + '|' + msg.sender_id;
+            const prev = latest.get(key);
+            if (!prev || new Date(msg.created_at) >= new Date(prev.at))
+                latest.set(key, { optionIndex: msg._pollVote.optionIndex, at: msg.created_at });
+        }
+        for (const msg of messages) {
+            if (msg.message_type !== 'poll' || !msg.poll_data?._encrypted) continue;
+            const counts = msg.poll_data.options.map(() => 0);
+            let total = 0;
+            for (const [key, vote] of latest) {
+                if (!key.startsWith(msg.id + '|')) continue;
+                if (Number.isInteger(vote.optionIndex) && counts[vote.optionIndex] !== undefined) {
+                    counts[vote.optionIndex]++; total++;
+                }
+            }
+            msg.poll_data = { ...msg.poll_data,
+                options: msg.poll_data.options.map((option, i) => ({ ...option, votes: counts[i] })),
+                totalVotes: total };
+            const mine = latest.get(msg.id + '|' + currentUserId);
+            if (mine && Number.isInteger(mine.optionIndex))
+                pollVotesByMessage.set(msg.id, mine.optionIndex);
+            else pollVotesByMessage.delete(msg.id);
+        }
     }
 
     let cpIsAdmin = false;
@@ -894,10 +1041,13 @@
         return chips.join('') + (msg.text ? captionHtml(msg.text) : '');
     }
 
-    window.openMixedMedia = function(messageId, index) {
+    window.openMixedMedia = async function(messageId, index) {
         const msg = messages.find(m => m.id === messageId);
         const items = (msg && msg.metadata && msg.metadata.media_items) || [];
         if (!msg || !items[index]) return;
+        try { await Promise.all(items.map(item => hydrateEncryptedItem(item))); }
+        catch (e) { showToast(window.fuT('Unable to decrypt this media'), 'r'); return; }
+        prepareEncryptedMediaRow(msg);
         const authorName = msg.sender_id === currentUserId ? 'You' : chatPartnerName.textContent;
         openMediaLightbox(
             items.map(item => ({ url: item.url, type: item.type })),
@@ -965,6 +1115,25 @@
         if (!item) { showToast(window.fuT('Media unavailable'), 'r'); return; }
         if (msg.sender_id === currentUserId) {
             showToast(window.fuT('You cannot reopen your view-once media'), 'o');
+            return;
+        }
+        if (item.encrypted) {
+            try {
+                const objectUrl = await hydrateEncryptedItem(item);
+                if (openSession !== activitySession || openConversationId !== selectedConversationId) return;
+                markViewOnceConsumed(messageId, index);
+                // Best-effort durable consumption record; enforcement on an
+                // E2EE recipient device is inherently client-side.
+                try { await sb.from('view_once_consumptions').insert({
+                    message_id: messageId, media_index: index, viewer_id: currentUserId }); } catch (e) {}
+                const expiresAt = new Date(Date.now() +
+                    (msg.metadata.view_seconds ? msg.metadata.view_seconds * 1000 : 300000)).toISOString();
+                openMediaLightbox([{ url: objectUrl, type: item.type }], 0, messageId,
+                    resolveMsgSenderName(msg.sender_id), msg.created_at,
+                    { viewOnce: true, expiresAt, blobUrl: objectUrl });
+            } catch (err) {
+                showToast(window.fuT('Unable to open this private media'), 'r');
+            }
             return;
         }
         if (msg.metadata?.private_asset === true) {
@@ -1363,8 +1532,14 @@
     };
     // ═══ end CHANGE K.3 ═══
 
-    window.openImage = function(url, msgId) {
+    window.openImage = async function(url, msgId) {
         const msg = messages.find(m => m.id === msgId);
+        if (msg?.metadata?.media_items?.some(item => item.encrypted)) {
+            try { await Promise.all(msg.metadata.media_items.map(item => hydrateEncryptedItem(item))); }
+            catch (e) { showToast(window.fuT('Unable to decrypt this media'), 'r'); return; }
+            prepareEncryptedMediaRow(msg);
+            url = msg.media_url;
+        }
         const urls = (msg && msg.media_urls && msg.media_urls.length) ? msg.media_urls : [url];
         const items = urls.map(u => ({ url: u, type: 'image' }));
         const startIndex = Math.max(0, urls.indexOf(url));
@@ -1372,8 +1547,14 @@
         openMediaLightbox(items, startIndex, msgId, authorName, msg && msg.created_at);
     };
 
-    window.openVideo = function(url, msgId) {
+    window.openVideo = async function(url, msgId) {
         const msg = messages.find(m => m.id === msgId);
+        if (msg?.metadata?.media_items?.some(item => item.encrypted)) {
+            try { await Promise.all(msg.metadata.media_items.map(item => hydrateEncryptedItem(item))); }
+            catch (e) { showToast(window.fuT('Unable to decrypt this media'), 'r'); return; }
+            prepareEncryptedMediaRow(msg);
+            url = msg.media_url;
+        }
         const authorName = msg && msg.sender_id === currentUserId ? 'You' : chatPartnerName.textContent;
         openMediaLightbox([{ url, type: 'video' }], 0, msgId, authorName, msg && msg.created_at);
     };
@@ -2266,7 +2447,9 @@
             messages = loadedRows.filter(m => !(m.deleted_for || []).includes(currentUserId) &&
                 (m.expires_at === null || new Date(m.expires_at) > new Date()));
             messages.push(...local);
+            messages.forEach(prepareEncryptedMediaRow);
             await loadMyPollVotes(messages);
+            applyEncryptedPollVotes();
             if (convId !== selectedConversationId || session !== activitySession) return;
             await loadViewOnceConsumptions(convId);
             if (convId !== selectedConversationId || session !== activitySession) return;
@@ -2581,7 +2764,7 @@
         // de-dupe by id and sort, so a realtime/insert race can never repeat a message or a separator
         const seenIds = new Set();
         const ordered = messages
-            .filter(m => { if (seenIds.has(m.id)) return false; seenIds.add(m.id); return true; })
+            .filter(m => { if (m.message_type === 'poll_vote') return false; if (seenIds.has(m.id)) return false; seenIds.add(m.id); return true; })
             .map((m, i) => ({ m, i, t: (window.FreeUpperTime.parseTimestamp(m.created_at) || new Date(0)).getTime() }))
             .sort((a, b) => a.t - b.t || a.i - b.i)
             .map(x => x.m);
@@ -2772,6 +2955,7 @@
         });
 
         messagesArea.innerHTML = html;
+        void hydrateEncryptedMediaInView();
 
         messages.forEach(msg => {
             if (msg._pendingUrls && msg._pendingUrls.length) {
@@ -2895,7 +3079,13 @@
         voiceRAF = requestAnimationFrame(tickVoiceProgress);
     }
 
-    window.toggleVoicePlay = function(btn, url, msgId) {
+    window.toggleVoicePlay = async function(btn, url, msgId) {
+        const voiceMsg = messages.find(m => m.id === msgId);
+        const voiceItem = voiceMsg?.metadata?.media_items?.[0];
+        if (voiceItem?.encrypted && !encryptedItemObjectUrl(voiceItem)) {
+            try { url = await hydrateEncryptedItem(voiceItem); prepareEncryptedMediaRow(voiceMsg); }
+            catch (e) { showToast(window.fuT('Unable to decrypt this voice note'), 'r'); return; }
+        }
         if (!fuAudioEl) return;
         if (currentAudioMsgId === msgId && !fuAudioEl.paused) {
             stopCurrentVoice();
@@ -3000,6 +3190,10 @@
         if (!msg) return;
         pollVoteRequests.add(messageId);
         try {
+            if (msg.poll_data?._encrypted) {
+                await castEncryptedPollVote(msg, null);
+                return;
+            }
             const { data, error } = await sb.rpc('cast_chat_poll_vote', {
                 p_message_id: messageId,
                 p_option_index: null
@@ -3019,6 +3213,16 @@
         }
     };
 
+
+    async function castEncryptedPollVote(msg, optionIndex) {
+        const decoded = await sendEncryptedContent(msg.conversation_id, {
+            fu: 2, kind: 'poll_vote', caption: '', replyTo: null,
+            pollVote: { pollId: msg.id, optionIndex }
+        });
+        if (!messages.some(m => m.id === decoded.id)) messages.push(decoded);
+        applyEncryptedPollVotes();
+        renderMessages();
+    }
     window.handlePollOptionClick = async function(messageId, optionIdx) {
         const msg = messages.find(m => m.id === messageId);
         if (!msg || pollVoteRequests.has(messageId)) return;
@@ -3035,6 +3239,10 @@
         }
         pollVoteRequests.add(messageId);
         try {
+            if (poll._encrypted) {
+                await castEncryptedPollVote(msg, optionIdx);
+                return;
+            }
             const { data, error } = await sb.rpc('cast_chat_poll_vote', {
                 p_message_id: messageId,
                 p_option_index: optionIdx
@@ -3163,6 +3371,62 @@
             if (msg.message_type === 'text' && msg.text && !msg.decryption_error) {
                 for (const convId of targets)
                     await sendMessageToConv(msg.text, 'text', null, null, null, null, null, null, convId);
+                await Promise.all(targets.map(id => sb.from('conversations').update({ updated_at: new Date()
+                        .toISOString() }).eq('id', id)));
+                showToast(`Forwarded to ${targets.length} chat${targets.length > 1 ? 's' : ''}`, 'g');
+                return;
+            }
+            // Encrypted media/poll forward: reuse the ciphertext blobs and
+            // re-wrap the descriptor content for each target conversation.
+            // Legacy plaintext forwarded into a private chat is downloaded
+            // and encrypted first; it is never copied as plaintext there.
+            if (targets.some(id => isPrivateTextConversation(id)) &&
+                ['media','image','video','voice','document','poll'].includes(msg.message_type) &&
+                !msg.decryption_error) {
+                for (const convId of targets) {
+                    if (!isPrivateTextConversation(convId)) {
+                        await sendMessageToConv(msg.text || '', msg.message_type,
+                            msg._encryptedContent ? null : msg.media_url, null,
+                            msg.message_type === 'poll' ? msg.poll_data : null,
+                            msg._encryptedContent ? null : msg.media_urls,
+                            msg.voice_duration || null,
+                            msg._encryptedContent ? null : msg.metadata, convId);
+                        continue;
+                    }
+                    let content = msg._encryptedContent
+                        ? { ...msg._encryptedContent, replyTo: null }
+                        : null;
+                    if (!content && msg.message_type === 'poll' && msg.poll_data) {
+                        const poll = typeof msg.poll_data === 'string'
+                            ? JSON.parse(msg.poll_data) : msg.poll_data;
+                        content = { fu: 2, kind: 'poll', caption: '', replyTo: null,
+                            poll: { question: poll.question,
+                                options: poll.options.map(o => typeof o === 'string' ? o : o.text),
+                                expiresAt: poll.expiresAt || null } };
+                    }
+                    if (!content) {
+                        const sources = msg.metadata?.media_items?.length
+                            ? msg.metadata.media_items.map(item => ({ url: item.url, type: item.type, name: item.name }))
+                            : (msg.media_urls?.length ? msg.media_urls : [msg.media_url])
+                                .filter(Boolean).map(url => ({ url,
+                                    type: msg.message_type === 'voice' ? 'audio' : msg.message_type,
+                                    name: msg.metadata?.name || '' }));
+                        const items = [];
+                        for (const source of sources) {
+                            const response = await fetch(source.url);
+                            if (!response.ok) throw new Error('Forward download failed');
+                            const blob = await response.blob();
+                            items.push(await uploadEncryptedFile(
+                                new File([blob], source.name || 'file', { type: blob.type }),
+                                source.type));
+                        }
+                        content = { fu: 2, kind: msg.message_type, caption: msg.text || '',
+                            replyTo: null, items,
+                            ...(msg.message_type === 'voice'
+                                ? { voiceDuration: msg.voice_duration || 0 } : {}) };
+                    }
+                    await sendEncryptedContent(convId, content);
+                }
                 await Promise.all(targets.map(id => sb.from('conversations').update({ updated_at: new Date()
                         .toISOString() }).eq('id', id)));
                 showToast(`Forwarded to ${targets.length} chat${targets.length > 1 ? 's' : ''}`, 'g');
@@ -3897,11 +4161,37 @@
         if (mediaMeta && typeof mediaMeta === 'object' && !Object.keys(mediaMeta).length)
             mediaMeta = null;
         const privateConversation = isPrivateTextConversation(convId);
-        // Default encryption covers 1:1 and group TEXT only. Media, voice, polls and documents
-        // keep their existing path unchanged. View-once text cannot be stored
-        // encrypted yet, so it is blocked before anything is sent.
+        // Default encryption covers text, media, voice, documents and polls.
+        // Media senders encrypt file bytes before upload and call
+        // sendEncryptedContent directly; anything else reaching this funnel
+        // for a private chat fails closed instead of storing plaintext.
         if (privateConversation && type === 'text' && mediaMeta?.view_once) {
             showToast('View-once text is not available in private chats yet. Send it as a regular encrypted message.', 'o');
+            return;
+        }
+        if (privateConversation && type === 'poll' && pollData) {
+            try {
+                const decoded = await sendEncryptedContent(convId, {
+                    fu: 2, kind: 'poll', caption: '', replyTo: replyTo || null,
+                    poll: {
+                        question: pollData.question,
+                        options: (pollData.options || []).map(option =>
+                            typeof option === 'string' ? option : option.text),
+                        expiresAt: pollData.expiresAt || null
+                    }
+                });
+                if (selectedConversationId === convId) {
+                    if (!messages.some(m => m.id === decoded.id)) messages.push(decoded);
+                    applyEncryptedPollVotes();
+                    renderMessages(); scrollToBottom();
+                }
+            } catch (err) {
+                showToast('Encrypted poll not sent: ' + (err.message || 'device security unavailable'), 'r');
+            }
+            return;
+        }
+        if (privateConversation && type !== 'text') {
+            showToast('Encrypted media could not be prepared on this device', 'r');
             return;
         }
         const privateText = privateConversation && type === 'text' &&
@@ -3990,6 +4280,17 @@
         const msg = messages[idx];
         messages.splice(idx, 1);
         renderMessages();
+        if (msg._encryptedContent) {
+            sendEncryptedContent(msg.conversation_id, msg._encryptedContent)
+                .then(decoded => {
+                    if (selectedConversationId === msg.conversation_id &&
+                        !messages.some(m => m.id === decoded.id)) {
+                        messages.push(decoded); applyEncryptedPollVotes(); renderMessages();
+                    }
+                })
+                .catch(() => { msg.failed = true; messages.push(msg); renderMessages(); });
+            return;
+        }
         sendMessageToConv(msg.text, msg.message_type, msg.media_url, msg.reply_to, msg.poll_data, msg
         .media_urls, msg.voice_duration, msg.metadata, msg.conversation_id);
     };
@@ -4022,7 +4323,9 @@
                                         rows: [newMsg]
                                     });
                                     if (selectedConversationId !== newMsg.conversation_id) return;
+                                    prepareEncryptedMediaRow(decoded);
                                     if (!messages.some(m => m.id === decoded.id)) messages.push(decoded);
+                                    applyEncryptedPollVotes();
                                     renderMessages(); scrollToBottom();
                                     if (decoded.sender_id !== currentUserId) markVisibleMessagesRead(selectedConversationId);
                                 } catch (error) {
@@ -4059,7 +4362,9 @@
                                 });
                                 if (selectedConversationId !== updated.conversation_id) return;
                                 const idx = messages.findIndex(m => m.id === decoded.id);
+                                prepareEncryptedMediaRow(decoded);
                                 if (idx !== -1) messages[idx] = decoded;
+                                applyEncryptedPollVotes();
                                 renderMessages();
                             } catch (error) {
                                 console.error('Private message edit decryption failed:', error);
@@ -4459,8 +4764,21 @@
                 const durationSecs = Math.floor((Date.now() - startedAt) / 1000);
                 try {
                     showToast(window.fuT('Sending voice note…'), 'p');
-                    const result = await uploadToCloudinary(blob, 'video');
-                    await sendMessageToConv('', 'voice', result.url, replyTo, null, null, durationSecs, null, convId);
+                    if (isPrivateTextConversation(convId)) {
+                        const descriptor = await uploadEncryptedFile(
+                            new File([blob], 'voice.webm', { type: 'audio/webm' }), 'audio');
+                        encryptedMediaObjectUrls.set(descriptor.assetId, URL.createObjectURL(blob));
+                        const decoded = await sendEncryptedContent(convId, { fu: 2, kind: 'voice',
+                            caption: '', replyTo: replyTo || null, items: [descriptor],
+                            voiceDuration: durationSecs });
+                        if (selectedConversationId === convId &&
+                            !messages.some(m => m.id === decoded.id)) {
+                            messages.push(decoded); renderMessages(); scrollToBottom();
+                        }
+                    } else {
+                        const result = await uploadToCloudinary(blob, 'video');
+                        await sendMessageToConv('', 'voice', result.url, replyTo, null, null, durationSecs, null, convId);
+                    }
                 } catch (err) {
                     showToast(window.fuT('Failed to send voice note'), 'r');
                 }
@@ -6253,16 +6571,34 @@
         return savedForConv(kind);
     }
 
+    async function decryptSharedRows(convId, rows) {
+        let out = rows || [];
+        if (isPrivateTextConversation(convId) &&
+            out.some(row => row.encryption_version === 1 || row.encryption_version === 2)) {
+            const security = await privateTextApi();
+            out = await security.decrypt({ sb, userId: currentUserId, conversationId: convId, rows: out });
+            for (const row of out) {
+                prepareEncryptedMediaRow(row);
+                const items = row.metadata?.media_items || [];
+                if (!row.metadata?.view_once)
+                    await Promise.allSettled(items.map(item => hydrateEncryptedItem(item)));
+                prepareEncryptedMediaRow(row);
+            }
+        }
+        return out.filter(row => !row.decryption_error);
+    }
+
     async function fetchSharedItems(convId, tab) {
         if (tab === 'media') {
             const { data, error } = await sb.from('messages')
-                .select('id, sender_id, created_at, message_type, media_url, media_urls, metadata')
+                .select('id, sender_id, conversation_id, created_at, message_type, media_url, media_urls, metadata, encryption_version, encrypted_payload, text')
                 .eq('conversation_id', convId).in('message_type', ['image', 'video', 'media'])
                 .order('created_at', { ascending: false });
             if (error) throw error;
-            await prepSenderNames(data || []);
+            const decryptedData = await decryptSharedRows(convId, data || []);
+            await prepSenderNames(decryptedData);
             const out = [];
-            (data || []).forEach(m => {
+            decryptedData.forEach(m => {
                 if (m.metadata && m.metadata.view_once) return;
                 const who = resolveMsgSenderName(m.sender_id);
                 if (m.message_type === 'media') {
@@ -6302,23 +6638,24 @@
             return out;
         }
         if (tab === 'docs') {
-            const { data, error } = await sb.from('messages').select('id, media_url, metadata, created_at')
+            const { data, error } = await sb.from('messages').select('id, sender_id, conversation_id, media_url, metadata, created_at, message_type, encryption_version, encrypted_payload, text')
                 .eq('conversation_id', convId).eq('message_type', 'document')
                 .order('created_at', { ascending: false });
             if (error) throw error;
-            return (data || []).filter(m => m.media_url).map(m => {
+            return (await decryptSharedRows(convId, data || [])).filter(m => m.media_url).map(m => {
                 const name = (m.metadata && m.metadata.name) || safeDecode(m.media_url.split('?')[0].split('/').pop() || 'Document');
                 return { kind: 'doc', url: m.media_url, name, ext: (m.metadata && m.metadata.ext) || docExt(name), msgId: m.id, at: m.created_at };
             });
         }
         // voice
         const { data, error } = await sb.from('messages')
-            .select('id, sender_id, media_url, voice_duration, created_at')
+            .select('id, sender_id, conversation_id, media_url, voice_duration, created_at, message_type, encryption_version, encrypted_payload, text')
             .eq('conversation_id', convId).eq('message_type', 'voice')
             .order('created_at', { ascending: false });
         if (error) throw error;
-        await prepSenderNames(data || []);
-        return (data || []).filter(m => m.media_url).map(m => ({
+        const decryptedVoice = await decryptSharedRows(convId, data || []);
+        await prepSenderNames(decryptedVoice);
+        return decryptedVoice.filter(m => m.media_url).map(m => ({
             kind: 'voice', url: m.media_url, dur: m.voice_duration || 0, msgId: m.id,
             who: resolveMsgSenderName(m.sender_id), at: m.created_at
         }));
@@ -7215,8 +7552,13 @@
     }
 
     // ═══ B3: doc viewer delete button uses deleteFromDocViewer ═══
-    window.openDocument = function(url, msgId) {
+    window.openDocument = async function(url, msgId) {
         const msg = messages.find(m => m.id === msgId);
+        const docItem = msg?.metadata?.media_items?.[0];
+        if (docItem?.encrypted) {
+            try { url = await hydrateEncryptedItem(docItem); prepareEncryptedMediaRow(msg); }
+            catch (e) { showToast(window.fuT('Unable to decrypt this document'), 'r'); return; }
+        }
         const meta = (msg && msg.metadata) || {};
         const fileName = meta.name || safeDecode((url.split('?')[0].split('/').pop()) || 'Document');
         const ext = meta.ext || docExt(fileName);
@@ -7663,7 +8005,7 @@
     async function sendMixedMediaItems(items, caption, viewOnce, convId = selectedConversationId,
         replyTo = replyTargetMessage?.id || null) {
         if (!convId || !items.length) return;
-        if (viewOnce && privateViewOnceEnabled()) {
+        if (viewOnce && privateViewOnceEnabled() && !isPrivateTextConversation(convId)) {
             return sendPrivateViewOnceItem(items, caption, convId, replyTo);
         }
         const voMeta = viewOnce ? viewOnceMeta(composerTimer) : {};
@@ -7689,7 +8031,24 @@
             setActivityStage('uploading', operation);
             setTempUploadProgress(tempId, Math.round(pcts.reduce((sum, v, k) => sum + v * sizes[k], 0) / totalSize), convId);
         };
+        let encryptedContent = null;
         try {
+            if (isPrivateTextConversation(convId)) {
+                const descriptors = await Promise.all(items.map((item, idx) =>
+                    uploadEncryptedFile(item.file, item.kind, progressFor(idx), controller.signal)));
+                if (controller.signal.aborted) return;
+                descriptors.forEach((descriptor, idx) => {
+                    if (items[idx].url) encryptedMediaObjectUrls.set(descriptor.assetId, items[idx].url);
+                });
+                encryptedContent = { fu: 2, kind: 'media', caption: caption || '',
+                    replyTo: replyTo || null, items: descriptors,
+                    ...(viewOnce ? { viewOnce: true } : {}) };
+                const decoded = await sendEncryptedContent(convId, encryptedContent);
+                dropTemp(tempId);
+                if (selectedConversationId === convId &&
+                    !messages.some(m => m.id === decoded.id)) messages.push(decoded);
+                return;
+            }
             const uploaded = await Promise.all(items.map(async (item, idx) => {
                 const uploadKind = item.kind === 'video' ? 'video' : 'image';
                 const result = await uploadToCloudinary(item.file, uploadKind, progressFor(idx), controller.signal);
@@ -7708,7 +8067,12 @@
         } catch (err) {
             controller.abort(); // abort sibling XHRs; their progress cannot revive the indicator
             dropTemp(tempId);
-            if (err.name !== 'AbortError') showToast('Media upload failed: ' + err.message, 'r');
+            if (encryptedContent && err.name !== 'AbortError' && selectedConversationId === convId) {
+                messages.push({ id: tempId, conversation_id: convId, sender_id: currentUserId,
+                    created_at: new Date().toISOString(), message_type: 'media', text: caption,
+                    metadata: tempMeta, media_url: tempItems[0].url, failed: true,
+                    _encryptedContent: encryptedContent });
+            } else if (err.name !== 'AbortError') showToast('Media upload failed: ' + err.message, 'r');
         } finally {
             uploadControllers.delete(tempId);
             stopActivity(operation);
@@ -7788,6 +8152,15 @@
             media_urls: imgs.length > 1 ? imgs.map(i => i.url) : null
         });
         try {
+            if (isPrivateTextConversation(convId)) {
+                const descriptors = await Promise.all(imgs.map(i => uploadEncryptedFile(i.file, 'image')));
+                descriptors.forEach((d, idx) => { if (imgs[idx].url) encryptedMediaObjectUrls.set(d.assetId, imgs[idx].url); });
+                const decoded = await sendEncryptedContent(convId, { fu: 2, kind: 'image',
+                    caption: caption || '', replyTo: replyTo || null, items: descriptors });
+                dropTemp(tempId);
+                if (selectedConversationId === convId && !messages.some(m => m.id === decoded.id)) messages.push(decoded);
+                return;
+            }
             const results = await Promise.all(imgs.map(i => uploadToCloudinary(i.file, 'image')));
             const urls = results.map(r => r.url);
             dropTemp(tempId);
@@ -7800,6 +8173,15 @@
     async function sendVideoItem(v, caption, convId = selectedConversationId, replyTo = replyTargetMessage?.id || null) {
         const tempId = pushTemp({ message_type: 'video', media_url: v.url, text: caption });
         try {
+            if (isPrivateTextConversation(convId)) {
+                const descriptor = await uploadEncryptedFile(v.file, 'video');
+                if (v.url) encryptedMediaObjectUrls.set(descriptor.assetId, v.url);
+                const decoded = await sendEncryptedContent(convId, { fu: 2, kind: 'video',
+                    caption: caption || '', replyTo: replyTo || null, items: [descriptor] });
+                dropTemp(tempId);
+                if (selectedConversationId === convId && !messages.some(m => m.id === decoded.id)) messages.push(decoded);
+                return;
+            }
             const r = await uploadToCloudinary(v.file, 'video');
             dropTemp(tempId);
             await sendMessageToConv(caption, 'video', r.url, replyTo, null, null, null, null, convId);
@@ -7811,6 +8193,23 @@
     async function sendDocumentItem(it, caption, convId = selectedConversationId, replyTo = replyTargetMessage?.id || null) {
         const tempId = pushTemp({ message_type: 'document', media_url: it.url, metadata: it.meta, text: caption });
         try {
+            if (isPrivateTextConversation(convId)) {
+                const descriptor = await uploadEncryptedFile(it.file, 'document');
+                if (it.thumbBlob) {
+                    try {
+                        const thumb = await uploadEncryptedFile(
+                            new File([it.thumbBlob], 'thumb.jpg', { type: it.thumbBlob.type || 'image/jpeg' }), 'image');
+                        descriptor.thumb = { assetId: thumb.assetId, url: thumb.url, key: thumb.key,
+                            noncePrefix: thumb.noncePrefix, chunkSize: thumb.chunkSize,
+                            size: thumb.size, mime: thumb.mime };
+                    } catch (e) { /* thumbnail is optional */ }
+                }
+                const decoded = await sendEncryptedContent(convId, { fu: 2, kind: 'document',
+                    caption: caption || '', replyTo: replyTo || null, items: [descriptor] });
+                dropTemp(tempId);
+                if (selectedConversationId === convId && !messages.some(m => m.id === decoded.id)) messages.push(decoded);
+                return;
+            }
             const up = await uploadToCloudinary(it.file, 'raw');
             let thumb = null;
             if (it.thumbBlob) { try { thumb = (await uploadToCloudinary(it.thumbBlob, 'image')).url; } catch (e) {} }
