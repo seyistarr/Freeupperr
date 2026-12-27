@@ -475,9 +475,9 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       return json(200,{deleted:Array.isArray(data)&&data.length===1},cors);
     }
     if(body.action==="consent-conversation") {
-      // Compatibility stub: 1:1 encryption is on by default, there is no
-      // consent to record. Older clients still call this; answer enabled
-      // after a participant sanity check against the conversation row.
+      // Compatibility stub: encryption is on by default (1:1 phase 1, groups
+      // phase 2), there is no consent to record. Older clients still call
+      // this; answer enabled after a participant/member sanity check.
       const conversationId=body.conversationId;
       if(typeof conversationId!=="string"||!UUID.test(conversationId))
         return json(400,{error:"Invalid conversation"},cors);
@@ -485,8 +485,17 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         .select("id,user1_id,user2_id,is_group,is_note")
         .eq("id",conversationId).maybeSingle();
       if(error)return json(503,{error:"Private conversation unavailable"},cors);
-      if(!conversation||conversation.is_group===true||conversation.is_note===true||
-         ![conversation.user1_id,conversation.user2_id].includes(accountId)||
+      if(!conversation||conversation.is_note===true)
+        return json(404,{error:"Private conversation unavailable"},cors);
+      if(conversation.is_group===true) {
+        const {data:member,error:memberError}=await db.from("conversation_members")
+          .select("user_id").eq("conversation_id",conversationId)
+          .eq("user_id",accountId).maybeSingle();
+        if(memberError)return json(503,{error:"Private conversation unavailable"},cors);
+        if(!member)return json(404,{error:"Private conversation unavailable"},cors);
+        return json(200,{enabled:true},cors);
+      }
+      if(![conversation.user1_id,conversation.user2_id].includes(accountId)||
          !conversation.user1_id||!conversation.user2_id||
          conversation.user1_id===conversation.user2_id)
         return json(404,{error:"Private conversation unavailable"},cors);
@@ -501,9 +510,110 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const {data:conversation,error:conversationError}=await db.from("conversations")
         .select("id,user1_id,user2_id,is_group,is_note")
         .eq("id",conversationId).maybeSingle();
-      if(conversationError||!conversation||
-         conversation.is_group===true||conversation.is_note===true||
-         ![conversation.user1_id,conversation.user2_id].includes(accountId)||
+      if(conversationError||!conversation||conversation.is_note===true)
+        return json(404,{error:"Private conversation unavailable"},cors);
+      const validDevice=row=>row&&DEVICE.test(row.device_id||"")&&
+        publicJwk(row.public_key_jwk)&&publicJwk(row.signing_public_key_jwk)&&
+        FP.test(row.fingerprint||"")&&FP.test(row.signing_fingerprint||"")&&
+        Number.isSafeInteger(row.key_version)&&row.key_version>0;
+      // Historical signing public keys remain available to verify signatures
+      // on old ciphertext after a sender device is revoked or its signing
+      // key rotates. They are never returned as recipient encryption devices.
+      const buildHistoricalSigningKeys=entries=>{
+        const keys=[];
+        for(const [ownerId,current,history] of entries) {
+          for(const row of current) {
+            if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
+               FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
+               row.signing_key_version>0)
+              keys.push({account_id:ownerId,device_id:row.device_id,
+                public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
+                key_version:row.signing_key_version,status:row.status});
+          }
+          for(const row of history) {
+            if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
+               FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
+               row.signing_key_version>0)
+              keys.push({account_id:ownerId,device_id:row.device_id,
+                public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
+                key_version:row.signing_key_version,status:"historical"});
+          }
+        }
+        return keys;
+      };
+      if(conversation.is_group===true) {
+        // Phase 2 group directory. Membership is resolved from
+        // conversation_members (current members only); never accept a
+        // caller-supplied account list. A non-member gets the same 404 as
+        // a missing conversation.
+        const {data:members,error:membersError}=await db.from("conversation_members")
+          .select("user_id,joined_at").eq("conversation_id",conversationId)
+          .order("joined_at",{ascending:true});
+        if(membersError||!Array.isArray(members))
+          return json(503,{error:"Recipient device directory unavailable"},cors);
+        const participants=[];
+        const seenMembers=new Set();
+        for(const member of members) {
+          if(!member||typeof member.user_id!=="string"||seenMembers.has(member.user_id))continue;
+          seenMembers.add(member.user_id);
+          participants.push({account_id:member.user_id,joined_at:member.joined_at??null});
+        }
+        if(!seenMembers.has(accountId))
+          return json(404,{error:"Private conversation unavailable"},cors);
+        const memberIds=participants.map(participant=>participant.account_id);
+        // Blocks deliberately do not gate the group directory (unlike 1:1):
+        // a blocked member is still a group member who can read group
+        // messages, so 403-ing or excluding their devices would only break
+        // group messaging for everyone without hiding anything from them.
+        const [devicesResult,currentSigningResult,historySigningResult]=await Promise.all([
+          db.from("e2ee_devices")
+            .select("account_id,device_id,public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,signing_key_version,key_version,status")
+            .in("account_id",memberIds).eq("status","trusted")
+            .order("created_at",{ascending:true}),
+          db.from("e2ee_devices")
+            .select("account_id,device_id,signing_public_key_jwk,signing_fingerprint,signing_key_version,status")
+            .in("account_id",memberIds),
+          db.from("e2ee_device_key_history")
+            .select("account_id,device_id,signing_public_key_jwk,signing_fingerprint,signing_key_version")
+            .in("account_id",memberIds)
+        ]);
+        if(devicesResult.error||currentSigningResult.error||historySigningResult.error)
+          return json(503,{error:"Recipient device directory unavailable"},cors);
+        // Members may have no device yet (they have not opened FreeUpper
+        // since default encryption shipped): the sender wraps for the
+        // devices that exist and re-wraps when the rest appear. Rows
+        // without a valid bound signing key are filtered out rather than
+        // failing the whole lookup. The caller still needs at least one
+        // valid device of their own.
+        const devices=(devicesResult.data||[]).filter(validDevice);
+        const ownDevices=devices.filter(row=>row.account_id===accountId);
+        if(!ownDevices.length)
+          return json(409,{error:"This device is not ready for encrypted messaging yet"},cors);
+        // The payload constraint caps keyEnvelopes at 500; fail here with a
+        // clear error instead of letting the message insert be rejected.
+        if(devices.length>500)
+          return json(409,{error:"This group has too many devices for encrypted messaging"},cors);
+        const accountsWithDevice=new Set(devices.map(row=>row.account_id));
+        const participantsWithoutDevice=memberIds
+          .filter(memberId=>!accountsWithDevice.has(memberId));
+        const groupByAccount=rows=>{
+          const grouped=new Map(memberIds.map(memberId=>[memberId,[]]));
+          for(const row of rows||[])
+            if(grouped.has(row.account_id))grouped.get(row.account_id).push(row);
+          return grouped;
+        };
+        const currentByAccount=groupByAccount(currentSigningResult.data);
+        const historyByAccount=groupByAccount(historySigningResult.data);
+        return json(200,{conversationId,devices:[
+          ...ownDevices,
+          ...devices.filter(row=>row.account_id!==accountId)
+        ],peerHasDevice:memberIds.some(memberId=>
+          memberId!==accountId&&accountsWithDevice.has(memberId)),
+        historicalSigningKeys:buildHistoricalSigningKeys(memberIds.map(memberId=>
+          [memberId,currentByAccount.get(memberId),historyByAccount.get(memberId)])),
+        participants,participantsWithoutDevice},cors);
+      }
+      if(![conversation.user1_id,conversation.user2_id].includes(accountId)||
          !conversation.user1_id||!conversation.user2_id||
          conversation.user1_id===conversation.user2_id)
         return json(404,{error:"Private conversation unavailable"},cors);
@@ -534,10 +644,6 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       if(ownResult.error||peerResult.error||ownSigningResults.some(result=>result.error)||
          peerSigningResults.some(result=>result.error))
         return json(503,{error:"Recipient device directory unavailable"},cors);
-      const validDevice=row=>row&&DEVICE.test(row.device_id||"")&&
-        publicJwk(row.public_key_jwk)&&publicJwk(row.signing_public_key_jwk)&&
-        FP.test(row.fingerprint||"")&&FP.test(row.signing_fingerprint||"")&&
-        Number.isSafeInteger(row.key_version)&&row.key_version>0;
       // The peer may have no device yet (they have not opened FreeUpper since
       // default encryption shipped): the sender wraps for their own devices
       // only and re-wraps when the peer appears. Rows without a valid bound
@@ -547,31 +653,10 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const peerDevices=(peerResult.data||[]).filter(validDevice);
       if(!ownDevices.length)
         return json(409,{error:"This device is not ready for encrypted messaging yet"},cors);
-      // Historical signing public keys remain available to verify signatures on
-      // old ciphertext after a sender device is revoked or its signing key rotates.
-      // They are never returned as recipient encryption devices.
-      const historicalSigningKeys=[];
-      for(const [ownerId,current,history] of [
+      const historicalSigningKeys=buildHistoricalSigningKeys([
         [accountId,ownSigningResults[0].data||[],ownSigningResults[1].data||[]],
         [peerId,peerSigningResults[0].data||[],peerSigningResults[1].data||[]]
-      ]) {
-        for(const row of current) {
-          if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
-             FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
-             row.signing_key_version>0)
-            historicalSigningKeys.push({account_id:ownerId,device_id:row.device_id,
-              public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
-              key_version:row.signing_key_version,status:row.status});
-        }
-        for(const row of history) {
-          if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
-             FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
-             row.signing_key_version>0)
-            historicalSigningKeys.push({account_id:ownerId,device_id:row.device_id,
-              public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
-              key_version:row.signing_key_version,status:"historical"});
-        }
-      }
+      ]);
       return json(200,{conversationId,devices:[
         ...ownDevices.map(row=>({...row,account_id:accountId})),
         ...peerDevices.map(row=>({...row,account_id:peerId}))

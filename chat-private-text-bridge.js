@@ -4,7 +4,8 @@ import {
   createAndStorePrivateTextHistoryBackup, fetchCompleteEncryptedPrivateTextHistory,
   restoreStoredPrivateTextHistoryBackup,
   listStoredPrivateTextHistoryBackups, listPrivateTextDevices, approvePrivateTextDevice,
-  resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, invalidatePrivateTextDirectory
+  resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, rewrapMissingGroupEnvelopes,
+  invalidatePrivateTextDirectory
 } from './chat-private-text-client.js';
 
 const api = {
@@ -39,6 +40,9 @@ const api = {
   },
   async rewrapPeerEnvelopes({ sb, userId, conversationId, peerId }) {
     return rewrapMissingPeerEnvelopes({ sb, userId, conversationId, peerId });
+  },
+  async rewrapGroupEnvelopes({ sb, userId, conversationId }) {
+    return rewrapMissingGroupEnvelopes({ sb, userId, conversationId });
   },
   invalidateDirectory(conversationId) {
     return invalidatePrivateTextDirectory(conversationId);

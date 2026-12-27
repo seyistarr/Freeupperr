@@ -552,7 +552,30 @@
         ids.push.apply(ids, (result.data || []).map(function (item) { return item.id; }));
         if (!result.data || result.data.length < 500) break;
       }
-      return ids;
+      // Group chats encrypt by default too (phase 2): include every group
+      // the user is a current member of so group history is backed up and
+      // restore sender keys are validated against group directories.
+      for (var groupOffset = 0; ; groupOffset += 500) {
+        var memberResult = await sb.from('conversation_members')
+          .select('conversation_id')
+          .eq('user_id', userId)
+          .order('conversation_id', { ascending: true })
+          .range(groupOffset, groupOffset + 499);
+        if (memberResult.error) throw memberResult.error;
+        var memberIds = (memberResult.data || []).map(function (item) { return item.conversation_id; });
+        if (memberIds.length) {
+          // Notes are group-shaped but unencrypted; exclude them so restore
+          // never asks the device directory for a note conversation.
+          var groupResult = await sb.from('conversations')
+            .select('id')
+            .in('id', memberIds)
+            .eq('is_group', true).eq('is_note', false);
+          if (groupResult.error) throw groupResult.error;
+          ids.push.apply(ids, (groupResult.data || []).map(function (item) { return item.id; }));
+        }
+        if (!memberResult.data || memberResult.data.length < 500) break;
+      }
+      return Array.from(new Set(ids));
     }
     async function refreshPendingDevices() {
       var container = panel.querySelector('#fuE2EEPendingDevices');

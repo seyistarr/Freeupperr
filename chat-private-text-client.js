@@ -1,7 +1,7 @@
 /*
- * FreeUpper 1:1 private-text integration boundary.
- * Encryption is on by default for private 1:1 text. No plaintext fallback:
- * callers must use this module for every text message in a 1:1 conversation.
+ * FreeUpper private-text integration boundary.
+ * Encryption is on by default for 1:1 and group text. No plaintext fallback:
+ * callers must use this module for every text message in such a conversation.
  * Device identity and session are account-bound and provisioned silently.
  */
 import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js';
@@ -71,15 +71,29 @@ async function directoryFor(sb, userId, conversationId, { force = false } = {}) 
   const result = await listConversationE2EEDevices({
     accessToken: session.access_token, conversationId
   });
-  // The peer may have no device yet; that must not block sending. The sender
-  // wraps for their own devices only and re-wraps when the peer appears.
+  // Other members may have no device yet; that must not block sending. The
+  // sender wraps for the devices that exist and re-wraps when more appear.
   // The sender's own account must have at least one trusted device.
   if (!Array.isArray(result.devices) ||
       !result.devices.some(item => item.account_id === userId && item.status === 'trusted'))
     throw new Error('This device is not ready for encrypted messaging yet');
+  // Directory metadata rides non-enumerably on the device list so existing
+  // consumers iterating devices never see it: historical signing keys for
+  // verification, current participants (with joined_at, for group rewrap
+  // join cutoffs), and whether any other member has a device yet.
   if (Array.isArray(result.historicalSigningKeys)) {
     Object.defineProperty(result.devices, 'historicalSigningKeys', {
       value: result.historicalSigningKeys, enumerable: false, configurable: false
+    });
+  }
+  if (Array.isArray(result.participants)) {
+    Object.defineProperty(result.devices, 'participants', {
+      value: result.participants, enumerable: false, configurable: false
+    });
+  }
+  if (typeof result.peerHasDevice === 'boolean') {
+    Object.defineProperty(result.devices, 'peerHasDevice', {
+      value: result.peerHasDevice, enumerable: false, configurable: false
     });
   }
   directories.set(conversationId, {
@@ -148,7 +162,9 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
   return {
     encryption_version: 1,
     encrypted_payload: { ...payload, senderDeviceId: identity.id, signature },
-    peerHasDevice: devices.some(item => item.account_id !== userId)
+    peerHasDevice: typeof devices.peerHasDevice === 'boolean'
+      ? devices.peerHasDevice
+      : devices.some(item => item.account_id !== userId)
   };
 }
 export async function decryptPrivateChatMessages({ sb, userId, conversationId, rows }) {
@@ -284,7 +300,7 @@ export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, con
       offset += page.length;
     }
   }
-  if (!rows.length) throw new Error('No encrypted messages to back up yet. Send a message in a private chat first.');
+  if (!rows.length) throw new Error('No encrypted messages to back up yet. Send an encrypted message first.');
   return rows;
 }
 
@@ -540,4 +556,116 @@ export async function rewrapMissingPeerEnvelopes({ sb, userId, conversationId, p
     } catch { /* best-effort: a later conversation open retries */ }
   }
   return { rewrapped, peerHasDevice: true };
+}
+
+/**
+ * Trusted devices of current group members that are missing an envelope for
+ * one own message and may receive one. A member only ever gains access to
+ * messages sent at or after they joined: a message created before their
+ * joined_at is never re-wrapped for them, and a member whose joined_at is
+ * missing or unparseable is skipped entirely (fail closed). Devices whose
+ * account is not a current participant are never targeted.
+ */
+export function missingGroupEnvelopeDevices({ devices, participants, payload, createdAt }) {
+  if (!Array.isArray(devices) || !Array.isArray(participants) ||
+      !payload || !Array.isArray(payload.keyEnvelopes)) return [];
+  const created = Date.parse(createdAt || '');
+  if (!Number.isFinite(created)) return [];
+  const joinedAtByAccount = new Map();
+  for (const participant of participants) {
+    if (!participant || !UUID.test(participant.account_id || '')) continue;
+    const joined = Date.parse(participant.joined_at || '');
+    if (!Number.isFinite(joined)) {
+      // Fail closed for this member, even if another entry looked valid.
+      joinedAtByAccount.set(participant.account_id, null);
+      continue;
+    }
+    const existing = joinedAtByAccount.get(participant.account_id);
+    if (existing === null) continue;
+    // Duplicate entries: the latest join time is the safe cutoff.
+    if (existing === undefined || joined > existing)
+      joinedAtByAccount.set(participant.account_id, joined);
+  }
+  const seen = new Set();
+  return devices.filter(device => {
+    if (!device || device.status !== 'trusted' ||
+        !UUID.test(device.account_id || '') || typeof device.device_id !== 'string')
+      return false;
+    const joined = joinedAtByAccount.get(device.account_id);
+    if (joined === undefined || joined === null || created < joined) return false;
+    if (payload.keyEnvelopes.some(item =>
+      item.accountId === device.account_id && item.deviceId === device.device_id))
+      return false;
+    const key = device.account_id + ':' + device.device_id;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * Group counterpart of rewrapMissingPeerEnvelopes: re-wrap the latest own
+ * v1 rows for current members' trusted devices that appeared (or members
+ * who joined) after the messages were sent, subject to the per-member join
+ * cutoff above. Bounded, best-effort per message, sender-owned row update
+ * only; plaintext never leaves the device.
+ */
+export async function rewrapMissingGroupEnvelopes({ sb, userId, conversationId, limit = 100 }) {
+  if (![userId, conversationId].every(value => typeof value === 'string' && UUID.test(value)) ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 500)
+    throw new TypeError('Valid rewrap identity is required');
+  const identity = await localIdentity(sb, userId);
+  const devices = await directoryFor(sb, userId, conversationId, { force: true });
+  const peerHasDevice = typeof devices.peerHasDevice === 'boolean'
+    ? devices.peerHasDevice
+    : devices.some(item => item.account_id !== userId && item.status === 'trusted');
+  const participants = Array.isArray(devices.participants) ? devices.participants : [];
+  const participantAccountIds = [...new Set(participants
+    .map(item => item?.account_id)
+    .filter(id => typeof id === 'string' && UUID.test(id)))];
+  // Without an authenticated current-participant list (including self) there
+  // is no safe target set; never guess membership from the device list.
+  if (!participantAccountIds.includes(userId)) return { rewrapped: 0, peerHasDevice };
+  const sourceDevice = devices.find(item => item.account_id === userId &&
+    item.device_id === identity.id && item.status === 'trusted');
+  if (!sourceDevice) return { rewrapped: 0, peerHasDevice };
+  const { data, error } = await sb.from('messages')
+    .select('id,conversation_id,sender_id,encryption_version,encrypted_payload,created_at')
+    .eq('conversation_id', conversationId)
+    .eq('sender_id', userId)
+    .eq('encryption_version', 1)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  let rewrapped = 0;
+  for (const row of data || []) {
+    try {
+      let payload = row.encrypted_payload;
+      if (!payload || !Array.isArray(payload.keyEnvelopes)) continue;
+      if (!payload.keyEnvelopes.some(item =>
+        item.accountId === userId && item.deviceId === identity.id)) continue;
+      // Never exceed the 500-envelope cap; leftover devices retry later.
+      const missing = missingGroupEnvelopeDevices({
+        devices, participants, payload, createdAt: row.created_at
+      }).slice(0, Math.max(0, 500 - payload.keyEnvelopes.length));
+      if (!missing.length) continue;
+      let signature = payload.signature;
+      for (const targetDevice of missing) {
+        const result = await reissuePrivateTextDeviceEnvelope({
+          payload, context: contextFor(row), sourceDevice,
+          sourcePrivateKey: identity.privateKey, targetDevice,
+          senderSigningPrivateKey: identity.signing.privateKey,
+          participantAccountIds
+        });
+        payload = result.payload;
+        signature = result.signature;
+      }
+      const { error: updateError } = await sb.from('messages')
+        .update({ encrypted_payload: { ...payload, senderDeviceId: identity.id, signature } })
+        .eq('id', row.id)
+        .eq('sender_id', userId);
+      if (!updateError) rewrapped++;
+    } catch { /* best-effort: a later conversation open retries */ }
+  }
+  return { rewrapped, peerHasDevice };
 }
