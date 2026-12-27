@@ -128,7 +128,6 @@
     if (updates.isPrivate !== undefined) payload.is_private = updates.isPrivate;
     if (updates.hideFollowerCount !== undefined) payload.hide_follower_count = updates.hideFollowerCount;
     if (updates.activityStatus !== undefined) payload.activity_status = updates.activityStatus;
-    if (updates.phone !== undefined) payload.phone = updates.phone;
     if (updates.displayName !== undefined) payload.display_name = updates.displayName;
     if (updates.username !== undefined) payload.username = updates.username;
     if (updates.bio !== undefined) payload.bio = updates.bio;
@@ -150,9 +149,16 @@
       var genderResult = await sb.rpc('update_my_gender', { p_gender: updates.gender });
       if (genderResult.error) throw genderResult.error;
     }
-    var { data, error } = await sb.from('profiles').update(payload).eq('id', user.id).select('id').single();
-    if (error) throw error;
-    if (!data || data.id !== user.id) throw new Error('Settings were not saved. Please try again.');
+    if (Object.keys(payload).length) {
+      var { data, error } = await sb.from('profiles').update(payload).eq('id', user.id).select('id').single();
+      if (error) throw error;
+      if (!data || data.id !== user.id) throw new Error('Settings were not saved. Please try again.');
+    }
+    if (updates.phone !== undefined) {
+      // Phone is not client-readable/writable on profiles (D10).
+      var phoneResult = await sb.rpc('update_my_phone', { p_phone: updates.phone });
+      if (phoneResult.error) throw phoneResult.error;
+    }
 
     updateLocalCache(updates);
   }

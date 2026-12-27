@@ -1,3 +1,7 @@
+## 2.4.3 — D10 profiles-exposure security fix
+
+Seller phone via contact RPC, owner-only interests, profiles column-grant model.
+
 # FreeUpper releases
 
 ## 2.4.2 — Recommendation Engine Phase 1 (seen-post exclusion)

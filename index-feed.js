@@ -108,14 +108,12 @@
       return null;
     }
     try {
-      const { data, error } = await window.sb
-        .from('profiles')
-        .select('id, interests, onboarding_completed')
-        .eq('id', userId)
-        .single();
+      // Interests are owner-only (D10): read via secure RPC.
+      const { data: rows, error } = await window.sb.rpc('get_my_interests');
       if (error) throw error;
+      const data = (rows && rows[0]) || {};
       state.profile = {
-        id: data.id,
+        id: userId,
         interests: data.interests || {},
         onboarding_completed: !!data.onboarding_completed
       };
@@ -149,10 +147,8 @@
       state.interestSaveTimer = null;
       if (!state.profile || !state.profile.id || !toSave) return;
       try {
-        await window.sb
-          .from('profiles')
-          .update({ interests: toSave })
-          .eq('id', state.profile.id);
+        const { error } = await window.sb.rpc('save_my_interests', { p_interests: toSave });
+        if (error) throw error;
         emit('interests-saved', { interests: toSave });
       } catch (err) {
         console.warn('index-feed.js: failed to save interests:', err);
@@ -165,10 +161,10 @@
   async function saveOnboardingInterests(interestsObject) {
     if (!state.profile || !state.profile.id) return false;
     try {
-      await window.sb
-        .from('profiles')
-        .update({ interests: interestsObject, onboarding_completed: true })
-        .eq('id', state.profile.id);
+      const { error } = await window.sb.rpc('save_my_interests', {
+        p_interests: interestsObject, p_onboarding_completed: true
+      });
+      if (error) throw error;
       state.profile.interests = interestsObject;
       state.profile.onboarding_completed = true;
       emit('onboarding-completed', { interests: interestsObject });

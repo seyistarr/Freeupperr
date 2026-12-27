@@ -54,7 +54,7 @@ test('Smart Updates precaches into a versioned cache with download progress and 
     'update precache bypasses stale HTTP cache');
   const last = worker.progress.at(-1);
   assert.equal(last.type, 'FU_UPDATE_PROGRESS');
-  assert.equal(last.version, '2.4.2');
+  assert.equal(last.version, '2.4.3');
   assert.equal(last.completed, last.total);
   assert.equal(last.total, worker.puts.length);
   const completed = worker.progress.map(message => message.completed);
@@ -77,7 +77,7 @@ test('worker reports its release version to the update card and Settings', async
     ports: [{ postMessage: message => replies.push(message) }]
   });
   assert.equal(JSON.stringify(replies), JSON.stringify([{
-    type: 'FU_VERSION', version: '2.4.2', cacheName: 'freeupper-pwa-v59-recommendation-phase1-v2'
+    type: 'FU_VERSION', version: '2.4.3', cacheName: 'freeupper-pwa-v60-d10-profiles-exposure-v1'
   }]));
 });
 
@@ -117,7 +117,7 @@ test('every page loads the Smart Updates client and Settings exposes version + m
   }
   const settings = await readFile('settings.html', 'utf8');
   assert.match(settings, /id="fuAppVersionRow"/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.4\.2</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.4\.3</);
   assert.match(settings, /FreeUpperSmartUpdates/);
   assert.match(workerSource, /'\.\/global\.js\?v=smart-updates-v1'/);
 });
