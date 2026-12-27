@@ -178,6 +178,17 @@
     return user;
   }
 
+  // Recommendation Phase 1: report a corroborated engagement after the
+  // interaction write succeeds. Centralized here so every surface
+  // (home/profile/search/shared/gallery) is covered exactly once;
+  // the server verifies the interaction row exists. No-op when the
+  // reporter is not loaded on this page.
+  function reportEngaged(postId, action) {
+    try {
+      window.FreeUpperImpressions?.engaged(postId, { action });
+    } catch (err) { /* reporting never blocks the interaction */ }
+  }
+
   // ===================================================================
   // GUEST VIEW ID
   // -------------------------------------------------------------
@@ -737,11 +748,57 @@
   // index-feed.js then does: items.map(item => item.post)
   // to build its rawPosts pool. Do not change this return shape.
   // ===================================================================
+  // Recommendation Phase 1: server-side candidate ids with seen/hidden/
+  // block/age-gate exclusion (get_home_candidates). Returns null when the
+  // RPC is unavailable (guest, or migration not yet applied) so callers
+  // fall back to the previous chronological pool. Algorithm v6 still
+  // ranks the returned pool client-side — this only changes retrieval.
+  async function loadHomeCandidatePosts(offset, limit, source) {
+    try {
+      const user = await getCurrentUser();
+      if (!user) return null; // guests: global/fresh, no server history (D9)
+      const { data, error } = await sb.rpc('get_home_candidates', {
+        p_limit: Math.min(Math.max(limit, 100), 150),
+        p_cursor: String(offset || 0),
+        p_source: source || 'composer'
+      });
+      if (error || !Array.isArray(data)) return null;
+      const ids = data.map(row => row.post_id).filter(Boolean);
+      if (!ids.length) return [];
+      const { data: rows, error: hydrateError } = await sb
+        .from('posts')
+        .select(POST_SELECT)
+        .in('id', ids)
+        .eq('is_hidden', false)
+        .eq('publishing_state', 'published');
+      if (hydrateError || !rows) return null;
+      const mapped = await mapPostsWithInteractionState(rows);
+      const byId = new Map(mapped.map(post => [post.id, post]));
+      const tierById = new Map(data.map(row => [row.post_id, row.tier]));
+      return ids.map(id => byId.get(id)).filter(Boolean)
+        .map(post => { post.recTier = tierById.get(post.id) ?? 0; return post; });
+    } catch (err) {
+      console.warn('loadHomeCandidatePosts fallback:', err);
+      return null;
+    }
+  }
+
   async function loadFeedWithReposts(offset = 0, limit = CONFIG.DEFAULT_LIMIT, source = null) {
-    const [posts, repostItems] = await Promise.all([
-      loadAllPosts(offset, limit, source),
-      loadRepostFeedItems(offset, limit)
+    // Home/Explore (composer) uses recommendation candidates when
+    // available; other sources (studio/gallery) keep the existing path
+    // until their phase. Repost context is kept, restricted to
+    // candidate posts so seen originals cannot re-enter via reposts.
+    const candidatePosts = source === 'composer'
+      ? await loadHomeCandidatePosts(offset, limit, source)
+      : null;
+    const [posts, repostItemsRaw] = await Promise.all([
+      candidatePosts !== null ? Promise.resolve(candidatePosts) : loadAllPosts(offset, limit, source),
+      loadRepostFeedItems(offset, Math.max(limit, 100))
     ]);
+    const candidateIds = candidatePosts !== null ? new Set(posts.map(p => p.id)) : null;
+    const repostItems = candidateIds
+      ? repostItemsRaw.filter(item => candidateIds.has(item.post_id))
+      : repostItemsRaw;
 
     const postsById = new Map(posts.map(post => [post.id, post]));
 
@@ -938,6 +995,7 @@
       console.warn('Could not increment comment count:', countError);
     }
 
+    reportEngaged(postId, 'comment');
     return mapComment(data, false);
   }
 
@@ -1085,6 +1143,7 @@
     if (error) throw error;
     const row = Array.isArray(data) ? data[0] : data;
     window.GalleryAPI?.changed({kind:'post',id:postId,action:'like'});
+    if (row?.liked) reportEngaged(postId, 'like');
     return { liked: !!row?.liked, count: safeNumber(row?.new_count) };
   }
 
@@ -1105,6 +1164,7 @@
     const row = Array.isArray(data) ? data[0] : data;
     clearFeedContext();
     window.GalleryAPI?.changed({kind:'post',id:postId,action:'repost'});
+    if (row?.reposted) reportEngaged(postId, 'repost');
 
     return {
       reposted: !!row?.reposted,
@@ -1162,6 +1222,7 @@
 
     const row = Array.isArray(data) ? data[0] : data;
     window.GalleryAPI?.changed({kind:'post',id:postId,action:'bookmark'});
+    if (row?.bookmarked) reportEngaged(postId, 'bookmark');
     return { bookmarked: !!row?.bookmarked, count: safeNumber(row?.count) };
   }
 
@@ -1179,6 +1240,7 @@
     if (error) throw error;
 
     const row = Array.isArray(data) ? data[0] : data;
+    if (!row?.already_shared) reportEngaged(postId, 'share');
     return { alreadyShared: !!row?.already_shared, count: safeNumber(row?.count) };
   }
 

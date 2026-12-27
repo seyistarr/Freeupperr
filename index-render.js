@@ -223,6 +223,16 @@
         const postId = el.dataset.postId;
         if (!postId) return;
 
+        if (entry.isIntersecting) {
+          // Recommendation Phase 1: 'rendered' denominator event the
+          // first time a card enters the viewport (reporter dedupes
+          // per session; server requires candidate delivery and caps
+          // one rendered per post+surface per hour). Fires before the
+          // seen dwell timer so server-side ordering validation holds.
+          if (window.FreeUpperImpressions) {
+            window.FreeUpperImpressions.rendered(postId, { surface: 'home' });
+          }
+        }
         if (entry.isIntersecting && entry.intersectionRatio >= CONFIG.SEEN_VISIBILITY_THRESHOLD) {
           startVisibilityTimer(postId);
         } else {
@@ -243,6 +253,12 @@
     const timer = setTimeout(() => {
       state.visibilityTimers.delete(postId);
       Feed.markSeen(postId);
+      // Recommendation Phase 1: report the same meaningfully-seen
+      // signal (≥55% for ≥600ms) to the server seen state. Additive;
+      // no-op for guests / before the migration is applied.
+      if (window.FreeUpperImpressions) {
+        window.FreeUpperImpressions.seen(postId, { surface: 'home', dwellMs: CONFIG.SEEN_MIN_VISIBLE_MS });
+      }
 
       // ─── FIX 25: view increment disabled ─────────────────────────────
       // The original code had:

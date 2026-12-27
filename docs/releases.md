@@ -1,8 +1,19 @@
 # FreeUpper releases
 
+## 2.4.2 — Recommendation Engine Phase 1 (seen-post exclusion)
+
+Home/Explore candidates now come from the server with seen, hidden and
+blocked posts excluded across devices (all three production block
+tables, either direction); impression events are recorded through a
+delivery-validated, rate-limited RPC with corroborated engagement.
+Algorithm v6 scoring and diversity ranking are preserved. Requires
+the Phase 1 Supabase migration to be applied before deploy; the client
+falls back to the previous feed query until then.
+
 ## 2.4.1 — Standalone homepage header
 
 Chat and notification header controls on the homepage are immediate links
 to /messages and /notifications, usable before posts load. Delivered via
 FreeUpper Smart Updates: installed apps download the new version in the
 background and offer an in-app update card; no reinstall needed.
+
