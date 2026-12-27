@@ -5,7 +5,8 @@ import {
   createAndStorePrivateTextHistoryBackup, fetchCompleteEncryptedPrivateTextHistory,
   restoreStoredPrivateTextHistoryBackup,
   listStoredPrivateTextHistoryBackups, listPrivateTextDevices, approvePrivateTextDevice,
-  resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, distributeGroupKeys,
+  resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, syncPrivateTextHistory,
+  distributeGroupKeys,
   invalidatePrivateTextDirectory
 } from './chat-private-text-client.js';
 import { encryptPrivateFile, decryptPrivateFile } from './chat-private-file-crypto.js';
@@ -50,6 +51,11 @@ const api = {
   },
   async rewrapPeerEnvelopes({ sb, userId, conversationId, peerId }) {
     return rewrapMissingPeerEnvelopes({ sb, userId, conversationId, peerId });
+  },
+  // History sync: wrap old 1:1 content keys for current trusted devices
+  // missing them (reinstall/new device), both directions.
+  async syncHistory({ sb, userId, conversationId, peerId }) {
+    return syncPrivateTextHistory({ sb, userId, conversationId, peerId });
   },
   async distributeGroupKeys({ sb, userId, conversationId }) {
     return distributeGroupKeys({ sb, userId, conversationId });

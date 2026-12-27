@@ -98,6 +98,30 @@
         });
     }
 
+    // History sync on send: a device that can decrypt wraps old 1:1
+    // content keys for current devices missing them (reinstall/new
+    // device). Fire-and-forget; conversation open runs the same sync.
+    function kickHistorySync(convId) {
+        const conv = conversations.find(c => c.id === convId);
+        if (!conv || conv.is_group || conv.is_note || !conv.otherUserId) return;
+        void (async () => {
+            try {
+                const security = await privateTextApi();
+                if (typeof security.syncHistory !== 'function') return;
+                let result = await security.syncHistory({
+                    sb, userId: currentUserId, conversationId: convId,
+                    peerId: conv.otherUserId
+                });
+                for (let page = 0; result?.remaining && page < 50; page++) {
+                    result = await security.syncHistory({
+                        sb, userId: currentUserId, conversationId: convId,
+                        peerId: conv.otherUserId
+                    });
+                }
+            } catch { /* retried on next open/send */ }
+        })();
+    }
+
     // ── Phase 3: encrypted media / voice / document / poll ──────────────────
     // File bytes are encrypted on-device before upload; only ciphertext
     // reaches Cloudinary (raw, generic name, no thumbnail/poster/metadata).
@@ -211,6 +235,7 @@
             sb, userId: currentUserId, conversationId: convId, rows: [data]
         });
         decoded.waitingForPeer = peerHasDevice === false;
+        kickHistorySync(convId);
         Object.assign(decoded, localRow);
         prepareEncryptedMediaRow(decoded);
         return decoded;
@@ -2326,17 +2351,42 @@
                     const security = await privateTextApi();
                     if (typeof ensurePrivateTextDevice === 'function')
                         await ensurePrivateTextDevice();
-                    const result = conv.is_group
+                    let result = conv.is_group
                         ? await security.rewrapGroupEnvelopes({
                             sb, userId: currentUserId, conversationId: convId
                         })
                         : await security.rewrapPeerEnvelopes({
                             sb, userId: currentUserId, conversationId: convId, peerId: conv.otherUserId
                         });
-                    if ((result?.rewrapped || result?.distributed) && selectedConversationId === convId)
+                    // History sync scans in bounded pages; keep going in
+                    // the background so long histories finish in one open
+                    // instead of one page per open.
+                    for (let page = 0; !conv.is_group && result?.remaining && page < 50 &&
+                         selectedConversationId === convId; page++) {
+                        result = await security.rewrapPeerEnvelopes({
+                            sb, userId: currentUserId, conversationId: convId, peerId: conv.otherUserId
+                        });
+                    }
+                    if (selectedConversationId === convId)
                         await loadMessages(convId);
                 } catch { /* retried on next conversation open */ }
             })();
+            // A fresh device may be waiting on wraps another participant
+            // device has not made yet. Poll quietly while this
+            // conversation stays open so history appears by itself when
+            // the sync lands; stop on switch or after ~10 minutes.
+            if (!conv.is_group) {
+                let syncPolls = 0;
+                const syncPoll = setInterval(async () => {
+                    syncPolls++;
+                    if (selectedConversationId !== convId || syncPolls > 40 ||
+                        !messages.some(m => m.sync_waiting)) {
+                        clearInterval(syncPoll);
+                        return;
+                    }
+                    try { await loadMessages(convId); } catch { /* next poll retries */ }
+                }, 15000);
+            }
         }
         renderPinnedBar();
         renderConversations(convSearch.value);
@@ -2782,7 +2832,10 @@
                 // peer left), not a centered system row, so an undecryptable
                 // message still sits on the correct side of the chat.
                 const errSent = msg.sender_id === currentUserId;
-                const errBubble = `<div class="message-bubble ${errSent ? 'sent' : 'received'}" data-msg-id="${msg.id}" data-sender-id="${msg.sender_id}"><span>🔒 Encrypted message — unable to decrypt on this device</span></div>`;
+                const errText = msg.sync_waiting
+                    ? '🔒 Waiting to sync history…'
+                    : '🔒 Encrypted message — unable to decrypt on this device';
+                const errBubble = `<div class="message-bubble ${errSent ? 'sent' : 'received'}" data-msg-id="${msg.id}" data-sender-id="${msg.sender_id}"><span>${errText}</span></div>`;
                 html += errSent ? errBubble : wrapReceivedRow(errBubble, msg);
                 return;
             }
@@ -4257,6 +4310,7 @@
                     sb, userId: currentUserId, conversationId: convId, rows: [data]
                 });
                 savedMessage.waitingForPeer = !peerHasDevice;
+                kickHistorySync(convId);
             }
             if (selectedConversationId !== convId) return;
             const idx = messages.findIndex(m => m.id === tempId);
