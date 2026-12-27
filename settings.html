@@ -2307,6 +2307,17 @@
                             <span class="r-badge" id="sessBadge" data-i18n="1 device">1 device</span>
                             <div class="r-chev"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg></div>
                         </div>
+                        <div class="row no-tap" id="encrypted-backup">
+                            <div class="r-icon icon-green"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+                            <div class="r-text"><div class="r-title">Encrypted backup</div><div class="r-sub">Optional recovery kit for private chat history</div></div>
+                        </div>
+                        <div id="fuE2EERecoveryPanel" style="padding:4px 16px 16px;text-align:left">
+                            <p style="font-size:12.5px;line-height:1.5;opacity:.72;margin:0 0 14px">Text messages in private 1:1 chats are end-to-end encrypted by default. A recovery kit is optional: it lets you restore your encrypted text history on a new device. FreeUpper only stores the encrypted backup — media and group chats aren't included yet. Restoring with your kit trusts this device right away.</p>
+                            <button type="button" id="fuCreateE2EEBackup" style="width:100%;padding:12px;border-radius:12px;border:none;background:var(--p);color:#fff;font-size:14px;font-weight:650;cursor:pointer">Create encrypted backup</button>
+                            <button type="button" id="fuRestoreE2EEBackup" style="width:100%;margin-top:8px;padding:12px;border-radius:12px;font-size:14px;font-weight:600;cursor:pointer">Restore from recovery kit</button>
+                            <div id="fuE2EEPendingDevices"></div>
+                            <div id="fuE2EERecoveryStatus" role="status" style="font-size:12px;line-height:1.5;margin-top:10px"></div>
+                        </div>
                     </div>
                 </div>
 
@@ -2743,7 +2754,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="global.js?v=clean-urls-v1"></script>
     <script src="auth.js?v=profile-setup-v1"></script>
-    <script src="settings.js?v=profile-setup-v1"></script>
+    <script type="module" src="/chat-private-text-bridge.js?v=e2ee-default-v1"></script>
+    <script src="settings.js?v=e2ee-default-v1"></script>
 
     <script>
         (function() {

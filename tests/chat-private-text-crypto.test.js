@@ -72,10 +72,16 @@ test('tampering, wrong device keys and mismatched key versions fail closed', asy
   }));
 });
 
-test('untrusted, duplicate, incomplete and oversized device sets are rejected', async () => {
+test('sender-only encryption is allowed; untrusted, duplicate, empty and oversized device sets are rejected', async () => {
   const sender = await device(A, deviceId('sender_0005'));
   const recipient = await device(B, deviceId('recipient_005'));
-  await assert.rejects(() => encryptPrivateText('no downgrade', context, [sender]));
+  // Peer has no device yet: wrap for the sender only, never plaintext.
+  const senderOnly = await encryptPrivateText('waiting for peer', context, [sender]);
+  assert.equal(senderOnly.keyEnvelopes.length, 1);
+  assert.equal(await decryptPrivateText(senderOnly, context, {
+    accountId: A, deviceId: sender.device_id, keyVersion: 1, privateKey: sender.privateKey
+  }), 'waiting for peer');
+  await assert.rejects(() => encryptPrivateText('no downgrade', context, []));
   await assert.rejects(() => encryptPrivateText('no downgrade', context, [sender, { ...recipient, status: 'pending' }]));
   await assert.rejects(() => encryptPrivateText('duplicate', context, [sender, recipient, recipient]));
   await assert.rejects(() => encryptPrivateText('x'.repeat(65 * 1024), context, [sender, recipient]));

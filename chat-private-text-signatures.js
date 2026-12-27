@@ -38,7 +38,7 @@ function canonicalPayload(payload, context) {
   assertContext(context);
   if (!payload || payload.version !== VERSION || payload.algorithm !== 'A256GCM' ||
       typeof payload.nonce !== 'string' || typeof payload.ciphertext !== 'string' ||
-      !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 2 ||
+      !Array.isArray(payload.keyEnvelopes) || payload.keyEnvelopes.length < 1 ||
       payload.keyEnvelopes.length > 100) {
     throw new TypeError('Invalid encrypted private-message payload');
   }

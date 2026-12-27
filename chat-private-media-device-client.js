@@ -40,8 +40,8 @@ async function trustedPrivateKey(deviceId) {
   return key;
 }
 
-/** Register this browser. The first account device becomes the trust anchor;
- * later devices remain pending until an already trusted device approves them. */
+/** Register this browser. Under default encryption a device is trusted
+ * automatically on registration; approval is only a legacy path. */
 async function reconcileRegisteredDevice({ accessToken, deviceId, fingerprint }) {
   const { devices } = await listE2EEDevices({ accessToken });
   const existing = devices?.find(item => item.device_id === deviceId);
@@ -126,9 +126,8 @@ export async function listE2EEDevices({ accessToken }) {
 /** Resolve every trusted sender and recipient device from the server-authorized
  * private 1:1 conversation. The server derives the peer from the conversation
  * row; callers cannot select an arbitrary account ID. */
-/** Record the signed-in participant's explicit opt-in. Encryption activates
- * only after both conversation participants have consented and each has a
- * trusted device. A false result means the other participant has not opted in. */
+/** Compatibility stub: 1:1 encryption is on by default, so this only
+ * confirms the conversation is a private 1:1 for the signed-in participant. */
 export async function consentToPrivateConversationE2EE({ accessToken, conversationId }) {
   assertSession(accessToken);
   if (typeof conversationId !== 'string' ||

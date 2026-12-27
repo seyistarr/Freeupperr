@@ -107,32 +107,43 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
     const {data:identity,error:authError}=await auth.auth.getUser(bearer);
     if(authError||!identity?.user?.id||identity.user.is_anonymous===true)
       return json(401,{error:"Authentication required"},cors);
-    if(!identity.user.email_confirmed_at&&!identity.user.phone_confirmed_at)
-      return json(403,{error:"A verified account is required for device security"},cors);
     const accountId=identity.user.id;
-    // Require a recent, verified Supabase Auth session for trust changes.
-    // Supabase access tokens may omit auth_time (notably OAuth sessions), so
-    // never infer freshness from iat or silently waive the check. getUser()
-    // above verifies the bearer token; the service-role RPC then confirms the
-    // signed session_id belongs to that verified account and was created
-    // within the last 10 minutes. The RPC is not executable by clients.
-    let claims;
-    try {
-      const payload=bearer.split(".")[1];
-      if(typeof payload!=="string")throw new Error("invalid token");
-      const normalized=payload.replace(/-/g,"+").replace(/_/g,"/");
-      claims=JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4,"=")));
-    } catch {
-      return json(401,{error:"Recent authentication required"},cors);
-    }
-    if(claims.sub!==accountId||typeof claims.session_id!=="string"||
-       !UUID.test(claims.session_id))
-      return json(401,{error:"Recent authentication required"},cors);
-    const {data:recentSession,error:sessionError}=await db.rpc("e2ee_is_recent_auth_session",{
-      p_user_id:accountId,p_session_id:claims.session_id,p_max_age_seconds:600
-    });
-    if(sessionError||recentSession!==true)
-      return json(401,{error:"Recent authentication required"},cors);
+    const verifiedAccount=!!(identity.user.email_confirmed_at||identity.user.phone_confirmed_at);
+    // Default E2EE (phase 1): invisible provisioning and reads must work
+    // mid-session, so registration, conversation device lookup, device list,
+    // audit and backup reads need only an authenticated session. The
+    // verified-account and recent-auth gates apply only to trust mutations:
+    // approve, revoke, rotate, bind-signing, reset, recovery and backup
+    // writes/deletes. An unverified account can therefore still send and
+    // receive encrypted 1:1 text, but cannot change device trust.
+    const requireTrustMutation=async()=>{
+      if(!verifiedAccount)
+        return json(403,{error:"A verified account is required for device security"},cors);
+      // Require a recent, verified Supabase Auth session for trust changes.
+      // Supabase access tokens may omit auth_time (notably OAuth sessions), so
+      // never infer freshness from iat or silently waive the check. getUser()
+      // above verifies the bearer token; the service-role RPC then confirms the
+      // signed session_id belongs to that verified account and was created
+      // within the last 10 minutes. The RPC is not executable by clients.
+      let claims;
+      try {
+        const payload=bearer.split(".")[1];
+        if(typeof payload!=="string")throw new Error("invalid token");
+        const normalized=payload.replace(/-/g,"+").replace(/_/g,"/");
+        claims=JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4,"=")));
+      } catch {
+        return json(401,{error:"Recent authentication required"},cors);
+      }
+      if(claims.sub!==accountId||typeof claims.session_id!=="string"||
+         !UUID.test(claims.session_id))
+        return json(401,{error:"Recent authentication required"},cors);
+      const {data:recentSession,error:sessionError}=await db.rpc("e2ee_is_recent_auth_session",{
+        p_user_id:accountId,p_session_id:claims.session_id,p_max_age_seconds:600
+      });
+      if(sessionError||recentSession!==true)
+        return json(401,{error:"Recent authentication required"},cors);
+      return null;
+    };
     const raw=await req.text();
     if(raw.length>6_100_000)return json(413,{error:"Request too large"},cors);
     const body=JSON.parse(raw);
@@ -142,6 +153,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const op=body.operation, deviceId=body.deviceId, target=body.targetDeviceId||null;
       if(!DEVICE.test(deviceId||"")||(target!==null&&!DEVICE.test(target)))
         return json(400,{error:"Invalid device identity"},cors);
+      if(op!=="register"){const gate=await requireTrustMutation();if(gate)return gate;}
       if(op==="register") {
         if(!publicJwk(body.publicKeyJwk)||!publicJwk(body.signingPublicKeyJwk))return json(400,{error:"Invalid device public keys"},cors);
         const fp=await fingerprint(body.publicKeyJwk);
@@ -240,6 +252,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
           rows[0].target_device_id===null&&rows[1].target_device_id===null;
       if(!validShape||rows.some(row=>row.device_id!==first.device_id))
         return json(400,{error:"Challenge operation mismatch"},cors);
+      if(first.action!=="register"){const gate=await requireTrustMutation();if(gate)return gate;}
       for(let i=0;i<rows.length;i++) {
         if(!await verifyProof(rows[i],body.proofs[i].proof))
           return json(403,{error:"Device proof rejected"},cors);
@@ -317,6 +330,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       return json(400,{error:"Challenge operation mismatch"},cors);
     }
     if(body.action==="recovery-challenge") {
+      const gate=await requireTrustMutation();if(gate)return gate;
       const {deviceId,backupId,ecdhPublicKeyJwk,ecdhFingerprint,signingPublicKeyJwk,signingFingerprint}=body;
       if(!DEVICE.test(deviceId||"")||!UUID.test(backupId||"")||
          !publicJwk(ecdhPublicKeyJwk)||!publicJwk(signingPublicKeyJwk)||
@@ -341,6 +355,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         trustEpoch:row.trust_epoch},cors);
     }
     if(body.action==="recovery-finalize") {
+      const gate=await requireTrustMutation();if(gate)return gate;
       const {challengeId,nonce,signature,label}=body;
       if(!UUID.test(challengeId||"")||typeof nonce!=="string"||
          typeof signature!=="string"||!/^[A-Za-z0-9_-]{86}$/.test(signature))
@@ -372,8 +387,8 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         p_signature_verified:true,p_label:typeof label==="string"?label.slice(0,80):"Recovered device"
       });
       // Kit possession (authority signature above) plus the recent-auth
-      // session enforced for every action trusts the recovered device,
-      // WhatsApp-PIN style. Accept the legacy 'pending' result during
+      // session enforced for trust mutations trusts the recovered device.
+      // Accept the legacy 'pending' result during
       // rollout skew so an older database never strands a restore.
       if(error||(data!=="trusted"&&data!=="pending"))
         return json(409,{error:"Recovery transition rejected"},cors);
@@ -381,6 +396,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         deviceId:challenge.device_id},cors);
     }
     if(body.action==="device-trust-reset") {
+      const gate=await requireTrustMutation();if(gate)return gate;
       const {deviceId}=body;
       if(!DEVICE.test(deviceId||""))
         return json(400,{error:"Invalid device identity"},cors);
@@ -392,6 +408,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       return json(200,{status:"trusted",deviceId},cors);
     }
     if(body.action==="recovery-backup-put") {
+      const gate=await requireTrustMutation();if(gate)return gate;
       const envelope=body.envelope;
       if(!envelope||typeof envelope!=="object"||Array.isArray(envelope))
         return json(400,{error:"Invalid encrypted recovery backup"},cors);
@@ -443,6 +460,7 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       return json(200,{backups:data||[]},cors);
     }
     if(body.action==="recovery-backup-delete") {
+      const gate=await requireTrustMutation();if(gate)return gate;
       const backupId=body.backupId;
       if(typeof backupId!=="string"||!UUID.test(backupId))
         return json(400,{error:"Invalid recovery backup identity"},cors);
@@ -457,14 +475,22 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       return json(200,{deleted:Array.isArray(data)&&data.length===1},cors);
     }
     if(body.action==="consent-conversation") {
+      // Compatibility stub: 1:1 encryption is on by default, there is no
+      // consent to record. Older clients still call this; answer enabled
+      // after a participant sanity check against the conversation row.
       const conversationId=body.conversationId;
       if(typeof conversationId!=="string"||!UUID.test(conversationId))
         return json(400,{error:"Invalid conversation"},cors);
-      const {data,error}=await db.rpc("consent_to_private_conversation_e2ee",{
-        p_conversation_id:conversationId
-      });
-      if(error)return json(409,{error:"Private conversation encryption consent could not be recorded"},cors);
-      return json(200,{enabled:data===true},cors);
+      const {data:conversation,error}=await db.from("conversations")
+        .select("id,user1_id,user2_id,is_group,is_note")
+        .eq("id",conversationId).maybeSingle();
+      if(error)return json(503,{error:"Private conversation unavailable"},cors);
+      if(!conversation||conversation.is_group===true||conversation.is_note===true||
+         ![conversation.user1_id,conversation.user2_id].includes(accountId)||
+         !conversation.user1_id||!conversation.user2_id||
+         conversation.user1_id===conversation.user2_id)
+        return json(404,{error:"Private conversation unavailable"},cors);
+      return json(200,{enabled:true},cors);
     }
     if(body.action==="conversation-devices") {
       const conversationId=body.conversationId;
@@ -512,9 +538,15 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         publicJwk(row.public_key_jwk)&&publicJwk(row.signing_public_key_jwk)&&
         FP.test(row.fingerprint||"")&&FP.test(row.signing_fingerprint||"")&&
         Number.isSafeInteger(row.key_version)&&row.key_version>0;
-      if(!ownResult.data?.length||!peerResult.data?.length||
-         [...ownResult.data,...peerResult.data].some(row=>!validDevice(row)))
-        return json(409,{error:"Both participants need an approved trusted device before private messaging"},cors);
+      // The peer may have no device yet (they have not opened FreeUpper since
+      // default encryption shipped): the sender wraps for their own devices
+      // only and re-wraps when the peer appears. Rows without a valid bound
+      // signing key are filtered out rather than failing the whole lookup.
+      // The caller still needs at least one valid device of their own.
+      const ownDevices=(ownResult.data||[]).filter(validDevice);
+      const peerDevices=(peerResult.data||[]).filter(validDevice);
+      if(!ownDevices.length)
+        return json(409,{error:"This device is not ready for encrypted messaging yet"},cors);
       // Historical signing public keys remain available to verify signatures on
       // old ciphertext after a sender device is revoked or its signing key rotates.
       // They are never returned as recipient encryption devices.
@@ -541,9 +573,9 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         }
       }
       return json(200,{conversationId,devices:[
-        ...ownResult.data.map(row=>({...row,account_id:accountId})),
-        ...peerResult.data.map(row=>({...row,account_id:peerId}))
-      ],historicalSigningKeys},cors);
+        ...ownDevices.map(row=>({...row,account_id:accountId})),
+        ...peerDevices.map(row=>({...row,account_id:peerId}))
+      ],peerHasDevice:peerDevices.length>0,historicalSigningKeys},cors);
     }
     if(body.action==="list") {
       const {data,error}=await db.from("e2ee_devices")

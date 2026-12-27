@@ -4,7 +4,7 @@ import {
   createAndStorePrivateTextHistoryBackup, fetchCompleteEncryptedPrivateTextHistory,
   restoreStoredPrivateTextHistoryBackup,
   listStoredPrivateTextHistoryBackups, listPrivateTextDevices, approvePrivateTextDevice,
-  resetPrivateTextDeviceTrust
+  resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, invalidatePrivateTextDirectory
 } from './chat-private-text-client.js';
 
 const api = {
@@ -36,6 +36,12 @@ const api = {
   },
   async resetDeviceTrust({ sb, userId }) {
     return resetPrivateTextDeviceTrust({ sb, userId });
+  },
+  async rewrapPeerEnvelopes({ sb, userId, conversationId, peerId }) {
+    return rewrapMissingPeerEnvelopes({ sb, userId, conversationId, peerId });
+  },
+  invalidateDirectory(conversationId) {
+    return invalidatePrivateTextDirectory(conversationId);
   }
 };
 window.FreeUpperPrivateText = api;
