@@ -243,6 +243,12 @@
     const timer = setTimeout(() => {
       state.visibilityTimers.delete(postId);
       Feed.markSeen(postId);
+      // Recommendation Phase 1: report the same meaningfully-seen
+      // signal (≥55% for ≥600ms) to the server seen state. Additive;
+      // no-op for guests / before the migration is applied.
+      if (window.FreeUpperImpressions) {
+        window.FreeUpperImpressions.seen(postId, { surface: 'home', dwellMs: CONFIG.SEEN_MIN_VISIBLE_MS });
+      }
 
       // ─── FIX 25: view increment disabled ─────────────────────────────
       // The original code had:

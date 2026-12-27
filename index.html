@@ -73,6 +73,7 @@
     <script src="index-algorithm-v6.js?v=algorithm-v6" defer></script>
     <script src="index-feed.js" defer></script>
     <script src="index-render.js" defer></script>
+    <script src="impression-reporter.js?v=rec-phase1-v1" defer></script>
     <script src="index-interactions.js" defer></script>
     <script src="onboarding.js?v=profile-setup-v1" defer></script>
     <script src="onboarding-setup.js?v=profile-setup-v2" defer></script>
@@ -6789,7 +6790,7 @@
                     return allPosts;
                 }
                 try {
-                    const feedItems = await window.PostsAPI.loadFeedWithReposts(0, 20, 'composer');
+                    const feedItems = await window.PostsAPI.loadFeedWithReposts(0, 100, 'composer');
                     const filtered = feedItems.filter(entry => {
                         if (entry.feedType !== 'repost') return true;
                         return entry.post.mediaType !== 'video';
@@ -6810,6 +6811,7 @@
                         if (p.likedByMe) appData.userReactions[p.id + '-like'] = true;
                     });
                     const _cuSync = getCurrentUser();
+                    if (_cuSync && _cuSync.isLoggedIn) window.FreeUpperImpressions?.uploadLocalSeenOnce();
                     if (_cuSync && _cuSync.isLoggedIn && window.FreeUpperFeed) {
                         window.FreeUpperFeed.loadInitial({ userId: _cuSync.id, source: 'composer' })
                             .catch(err => console.warn('FreeUpperFeed sync failed:', err));
@@ -7098,6 +7100,7 @@
                 window.FUSound?.interaction?.('like');
 
                 const willLike = !post.likedByMe;
+                if (willLike) window.FreeUpperImpressions?.engaged(postId, { surface: 'home' });
 
                 document.querySelectorAll(`[data-post-id="${postId}"] .reaction-btn, [data-post-reactions="${postId}"] .reaction-btn`)
                     .forEach(btn => {
@@ -7510,6 +7513,7 @@
             // ─── HIDE POST (Not Interested) ─────────────────────────────────
             function hidePostFromFeed(postId) {
                 window.IndexInteractions?.notifyHide(postId);
+                window.FreeUpperImpressions?.hide(postId);
                 hiddenPostsSet.add(postId);
                 localStorage.setItem('freeupper_hidden_posts', JSON.stringify(Array.from(hiddenPostsSet)));
                 allPosts = allPosts.filter(p => p.id !== postId);
@@ -8711,6 +8715,7 @@
                     return;
                 }
 
+                window.FreeUpperImpressions?.opened(id, { surface: 'home' });
                 const originPage = returnPage || uiPage || 'home';
                 window._fullscreenReturnPage = originPage;
                 if (originPage === 'home') tabScrollPositions.home = window.scrollY;
@@ -9185,7 +9190,11 @@
             async function refreshHome() {
                 setCommentBarVisible(false);
                 _feedShuffleSeed++;
-                _shuffleHomeOnce = true;
+                // Recommendation Phase 1: logged-in refresh re-ranks fresh
+                // unseen candidates with v6 instead of a random shuffle.
+                // Guests keep the shuffle (no server seen state, D9).
+                _shuffleHomeOnce = !getCurrentUser().isLoggedIn;
+                window.FreeUpperImpressions?.uploadLocalSeenOnce();
                 await reloadData();
                 currentCategoryFilter = '';
                 searchQuery = '';
