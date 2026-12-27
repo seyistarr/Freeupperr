@@ -1,10 +1,10 @@
-import { generateDeviceKeyPair } from './chat-private-media-crypto.js?v=e2ee-default-v10';
-import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey, checkDeviceKeyRotationStorage } from './chat-private-media-device-store.js?v=e2ee-default-v10';
-import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v10';
+import { generateDeviceKeyPair } from './chat-private-media-crypto.js?v=e2ee-default-v11';
+import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey, checkDeviceKeyRotationStorage } from './chat-private-media-device-store.js?v=e2ee-default-v11';
+import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v11';
 import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDeviceSigningIdentity,
-  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v10';
-import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v10';
-import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v10';
+  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v11';
+import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v11';
+import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v11';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;

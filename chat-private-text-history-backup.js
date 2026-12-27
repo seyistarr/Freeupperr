@@ -6,11 +6,11 @@
 import {
   encodeE2EERecoveryBundle, encryptE2EERecoveryBundle,
   decryptE2EERecoveryBundle, decodeE2EERecoveryBundle
-} from './chat-private-recovery-crypto.js?v=e2ee-default-v10';
+} from './chat-private-recovery-crypto.js?v=e2ee-default-v11';
 import {
   exportPrivateTextHistoryKey, decryptPrivateTextWithRecoveredHistoryKey
-} from './chat-private-text-recovery.js?v=e2ee-default-v10';
-import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v10';
+} from './chat-private-text-recovery.js?v=e2ee-default-v11';
+import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v11';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -68,55 +68,96 @@ function resolveSenderSigningKey(devices, row, payload) {
 export async function createPrivateTextHistoryBackup({
   accountId, backupId, keyVersion, recoverySecret, rows,
   trustedDevicesByConversation, localDeviceId, localPrivateKey,
-  recoveryAuthorityPrivateKey
+  recoveryAuthorityPrivateKey, historyWrapsByMessageId
 }) {
   assertBackupContext({ accountId, backupId, keyVersion });
   if (!Array.isArray(rows) || !Array.isArray(trustedDevicesByConversation) ||
       typeof localDeviceId !== 'string' || !localPrivateKey) {
     throw new TypeError('Encrypted history rows and trusted device context are required');
   }
+  // Rows this device cannot read (reinstall before history sync, sender
+  // signing key no longer in the directory, signature/unwrap failure) must
+  // not abort the whole backup: they are skipped and counted, and every
+  // readable row plus the recovery authority still backs up. Skipped rows
+  // stay recoverable later via history sync + a fresh backup.
   const seen = new Set();
   const records = [];
+  const skipped = [];
   for (const row of rows) {
     if (row?.encryption_version !== 1) continue;
     const payload = row.encrypted_payload;
     const context = messageContext(row);
-    if (![context.conversationId, context.messageId, context.senderId].every(value => UUID.test(value || '')))
-      throw new Error('Encrypted history row has invalid message context');
+    if (![context.conversationId, context.messageId, context.senderId].every(value => UUID.test(value || ''))) {
+      skipped.push({ messageId: row?.id || null, reason: 'invalid-context' });
+      continue;
+    }
     const key = context.conversationId + ':' + context.messageId;
-    if (seen.has(key)) throw new Error('Duplicate encrypted history message');
+    if (seen.has(key)) continue;
     seen.add(key);
-    const devices = trustedDevicesByConversation.find(item => item.conversationId === context.conversationId)?.devices;
-    if (!Array.isArray(devices)) throw new Error('Authenticated device directory is missing for a conversation');
-    const sourceDevice = resolveLocalDevice(devices, accountId, localDeviceId);
-    const sender = resolveSenderSigningKey(devices, row, payload);
-    const signingFingerprint = await fingerprintSigningPublicKey(sender.publicKeyJwk);
-    if (signingFingerprint !== sender.fingerprint)
-      throw new Error('Historical sender signing key does not match its authenticated registry fingerprint');
-    const historyKey = await exportPrivateTextHistoryKey({
-      payload: signedPayload(payload), signature: payload.signature, context,
-      sourceDevice, sourcePrivateKey: localPrivateKey,
-      senderSigningPublicKeyJwk: sender.publicKeyJwk,
-      senderSigningFingerprint: sender.fingerprint
-    });
-    records.push({ context, historyKey });
+    try {
+      const devices = trustedDevicesByConversation.find(item => item.conversationId === context.conversationId)?.devices;
+      if (!Array.isArray(devices)) throw new Error('Authenticated device directory is missing for a conversation');
+      const sourceDevice = resolveLocalDevice(devices, accountId, localDeviceId);
+      const sender = resolveSenderSigningKey(devices, row, payload);
+      const signingFingerprint = await fingerprintSigningPublicKey(sender.publicKeyJwk);
+      if (signingFingerprint !== sender.fingerprint)
+        throw new Error('Historical sender signing key does not match its authenticated registry fingerprint');
+      const syncEnvelope = (historyWrapsByMessageId?.get?.(context.messageId) || [])
+        .find(item => item.accountId === accountId && item.deviceId === localDeviceId);
+      const historyKey = await exportPrivateTextHistoryKey({
+        payload: signedPayload(payload), signature: payload.signature, context,
+        sourceDevice, sourcePrivateKey: localPrivateKey, sourceEnvelope: syncEnvelope,
+        senderSigningPublicKeyJwk: sender.publicKeyJwk,
+        senderSigningFingerprint: sender.fingerprint
+      });
+      records.push({ context, historyKey });
+    } catch (error) {
+      skipped.push({ messageId: context.messageId, reason: String(error?.message || error).slice(0, 120) });
+    }
   }
-  if (!records.length) throw new Error('No encrypted private-text messages were available to back up');
   if (recoveryAuthorityPrivateKey && (recoveryAuthorityPrivateKey.type !== 'ec-identity-private-jwk' ||
       recoveryAuthorityPrivateKey.purpose !== 'device-signing' ||
       recoveryAuthorityPrivateKey.algorithm !== 'ECDSA' ||
       recoveryAuthorityPrivateKey.namedCurve !== 'P-256' ||
       typeof recoveryAuthorityPrivateKey.privateJwk?.d !== 'string'))
     throw new TypeError('A valid recoverable ECDSA authority key record is required');
-  const bundle = encodeE2EERecoveryBundle({
-    schema: recoveryAuthorityPrivateKey ? 2 : 1,
-    purpose: recoveryAuthorityPrivateKey ? 'private-text-history-and-device-recovery-v1' : 'private-text-history-backup',
-    accountId, backupId, keyVersion, records,
-    ...(recoveryAuthorityPrivateKey ? { recoveryAuthorityPrivateKey } : {})
+  if (!records.length && !recoveryAuthorityPrivateKey) {
+    const error = new Error('No encrypted messages are readable on this device yet to back up');
+    error.code = 'BK-4a'; error.stage = 'envelope-no-readable-messages';
+    error.skippedCount = skipped.length;
+    throw error;
+  }
+  let bundle;
+  try {
+    bundle = encodeE2EERecoveryBundle({
+      schema: recoveryAuthorityPrivateKey ? 2 : 1,
+      purpose: recoveryAuthorityPrivateKey ? 'private-text-history-and-device-recovery-v1' : 'private-text-history-backup',
+      accountId, backupId, keyVersion, records,
+      ...(recoveryAuthorityPrivateKey ? { recoveryAuthorityPrivateKey } : {})
+    });
+  } catch (cause) {
+    const error = new Error('Recovery bundle could not be encoded');
+    error.code = 'BK-4b'; error.stage = 'envelope-encode'; error.cause = cause;
+    throw error;
+  }
+  let envelope;
+  try {
+    envelope = await encryptE2EERecoveryBundle({
+      secret: recoverySecret, bundle, context: { accountId, backupId, keyVersion }
+    });
+  } catch (cause) {
+    const error = new Error('Recovery bundle could not be encrypted');
+    error.code = 'BK-4c'; error.stage = 'envelope-encrypt'; error.cause = cause;
+    throw error;
+  }
+  // Non-enumerable: counts for UI/reporting, never uploaded with the envelope.
+  envelope = { ...envelope };
+  Object.defineProperties(envelope, {
+    backedUpCount: { value: records.length },
+    skippedCount: { value: skipped.length },
+    skipped: { value: Object.freeze(skipped) }
   });
-  return encryptE2EERecoveryBundle({
-    secret: recoverySecret, bundle, context: { accountId, backupId, keyVersion }
-  });
+  return Object.freeze(envelope);
 }
 
 /**
@@ -147,7 +188,7 @@ export async function restorePrivateTextHistoryBackup({
         typeof bundle.recoveryAuthorityPrivateKey.privateJwk?.d !== 'string')) ||
       bundle.accountId !== accountId || bundle.backupId !== backupId ||
       bundle.keyVersion !== keyVersion || !Array.isArray(bundle.records) ||
-      bundle.records.length < 1 || bundle.records.length > 100000) {
+      (bundle.schema === 1 && bundle.records.length < 1) || bundle.records.length > 100000) {
     throw new Error('Encrypted history backup has an invalid schema or account binding');
   }
   const restored = [];

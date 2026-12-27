@@ -60,7 +60,7 @@ test('encrypted history backup restores keys and decrypts history without sender
   }), 'private history survives device loss');
 });
 
-test('history backup fails closed when authenticated sender signing key is unavailable', async () => {
+test('history backup skips rows whose sender signing key is unavailable (BK-4a when none readable)', async () => {
   const sender = await device(A, id('sender_3002'));
   const recipient = await device(B, id('recipient_3002'));
   const context = { conversationId: C, messageId, senderId: A };
@@ -74,7 +74,7 @@ test('history backup fails closed when authenticated sender signing key is unava
     accountId: B, backupId, keyVersion: 1, recoverySecret: secret,
     rows: [row], trustedDevicesByConversation: [{ conversationId: C, devices: [sender, recipient] }],
     localDeviceId: recipient.device_id, localPrivateKey: recipient.privateKey
-  }), /Authenticated historical sender signing key is unavailable/);
+  }), error => error.code === 'BK-4a' && error.skippedCount === 1);
 });
 
 
@@ -112,4 +112,64 @@ test('history backup and restore verify revoked sender history through its authe
   assert.equal(await decryptWithRestoredPrivateTextHistoryKey({
     row, restoredRecord: restored[0], authenticatedSenderKeys
   }), 'history signed before sender revocation');
+});
+
+test('mixed readable + unreadable rows: backup succeeds, unreadable skipped and counted', async () => {
+  const sender = await device(A, id('sender_mixed_3004'));
+  const recipient = await device(B, id('recipient_mixed_3004'));
+  const stranger = await device(B, id('stranger_mixed_3004'));
+  const signing = await generatePrivateTextSigningKeyPair();
+  sender.signing_public_key_jwk = signing.publicKeyJwk;
+  sender.signing_fingerprint = await fingerprintSigningPublicKey(signing.publicKeyJwk);
+  async function rowFor(messageId, recipients) {
+    const context = { conversationId: C, messageId, senderId: A };
+    const payload = await encryptPrivateText('mixed history', context, recipients);
+    payload.signature = await signPrivateTextPayload(payload, context, signing.privateKey);
+    payload.senderDeviceId = sender.device_id;
+    return { id: messageId, conversation_id: C, sender_id: A, encryption_version: 1, encrypted_payload: payload };
+  }
+  const readable = await rowFor('77777777-7777-4777-8777-777777777777', [sender, recipient]);
+  // Encrypted only for a previous install: this device has no envelope.
+  const unreadable = await rowFor('88888888-8888-4888-8888-888888888888', [sender, stranger]);
+  const { secret } = generateE2EERecoveryKit();
+  const backup = await createPrivateTextHistoryBackup({
+    accountId: B, backupId, keyVersion: 1, recoverySecret: secret,
+    rows: [unreadable, readable],
+    trustedDevicesByConversation: [{ conversationId: C, devices: [sender, recipient] }],
+    localDeviceId: recipient.device_id, localPrivateKey: recipient.privateKey
+  });
+  assert.equal(backup.backedUpCount, 1);
+  assert.equal(backup.skippedCount, 1);
+  assert.equal(JSON.stringify(backup).includes('skipped'), false);
+});
+
+test('authority-only backup succeeds when no row is readable on this device', async () => {
+  const sender = await device(A, id('sender_authonly_3005'));
+  const recipient = await device(B, id('recipient_authonly_3005'));
+  const stranger = await device(B, id('stranger_authonly_3005'));
+  const signing = await generatePrivateTextSigningKeyPair();
+  sender.signing_public_key_jwk = signing.publicKeyJwk;
+  sender.signing_fingerprint = await fingerprintSigningPublicKey(signing.publicKeyJwk);
+  const context = { conversationId: C, messageId: '99999999-9999-4999-8999-999999999999', senderId: A };
+  const payload = await encryptPrivateText('locked for now', context, [sender, stranger]);
+  payload.signature = await signPrivateTextPayload(payload, context, signing.privateKey);
+  payload.senderDeviceId = sender.device_id;
+  const row = { id: context.messageId, conversation_id: C, sender_id: A, encryption_version: 1, encrypted_payload: payload };
+  const { generateRecoverableIdentityKeyPair } = await import('../chat-private-recovery-crypto.js');
+  const authority = await generateRecoverableIdentityKeyPair('device-signing');
+  const { secret } = generateE2EERecoveryKit();
+  const backup = await createPrivateTextHistoryBackup({
+    accountId: B, backupId, keyVersion: 1, recoverySecret: secret, rows: [row],
+    trustedDevicesByConversation: [{ conversationId: C, devices: [sender, recipient] }],
+    localDeviceId: recipient.device_id, localPrivateKey: recipient.privateKey,
+    recoveryAuthorityPrivateKey: authority.backupRecord
+  });
+  assert.equal(backup.backedUpCount, 0);
+  assert.equal(backup.skippedCount, 1);
+  const restored = await restorePrivateTextHistoryBackup({
+    accountId: B, backupId, keyVersion: 1, recoverySecret: secret, encryptedBackup: backup,
+    authenticatedSenderKeys: []
+  });
+  assert.equal(restored.length, 0);
+  assert.equal(restored.recoveryAuthorityPrivateKey.purpose, 'device-signing');
 });

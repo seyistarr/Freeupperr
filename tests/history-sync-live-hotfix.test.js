@@ -12,24 +12,24 @@ test('every encryption-module import is versioned with the release', async () =>
   for (const file of files) {
     const source = await readFile(file, 'utf8');
     for (const match of source.matchAll(/['"](\.\/chat-private-[a-z0-9-]+\.js[^'"]*)['"]/g))
-      assert.equal(match[1].endsWith('?v=e2ee-default-v10'), true,
+      assert.equal(match[1].endsWith('?v=e2ee-default-v11'), true,
         `${file}: unversioned import ${match[1]}`);
   }
 });
 
 test('service worker precaches versioned encryption modules network-first', async () => {
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.ok(sw.includes("const CACHE_NAME = 'freeupper-pwa-v53-e2ee-default-v10'"));
+  assert.ok(sw.includes("const CACHE_NAME = 'freeupper-pwa-v54-e2ee-default-v11'"));
   const files = (await readdir('.')).filter(f => /^chat-private-.*\.js$/.test(f));
   for (const file of files)
-    assert.ok(sw.includes(`'./${file}?v=e2ee-default-v10'`), `precache ${file}`);
+    assert.ok(sw.includes(`'./${file}?v=e2ee-default-v11'`), `precache ${file}`);
   assert.match(sw, /chat-private-\[a-z0-9-\]\+\\\.js/);
 });
 
 test('bridge tags and app pins use the same release version', async () => {
   for (const page of ['chat.html', 'settings.html']) {
     const html = await readFile(page, 'utf8');
-    assert.ok(html.includes('/chat-private-text-bridge.js?v=e2ee-default-v10'), page);
+    assert.ok(html.includes('/chat-private-text-bridge.js?v=e2ee-default-v11'), page);
     assert.ok(!html.includes('e2ee-default-v7'), page);
   }
 });
@@ -37,7 +37,7 @@ test('bridge tags and app pins use the same release version', async () => {
 test('chat never hangs on Loading or silent sync failure', async () => {
   const chat = await readFile('chat.js', 'utf8');
   // privateTextApi times out and retries with a fresh versioned import.
-  assert.ok(chat.includes("import('/chat-private-text-bridge.js?v=e2ee-default-v10')"));
+  assert.ok(chat.includes("import('/chat-private-text-bridge.js?v=e2ee-default-v11')"));
   assert.ok(chat.includes('Encryption module failed to load:'));
   // Sync is kicked before load/render, errors are surfaced, poll is fast first.
   const kick = chat.indexOf('kickHistorySync(convId);\n        await loadMessages(convId);');
@@ -50,7 +50,7 @@ test('chat never hangs on Loading or silent sync failure', async () => {
 
 test('settings kit load retries and surfaces the real module error', async () => {
   const settings = await readFile('settings.js', 'utf8');
-  assert.ok(settings.includes("import('/chat-private-text-bridge.js?v=e2ee-default-v10')"));
+  assert.ok(settings.includes("import('/chat-private-text-bridge.js?v=e2ee-default-v11')"));
   assert.ok(!settings.includes('Reopen Settings while online'));
 });
 
