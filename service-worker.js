@@ -5,7 +5,7 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
 const APP_VERSION = '2.4.2';
-const CACHE_NAME = 'freeupper-pwa-v59-recommendation-phase1-v1';
+const CACHE_NAME = 'freeupper-pwa-v59-recommendation-phase1-v2';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -79,7 +79,7 @@ const URLS_TO_CACHE = [
   './bottom-nav.js?v=interaction-sounds-v4',
   './global.css',
   './global.js?v=smart-updates-v1',
-  './impression-reporter.js?v=rec-phase1-v1',
+  './impression-reporter.js?v=rec-phase1-v2',
   './foryou.js?v=author-header-v2',
   './theme.js?v=2',
   './theme.css?v=2',

@@ -223,6 +223,16 @@
         const postId = el.dataset.postId;
         if (!postId) return;
 
+        if (entry.isIntersecting) {
+          // Recommendation Phase 1: 'rendered' denominator event the
+          // first time a card enters the viewport (reporter dedupes
+          // per session; server requires candidate delivery and caps
+          // one rendered per post+surface per hour). Fires before the
+          // seen dwell timer so server-side ordering validation holds.
+          if (window.FreeUpperImpressions) {
+            window.FreeUpperImpressions.rendered(postId, { surface: 'home' });
+          }
+        }
         if (entry.isIntersecting && entry.intersectionRatio >= CONFIG.SEEN_VISIBILITY_THRESHOLD) {
           startVisibilityTimer(postId);
         } else {

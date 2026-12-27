@@ -178,6 +178,17 @@
     return user;
   }
 
+  // Recommendation Phase 1: report a corroborated engagement after the
+  // interaction write succeeds. Centralized here so every surface
+  // (home/profile/search/shared/gallery) is covered exactly once;
+  // the server verifies the interaction row exists. No-op when the
+  // reporter is not loaded on this page.
+  function reportEngaged(postId, action) {
+    try {
+      window.FreeUpperImpressions?.engaged(postId, { action });
+    } catch (err) { /* reporting never blocks the interaction */ }
+  }
+
   // ===================================================================
   // GUEST VIEW ID
   // -------------------------------------------------------------
@@ -984,6 +995,7 @@
       console.warn('Could not increment comment count:', countError);
     }
 
+    reportEngaged(postId, 'comment');
     return mapComment(data, false);
   }
 
@@ -1131,6 +1143,7 @@
     if (error) throw error;
     const row = Array.isArray(data) ? data[0] : data;
     window.GalleryAPI?.changed({kind:'post',id:postId,action:'like'});
+    if (row?.liked) reportEngaged(postId, 'like');
     return { liked: !!row?.liked, count: safeNumber(row?.new_count) };
   }
 
@@ -1151,6 +1164,7 @@
     const row = Array.isArray(data) ? data[0] : data;
     clearFeedContext();
     window.GalleryAPI?.changed({kind:'post',id:postId,action:'repost'});
+    if (row?.reposted) reportEngaged(postId, 'repost');
 
     return {
       reposted: !!row?.reposted,
@@ -1208,6 +1222,7 @@
 
     const row = Array.isArray(data) ? data[0] : data;
     window.GalleryAPI?.changed({kind:'post',id:postId,action:'bookmark'});
+    if (row?.bookmarked) reportEngaged(postId, 'bookmark');
     return { bookmarked: !!row?.bookmarked, count: safeNumber(row?.count) };
   }
 
@@ -1225,6 +1240,7 @@
     if (error) throw error;
 
     const row = Array.isArray(data) ? data[0] : data;
+    if (!row?.already_shared) reportEngaged(postId, 'share');
     return { alreadyShared: !!row?.already_shared, count: safeNumber(row?.count) };
   }
 

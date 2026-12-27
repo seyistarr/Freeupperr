@@ -3,11 +3,12 @@
 ## 2.4.2 — Recommendation Engine Phase 1 (seen-post exclusion)
 
 Home/Explore candidates now come from the server with seen, hidden and
-blocked posts excluded across devices; impression events are recorded
-through a validated, rate-limited RPC. Algorithm v6 scoring and
-diversity ranking are preserved. Requires the Phase 1 Supabase
-migration to be applied before deploy; the client falls back to the
-previous feed query until then.
+blocked posts excluded across devices (all three production block
+tables, either direction); impression events are recorded through a
+delivery-validated, rate-limited RPC with corroborated engagement.
+Algorithm v6 scoring and diversity ranking are preserved. Requires
+the Phase 1 Supabase migration to be applied before deploy; the client
+falls back to the previous feed query until then.
 
 ## 2.4.1 — Standalone homepage header
 

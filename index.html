@@ -73,7 +73,7 @@
     <script src="index-algorithm-v6.js?v=algorithm-v6" defer></script>
     <script src="index-feed.js" defer></script>
     <script src="index-render.js" defer></script>
-    <script src="impression-reporter.js?v=rec-phase1-v1" defer></script>
+    <script src="impression-reporter.js?v=rec-phase1-v2" defer></script>
     <script src="index-interactions.js" defer></script>
     <script src="onboarding.js?v=profile-setup-v1" defer></script>
     <script src="onboarding-setup.js?v=profile-setup-v2" defer></script>
@@ -6811,7 +6811,7 @@
                         if (p.likedByMe) appData.userReactions[p.id + '-like'] = true;
                     });
                     const _cuSync = getCurrentUser();
-                    if (_cuSync && _cuSync.isLoggedIn) window.FreeUpperImpressions?.uploadLocalSeenOnce();
+                    if (_cuSync && _cuSync.isLoggedIn) { window.FreeUpperImpressions?.setUser(_cuSync.id); window.FreeUpperImpressions?.uploadLocalSeenOnce(); }
                     if (_cuSync && _cuSync.isLoggedIn && window.FreeUpperFeed) {
                         window.FreeUpperFeed.loadInitial({ userId: _cuSync.id, source: 'composer' })
                             .catch(err => console.warn('FreeUpperFeed sync failed:', err));
@@ -7100,7 +7100,8 @@
                 window.FUSound?.interaction?.('like');
 
                 const willLike = !post.likedByMe;
-                if (willLike) window.FreeUpperImpressions?.engaged(postId, { surface: 'home' });
+                // Engaged reporting is centralized in PostsAPI.toggleLike
+                // (after the write succeeds, server-corroborated).
 
                 document.querySelectorAll(`[data-post-id="${postId}"] .reaction-btn, [data-post-reactions="${postId}"] .reaction-btn`)
                     .forEach(btn => {
@@ -8715,7 +8716,7 @@
                     return;
                 }
 
-                window.FreeUpperImpressions?.opened(id, { surface: 'home' });
+                window.FreeUpperImpressions?.opened(id, { surface: (returnPage === 'explore' ? 'explore' : returnPage === 'market' ? 'market' : 'home') });
                 const originPage = returnPage || uiPage || 'home';
                 window._fullscreenReturnPage = originPage;
                 if (originPage === 'home') tabScrollPositions.home = window.scrollY;
@@ -9194,6 +9195,7 @@
                 // unseen candidates with v6 instead of a random shuffle.
                 // Guests keep the shuffle (no server seen state, D9).
                 _shuffleHomeOnce = !getCurrentUser().isLoggedIn;
+                { const _cu = getCurrentUser(); window.FreeUpperImpressions?.setUser(_cu && _cu.isLoggedIn ? _cu.id : null); }
                 window.FreeUpperImpressions?.uploadLocalSeenOnce();
                 await reloadData();
                 currentCategoryFilter = '';
