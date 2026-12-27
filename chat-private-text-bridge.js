@@ -7,12 +7,9 @@ import {
   listStoredPrivateTextHistoryBackups, listPrivateTextDevices, approvePrivateTextDevice,
   resetPrivateTextDeviceTrust, rewrapMissingPeerEnvelopes, syncPrivateTextHistory,
   distributeGroupKeys,
-  setupAutoEncryptedBackup, enableAutoEncryptedBackupOnDevice,
-  restoreAutoEncryptedBackupWithCode, getAutoEncryptedBackupStatus,
-  runAutoEncryptedBackup, scheduleAutoEncryptedBackup,
   invalidatePrivateTextDirectory
-} from './chat-private-text-client.js?v=e2ee-default-v9';
-import { encryptPrivateFile, decryptPrivateFile } from './chat-private-file-crypto.js?v=e2ee-default-v9';
+} from './chat-private-text-client.js?v=e2ee-default-v8';
+import { encryptPrivateFile, decryptPrivateFile } from './chat-private-file-crypto.js?v=e2ee-default-v8';
 
 const api = {
   encrypt: encryptPrivateChatText,
@@ -39,24 +36,6 @@ const api = {
     return restoreStoredPrivateTextHistoryBackup({
       sb, userId, backupId, keyVersion, recoveryKit, conversationIds
     });
-  },
-  async setupAutoBackup({ sb, userId, regenerate }) {
-    return setupAutoEncryptedBackup({ sb, userId, regenerate });
-  },
-  async enableAutoBackup({ sb, userId, recoveryCode }) {
-    return enableAutoEncryptedBackupOnDevice({ sb, userId, recoveryCode });
-  },
-  async restoreAutoBackup({ sb, userId, recoveryCode }) {
-    return restoreAutoEncryptedBackupWithCode({ sb, userId, recoveryCode });
-  },
-  async autoBackupStatus({ sb, userId }) {
-    return getAutoEncryptedBackupStatus({ sb, userId });
-  },
-  async runAutoBackup({ sb, userId, reason }) {
-    return runAutoEncryptedBackup({ sb, userId, reason });
-  },
-  scheduleAutoBackup({ sb, userId, reason }) {
-    return scheduleAutoEncryptedBackup({ sb, userId, reason });
   },
   async listRecoveryBackups({ sb, userId }) {
     return listStoredPrivateTextHistoryBackups({ sb, userId });

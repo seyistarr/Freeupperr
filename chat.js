@@ -101,7 +101,7 @@
             setTimeout(async () => {
                 if (ready()) return finish(resolve, ready());
                 try {
-                    await import('/chat-private-text-bridge.js?v=e2ee-default-v9');
+                    await import('/chat-private-text-bridge.js?v=e2ee-default-v8');
                 } catch (error) {
                     console.error('Encryption module failed to load:', error);
                     return finish(reject, new Error(
@@ -685,12 +685,11 @@
     const fileInput = document.getElementById('fileInput');
     const messageInputArea = document.getElementById('messageInputArea');
 
-    function showToast(msg, type, onClick) {
+    function showToast(msg, type) {
         const w = document.getElementById('tw');
         if (!w) return;
         const el = document.createElement('div');
         el.className = 'toast';
-        if (onClick) { el.style.cursor = 'pointer'; el.onclick = onClick; }
         const colorMap = { p: 'tp', g: 'tg', r: 'tr', o: 'to' };
         el.innerHTML = '<div class="td ' + (colorMap[type] || 'tp') + '"></div>' + msg;
         w.appendChild(el);
@@ -2119,7 +2118,6 @@
                 const security = await privateTextApi();
                 await security.prepare({ sb, userId: currentUserId });
                 privateTextPrepared = true;
-                maybeNudgeEncryptedBackup(security);
                 return true;
             })().catch(error => {
                 console.warn('Private-text device provisioning deferred:', error?.message || error);
@@ -2131,30 +2129,6 @@
             }).finally(() => { privateTextPreparePromise = null; });
         }
         return privateTextPreparePromise;
-    }
-    // Non-blocking encrypted-backup nudge/prompt, at most once a week:
-    // no backup yet -> set up a recovery code; backup exists but this
-    // device cannot write it -> enter the code to restore/enable here.
-    // Sign-in alone never restores history or trusts beyond future
-    // messages; the code entry in Settings is the explicit factor.
-    let encryptedBackupNudgeChecked = false;
-    function maybeNudgeEncryptedBackup(security) {
-        if (encryptedBackupNudgeChecked || !currentUserId) return;
-        encryptedBackupNudgeChecked = true;
-        (async () => {
-            try {
-                const key = 'freeupper.e2ee.backup-nudge.v1:' + currentUserId;
-                const last = Number(localStorage.getItem(key) || 0);
-                if (Date.now() - last < 7 * 24 * 60 * 60 * 1000) return;
-                const backupStatus = await security.autoBackupStatus({ sb, userId: currentUserId });
-                if (backupStatus.enabledOnThisDevice) return;
-                localStorage.setItem(key, String(Date.now()));
-                showToast(backupStatus.hasBackup
-                    ? 'Encrypted backup found. Tap to restore your history with your recovery code.'
-                    : 'Protect your encrypted history. Tap to turn on encrypted backup with a recovery code.',
-                    'o', () => { window.location.href = '/settings#encrypted-backup'; });
-            } catch { /* nudge is best-effort */ }
-        })();
     }
     function maybeShowDeviceApprovalSheet(error) {
         if (error?.code === 'device_pending_approval' ||
@@ -2177,7 +2151,7 @@
                     <p>This is a new device for encrypted chats on your account. Choose how to trust it:</p>
                     <p><strong>Approve on another device</strong> — on a device you already use for encrypted chats, open Settings → Security → Encrypted backup and approve this device.</p>
                     <div class="fu-confirm-actions" style="flex-direction:column;align-items:stretch">
-                        <button type="button" id="fuDeviceApprovalRestore">Restore with recovery code</button>
+                        <button type="button" id="fuDeviceApprovalRestore">Restore with recovery kit</button>
                         <button type="button" id="fuDeviceApprovalReset" class="fu-confirm-danger">Reset encryption on this device</button>
                         <button type="button" id="fuDeviceApprovalClose">Not now</button>
                     </div>
@@ -2191,7 +2165,7 @@
             };
             modal.querySelector('#fuDeviceApprovalReset').onclick = async () => {
                 const status = modal.querySelector('#fuDeviceApprovalStatus');
-                if (!window.confirm('Reset encryption on this device?\n\nOld encrypted history will be unreadable on this device. Your other devices will lose encryption trust and need approval again. Your old recovery code will stop working, so turn on encrypted backup again afterwards.')) return;
+                if (!window.confirm('Reset encryption on this device?\n\nOld encrypted history will be unreadable on this device. Your other devices will lose encryption trust and need approval again. Your old recovery kit will stop working, so create a new encrypted backup afterwards.')) return;
                 const button = modal.querySelector('#fuDeviceApprovalReset');
                 button.disabled = true;
                 status.textContent = 'Resetting encryption trust…';
@@ -2201,7 +2175,7 @@
                     privateTextPrepared = false;
                     await ensurePrivateTextDevice();
                     modal.classList.remove('open');
-                    showToast('This device is now trusted for encryption. Turn on encrypted backup in Settings soon.', 'g');
+                    showToast('This device is now trusted for encryption. Create a new encrypted backup in Settings soon.', 'g');
                     if (selectedConversationId) await window.selectConversation(selectedConversationId);
                 } catch (error) {
                     status.textContent = /load failed|failed to fetch|network/i.test(error?.message || '')
