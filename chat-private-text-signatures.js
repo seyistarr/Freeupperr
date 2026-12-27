@@ -34,7 +34,35 @@ function assertSigningPublicJwk(jwk) {
     throw new TypeError('A public P-256 ECDSA JWK is required');
   }
 }
-function canonicalPayload(payload, context) {
+// The ephemeral public JWK must be serialized in one fixed shape. Signing the
+// raw exportKey('jwk') object is not stable: browsers order its members
+// differently, and Postgres jsonb reorders object keys again on storage, so a
+// signature made before insert never verified against the row read back.
+function canonicalEphemeralPublicKey(jwk) {
+  if (!jwk || typeof jwk !== 'object' || jwk.kty !== 'EC' || jwk.crv !== 'P-256' ||
+      typeof jwk.x !== 'string' || typeof jwk.y !== 'string' || 'd' in jwk) {
+    throw new TypeError('Invalid encrypted message key envelope');
+  }
+  return { crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y };
+}
+// Payloads signed before canonicalization embedded the raw exported JWK in
+// whatever member order the sender's browser produced. Verification retries
+// those orderings (same key material, so the signature still binds the exact
+// ephemeral key) so already-stored messages remain readable.
+const LEGACY_EPHEMERAL_ORDERS = [
+  ['kty', 'use', 'key_ops', 'alg', 'ext', 'crv', 'x', 'y'],
+  ['key_ops', 'ext', 'kty', 'x', 'y', 'crv'],
+  ['kty', 'crv', 'x', 'y'],
+  ['crv', 'ext', 'key_ops', 'kty', 'x', 'y']
+];
+function legacyEphemeralPublicKey(jwk, order) {
+  canonicalEphemeralPublicKey(jwk);
+  const out = {};
+  for (const key of order) if (key in jwk) out[key] = jwk[key];
+  for (const key of Object.keys(jwk)) if (!(key in out)) out[key] = jwk[key];
+  return out;
+}
+function canonicalPayload(payload, context, ephemeralForm = canonicalEphemeralPublicKey) {
   assertContext(context);
   if (!payload || payload.version !== VERSION || payload.algorithm !== 'A256GCM' ||
       typeof payload.nonce !== 'string' || typeof payload.ciphertext !== 'string' ||
@@ -51,7 +79,7 @@ function canonicalPayload(payload, context) {
     }
     return {
       accountId: item.accountId, deviceId: item.deviceId, keyVersion: item.keyVersion,
-      fingerprint: item.fingerprint, ephemeralPublicKey: item.ephemeralPublicKey,
+      fingerprint: item.fingerprint, ephemeralPublicKey: ephemeralForm(item.ephemeralPublicKey),
       salt: item.salt, nonce: item.nonce, wrappedKey: item.wrappedKey
     };
   }).sort((a, b) => (a.accountId + ':' + a.deviceId).localeCompare(b.accountId + ':' + b.deviceId));
@@ -83,13 +111,24 @@ export async function verifyPrivateTextPayload(payload, context, signature, sign
       typeof signature.signature !== 'string' ||
       !/^[A-Za-z0-9_-]{80,100}$/.test(signature.signature)) return false;
   assertSigningPublicJwk(signingPublicKeyJwk);
-  const bytes = canonicalPayload(payload, context);
   const padded = signature.signature.replaceAll('-', '+').replaceAll('_', '/') +
     '='.repeat((4 - signature.signature.length % 4) % 4);
   const raw = Uint8Array.from(atob(padded), c => c.charCodeAt(0));
   const publicKey = await subtleApi().importKey('jwk', signingPublicKeyJwk,
     { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-  return subtleApi().verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, raw, bytes);
+  const forms = [canonicalEphemeralPublicKey,
+    ...LEGACY_EPHEMERAL_ORDERS.map(order => jwk => legacyEphemeralPublicKey(jwk, order)),
+    jwk => { canonicalEphemeralPublicKey(jwk); return jwk; }];
+  const seen = new Set();
+  for (const form of forms) {
+    const bytes = canonicalPayload(payload, context, form);
+    const key = new TextDecoder().decode(bytes);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (await subtleApi().verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, raw, bytes))
+      return true;
+  }
+  return false;
 }
 
 function toBase64Url(bytes) {

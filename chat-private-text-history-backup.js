@@ -20,6 +20,11 @@ function assertBackupContext({ accountId, backupId, keyVersion }) {
     throw new TypeError('Invalid private-text history backup context');
   }
 }
+// JWK member order differs between exportKey, jsonb storage, and backup
+// bundles; compare key material, not serialization.
+function samePublicKeyJwk(a, b) {
+  return !!a && !!b && a.kty === b.kty && a.crv === b.crv && a.x === b.x && a.y === b.y;
+}
 function messageContext(row) {
   return { conversationId: row.conversation_id, messageId: row.id, senderId: row.sender_id };
 }
@@ -161,7 +166,7 @@ export async function restorePrivateTextHistoryBackup({
     if (!trusted) throw new Error('Historical sender signing key is not authenticated by the trusted-device directory');
     const expectedFingerprint = await fingerprintSigningPublicKey(trusted.publicKeyJwk);
     if (expectedFingerprint !== trusted.fingerprint ||
-        JSON.stringify(trusted.publicKeyJwk) !== JSON.stringify(record.senderSigningPublicKeyJwk)) {
+        !samePublicKeyJwk(trusted.publicKeyJwk, record.senderSigningPublicKeyJwk)) {
       throw new Error('Historical sender signing key does not match the authenticated directory');
     }
     restored.push(Object.freeze({ context, historyKey: record }));
@@ -186,7 +191,7 @@ export async function decryptWithRestoredPrivateTextHistoryKey({
   const trusted = authenticatedSenderKeys.find(entry => entry.accountId === context.senderId &&
     entry.fingerprint === record.senderSigningFingerprint &&
     ['trusted','revoked','pending','historical'].includes(entry.status));
-  if (!trusted || JSON.stringify(trusted.publicKeyJwk) !== JSON.stringify(record.senderSigningPublicKeyJwk) ||
+  if (!trusted || !samePublicKeyJwk(trusted.publicKeyJwk, record.senderSigningPublicKeyJwk) ||
       await fingerprintSigningPublicKey(trusted.publicKeyJwk) !== trusted.fingerprint) {
     throw new Error('Historical sender signing key is no longer authenticated');
   }
