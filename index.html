@@ -209,7 +209,6 @@
             border: none;
             cursor: pointer;
             color: var(--p);
-            text-decoration: none;
             transition: background .2s, transform .15s;
             position: relative;
         }
@@ -230,8 +229,6 @@
             background: transparent;
             border: none;
             cursor: pointer;
-            color: inherit;
-            text-decoration: none;
             transition: transform .15s;
             position: relative;
             padding: 0;
@@ -4543,11 +4540,11 @@
             <span class="brand-wordmark">Free<span>Upper</span></span>
         </div>
         <div class="header-actions">
-            <a class="notif-btn" id="topNotifBtn" href="/notifications" aria-label="Notifications" data-i18n="Notifications" data-i18n-attr="aria-label">
+            <button class="notif-btn" id="topNotifBtn" aria-label="Notifications" data-i18n="Notifications" data-i18n-attr="aria-label">
                 🔔
                 <span class="notif-badge" id="notificationUnreadBadge"></span>
-            </a>
-            <a class="msg-btn" id="topMsgBtn" href="/messages" aria-label="Messages">
+            </button>
+            <button class="msg-btn" id="topMsgBtn" aria-label="Messages">
                 <svg viewBox="0 0 24 24" fill="currentColor" style="stroke:none;">
                     <path d="M7.9 20A9 9 0 1 1 20 12a9 9 0 0 1-12.1 8L2 22Z"/>
                     <circle cx="8" cy="12" r="1.15" fill="#fff"/>
@@ -4555,30 +4552,9 @@
                     <circle cx="16" cy="12" r="1.15" fill="#fff"/>
                 </svg>
                 <span class="msg-badge" id="chatUnreadBadge"></span>
-            </a>
+            </button>
         </div>
     </header>
-    <script data-fu-header-nav>
-        // Standalone header navigation: the chat/notification links above are
-        // plain anchors, so they work before any feed data loads. The only
-        // enhancement needed is for a homepage mounted inside the profile
-        // shell, where navigation must target the shell window instead of
-        // this frame (same rule Router.openChat/openNotifications use).
-        (function () {
-            var navWindow = window.FreeUpperScreen && window.FreeUpperScreen.navigationWindow;
-            if (!navWindow || navWindow === window) return;
-            ['topNotifBtn', 'topMsgBtn'].forEach(function (id) {
-                var link = document.getElementById(id);
-                if (!link) return;
-                link.addEventListener('click', function (event) {
-                    if (event.defaultPrevented || event.button !== 0 ||
-                        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                    event.preventDefault();
-                    navWindow.location.href = link.getAttribute('href');
-                });
-            });
-        })();
-    </script>
 
     <!-- ===== CATEGORY CHIPS ===== -->
     <div id="category-chips">
@@ -9455,9 +9431,16 @@
                     window.Mentions.initMentions(exploreComment);
                 }
 
-                // Header chat/notification links are standalone anchors wired
-                // right after the header markup; they must not wait for
-                // reloadData() above, so init() adds no handlers for them.
+                document.getElementById('topMsgBtn').addEventListener('click', () => {
+                    window.Router.openChat();
+                });
+
+                const topNotifBtn = document.getElementById('topNotifBtn');
+                if (topNotifBtn) {
+                    topNotifBtn.addEventListener('click', () => {
+                        (window.FreeUpperScreen?.navigationWindow || window).location.href = '/notifications';
+                    });
+                }
 
                 document.getElementById('logo-text').addEventListener('click', refreshHome);
 
