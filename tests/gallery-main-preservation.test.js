@@ -28,7 +28,7 @@ test('cache manifest preserves unrelated main pins and uses the reviewed cache u
  const replacements={...approved.chatUpgrade.cacheReplacements,...approved.profileSetupUpgrade.cacheReplacements,...approved.defaultE2eeUpgrade.cacheReplacements};
  const urls=s=>Array.from(s.matchAll(/  '(\.\/[^']+)'/g),m=>m[1]);for(const url of approved.cacheUrls)assert(urls(source).includes(replacements[url] || url),url);
  assert(!urls(source).includes('./chat.js?v=clean-urls-v1'));
- assert((await readFile('chat.html','utf8')).includes('chat.js?v=e2ee-default-v11'));
+ assert((await readFile('chat.html','utf8')).includes('chat.js?v=e2ee-default-v12'));
  assert(source.includes(approved.defaultE2eeUpgrade.cacheName));
  for(const file of ['posts.js?v=notes-gallery-v1','foryou.js?v=author-header-v3-notes-gallery','post-card.js','inline-video.js','video-player.js','video-player.css','gallery-viewer.html'])assert(source.includes(file));
 });

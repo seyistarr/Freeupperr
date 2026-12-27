@@ -24,29 +24,45 @@ const equal = (actual: unknown, expected: unknown, message = "values differ") =>
 async function json(response: Response) { return await response.json(); }
 
 function harness(users: Record<string, any>) {
-  const state: any = { users, challenges: [], consumed: new Set<string>(), devices: [], conversations: [], rpcCalls: [], sequence: 1 };
+  const state: any = { users, challenges: [], consumed: new Set<string>(), devices: [], conversations: [], rpcCalls: [], sequence: 1, tables: { e2ee_auto_backup_current: [], e2ee_auto_backup_snapshots: [], e2ee_recovery_authorities: [] }, restoreAttempts: 0 };
   const env = new Map([["SUPABASE_URL", "https://unit.test"], ["SUPABASE_ANON_KEY", "anon-key"], ["SUPABASE_SERVICE_ROLE_KEY", "service-key"]]);
   const db = {
     from(table: string) {
       const filters: Record<string, unknown> = {};
+      const neqFilters: Record<string, unknown> = {};
+      const ltFilters: Record<string, number> = {};
       const inFilters: Record<string, unknown[]> = {};
+      let orderKey: string | null = null, orderAsc = true, limitCount: number | null = null, deleting = false;
+      const sourceRows = () => state.tables[table] ??
+        (table === "conversations" ? state.conversations :
+         table === "e2ee_device_challenges" ? state.challenges : state.devices);
+      const matching = () => {
+        let rows = sourceRows().filter((item: any) =>
+          Object.entries(filters).every(([k,v]) => item[k] === v) &&
+          Object.entries(neqFilters).every(([k,v]) => item[k] !== v) &&
+          Object.entries(ltFilters).every(([k,v]) => item[k] < v) &&
+          Object.entries(inFilters).every(([k,values]) => values.includes(item[k])));
+        if (orderKey) rows = [...rows].sort((a: any, b: any) =>
+          (a[orderKey!] < b[orderKey!] ? -1 : 1) * (orderAsc ? 1 : -1));
+        if (limitCount != null) rows = rows.slice(0, limitCount);
+        return rows;
+      };
       const query: any = {
         select() { return query; },
         eq(key: string, value: unknown) { filters[key] = value; return query; },
+        neq(key: string, value: unknown) { neqFilters[key] = value; return query; },
+        lt(key: string, value: number) { ltFilters[key] = value; return query; },
+        delete() { deleting = true; return query; },
         in(key: string, values: unknown[]) { inFilters[key] = values; return query; },
         maybeSingle() {
-          const source = table === "conversations" ? state.conversations : state.devices;
-          const row = source.find((item: any) => Object.entries(filters).every(([k,v]) => item[k] === v)) || null;
-          return Promise.resolve({ data: row, error: null });
+          return Promise.resolve({ data: matching()[0] || null, error: null });
         },
-        order() { return query; },
-        limit() { return query; },
+        order(key: string, opts?: any) { orderKey = key; orderAsc = opts?.ascending !== false; return query; },
+        limit(count: number) { limitCount = count; return query; },
         then(resolve: any, reject: any) {
-          const source = table === "e2ee_device_challenges" ? state.challenges :
-            table === "e2ee_devices" ? state.devices : [];
-          const rows = source.filter((item: any) =>
-            Object.entries(filters).every(([k,v]) => item[k] === v) &&
-            Object.entries(inFilters).every(([k,values]) => values.includes(item[k])));
+          const rows = matching();
+          if (deleting && state.tables[table])
+            state.tables[table] = state.tables[table].filter((row: any) => !rows.includes(row));
           return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
         }
       };
@@ -89,6 +105,31 @@ function harness(users: Record<string, any>) {
         state.trustChanges = (state.trustChanges || 0) + 1; return { data: true, error: null };
       }
       if (name === "e2ee_rotate_device_keys_bound") return { data: 2, error: null };
+      if (name === "e2ee_store_auto_backup") {
+        if (args.p_envelope.snapshotVersion === 99)
+          return { data: null, error: new Error("auto_backup_stale: snapshot version is not newer") };
+        state.tables.e2ee_auto_backup_snapshots.push({
+          account_id: args.p_account_id, backup_id: args.p_backup_id,
+          key_version: args.p_key_version,
+          snapshot_version: args.p_envelope.snapshotVersion,
+          writer_device_id: args.p_envelope.writerDeviceId,
+          envelope: args.p_envelope, created_at: new Date().toISOString() });
+        if (args.p_flip_pointer) {
+          state.tables.e2ee_auto_backup_current = [{
+            account_id: args.p_account_id, backup_id: args.p_backup_id,
+            key_version: args.p_key_version,
+            snapshot_version: args.p_envelope.snapshotVersion,
+            writer_device_id: args.p_envelope.writerDeviceId,
+            updated_at: new Date().toISOString() }];
+        }
+        return { data: true, error: null };
+      }
+      if (name === "e2ee_flip_auto_backup_pointer") return { data: true, error: null };
+      if (name === "e2ee_record_recovery_restore_attempt") {
+        state.restoreAttempts++;
+        return { data: { allowed: state.restoreAttempts <= 10,
+          attempts: state.restoreAttempts, retry_after_seconds: 0 }, error: null };
+      }
       throw new Error("Unexpected RPC " + name);
     }
   };
@@ -305,4 +346,48 @@ Deno.test("conversation-devices succeeds when the peer has no device yet", async
   const body = await json(response);
   equal(body.devices.length, 1);
   equal(body.peerHasDevice, false);
+});
+
+Deno.test("auto-backup actions accept only opaque envelopes and gate trust writes", async () => {
+  const accessToken = token(), stale = token(now() - 601);
+  const h = harness({ [accessToken]: verifiedUser(ACCOUNT_A), [stale]: verifiedUser(ACCOUNT_A) });
+  const backupId = "44444444-4444-4444-8444-444444444444";
+  const envelope = (overrides: any = {}) => ({
+    format: "freeupper-e2ee-backup", version: 2, accountId: ACCOUNT_A, backupId,
+    keyVersion: 1, snapshotVersion: 1, writerDeviceId: DEVICE_A,
+    kdf: "PBKDF2-HMAC-SHA-256", kdfIterations: 600000, cipher: "AES-256-GCM",
+    salt: "A".repeat(43), nonce: "B".repeat(16), ciphertext: "opaque-ciphertext",
+    ...overrides
+  });
+  const put = (tok: string, env: any) => h.handler(h.request(tok, {
+    action: "auto-backup-put", backupId, keyVersion: 1, envelope: env,
+    checksum: "a".repeat(64), flipPointer: true
+  }));
+  // Recent-auth gate: a stale session cannot write a backup.
+  equal((await put(stale, envelope())).status, 401);
+  // Account substitution and smuggled plaintext fields are rejected.
+  equal((await put(accessToken, envelope({ accountId: ACCOUNT_B }))).status, 400);
+  equal((await put(accessToken, envelope({ plaintext: "secret" }))).status, 400);
+  equal((await put(accessToken, envelope({ kdfIterations: 1000 }))).status, 400);
+  const stored = await put(accessToken, envelope());
+  equal(stored.status, 200);
+  const rpcArgs = JSON.stringify(h.state.rpcCalls.filter(
+    (call: any) => call.name === "e2ee_store_auto_backup"));
+  assert(!rpcArgs.includes("recoveryCode") && !rpcArgs.includes("plaintext"),
+    "handler must never forward a code or plaintext");
+  // Stale snapshot version maps to a typed 409.
+  const stalePut = await put(accessToken, envelope({ snapshotVersion: 99 }));
+  equal(stalePut.status, 409);
+  equal((await json(stalePut)).code, "auto_backup_stale");
+  // Status + get expose only envelope metadata/ciphertext for the owner.
+  const status = await json(await h.handler(h.request(accessToken, { action: "auto-backup-status" })));
+  equal(status.hasBackup, true);
+  equal(status.snapshotVersion, 1);
+  const got = await json(await h.handler(h.request(accessToken, { action: "auto-backup-get" })));
+  equal(got.current.envelope.ciphertext, "opaque-ciphertext");
+  equal(got.previous, null);
+  // Restore attempts are counted server-side; the code is never sent.
+  const attempt = await json(await h.handler(h.request(accessToken, { action: "recovery-restore-attempt" })));
+  equal(attempt.allowed, true);
+  equal((await h.handler(h.request(stale, { action: "recovery-restore-attempt" }))).status, 401);
 });
