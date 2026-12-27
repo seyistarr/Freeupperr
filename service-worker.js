@@ -1,7 +1,7 @@
 importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 
 // Bump this version when precached app assets change so installed PWAs refresh.
-const CACHE_NAME = 'freeupper-pwa-v49-e2ee-default-v6';
+const CACHE_NAME = 'freeupper-pwa-v50-e2ee-default-v7';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -29,10 +29,25 @@ const URLS_TO_CACHE = [
   './chat.html',
   './notification.html',
   './js/freeupper-routes.js?v=clean-urls-v1',
-  './chat.js?v=e2ee-default-v6',
+  './chat.js?v=e2ee-default-v7',
   './ui-sounds.js?v=4',
   './auth.js?v=profile-setup-v1',
-  './settings.js?v=e2ee-default-v6',
+  './settings.js?v=e2ee-default-v7',
+  './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v7',
+  './chat-private-device-signing.js?v=e2ee-default-v7',
+  './chat-private-file-crypto.js?v=e2ee-default-v7',
+  './chat-private-group-crypto.js?v=e2ee-default-v7',
+  './chat-private-media-crypto.js?v=e2ee-default-v7',
+  './chat-private-media-device-client.js?v=e2ee-default-v7',
+  './chat-private-media-device-proof.js?v=e2ee-default-v7',
+  './chat-private-media-device-store.js?v=e2ee-default-v7',
+  './chat-private-recovery-crypto.js?v=e2ee-default-v7',
+  './chat-private-text-bridge.js?v=e2ee-default-v7',
+  './chat-private-text-client.js?v=e2ee-default-v7',
+  './chat-private-text-crypto.js?v=e2ee-default-v7',
+  './chat-private-text-history-backup.js?v=e2ee-default-v7',
+  './chat-private-text-recovery.js?v=e2ee-default-v7',
+  './chat-private-text-signatures.js?v=e2ee-default-v7',
   './onboarding.js?v=profile-setup-v1',
   './onboarding-setup.js?v=profile-setup-v2',
   './market.js?v=interaction-sounds-v4',
@@ -122,6 +137,25 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (!staticAsset(url.pathname)) return;
+  // Encryption modules: network-first so a stale runtime cache can never
+  // serve a mixed-version module graph (new bridge + old client fails to
+  // link and encryption silently never initializes). Cache is fallback only.
+  if (/^\/chat-private-[a-z0-9-]+\.js$/.test(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const response = await fetch(event.request);
+        if (response.status === 200 && response.type === 'basic')
+          event.waitUntil(cache.put(event.request, response.clone()));
+        return response;
+      } catch (error) {
+        const cached = await cache.match(event.request);
+        if (cached) return cached;
+        throw error;
+      }
+    })());
+    return;
+  }
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(event.request);

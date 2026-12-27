@@ -10,9 +10,9 @@ import {
   generateE2EERecoveryKit, encodeE2EERecoveryBundle,
   encryptE2EERecoveryBundle, decryptE2EERecoveryBundle,
   decodeE2EERecoveryBundle, importRecoverableIdentityPrivateKey
-} from './chat-private-recovery-crypto.js';
-import { generateRecoverableIdentityKeyPair } from './chat-private-recovery-crypto.js';
-import { fingerprintSigningPublicKey } from './chat-private-device-signing.js';
+} from './chat-private-recovery-crypto.js?v=e2ee-default-v7';
+import { generateRecoverableIdentityKeyPair } from './chat-private-recovery-crypto.js?v=e2ee-default-v7';
+import { fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v7';
 
 const DB_NAME = 'freeupper-e2ee-device-keys';
 const DB_VERSION = 2;
@@ -254,7 +254,7 @@ export async function restoreRecoverableDeviceIdentity({
   label = 'Recovered device', indexedDBImpl
 } = {}) {
   assertInputs({ deviceId, accountId, backupId, keyVersion });
-  const secret = (await import('./chat-private-recovery-crypto.js')).parseE2EERecoveryKit(recoveryKit);
+  const secret = (await import('./chat-private-recovery-crypto.js?v=e2ee-default-v7')).parseE2EERecoveryKit(recoveryKit);
   let decoded;
   try {
     const plaintext = await decryptE2EERecoveryBundle({

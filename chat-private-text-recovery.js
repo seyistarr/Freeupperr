@@ -6,7 +6,7 @@
  * the original sender's authenticated signing key must also re-sign the
  * amended payload. This module never sends plaintext or key material anywhere.
  */
-import { signPrivateTextPayload } from './chat-private-text-signatures.js';
+import { signPrivateTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v7';
 
 const encoder = new TextEncoder();
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -210,8 +210,8 @@ export async function exportPrivateTextHistoryKey({
       !payload.keyEnvelopes.some(item => item.accountId === sourceDevice.account_id &&
         item.deviceId === sourceDevice.device_id))
     throw new Error('The trusted source device is not a recipient of this message');
-  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js');
+  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js?v=e2ee-default-v7');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v7');
   if (await fingerprintSigningPublicKey(senderSigningPublicKeyJwk) !== senderSigningFingerprint)
     throw new Error('Historical sender signing-key fingerprint mismatch');
   if (!await verifyPrivateTextPayload(payload, context, signature, senderSigningPublicKeyJwk))
@@ -252,8 +252,8 @@ export async function decryptPrivateTextWithRecoveredHistoryKey({
       record.senderId !== context?.senderId ||
       !/^[a-f0-9]{64}$/.test(record.senderSigningFingerprint || ''))
     throw new Error('Historical recovery key does not match this message');
-  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js');
+  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js?v=e2ee-default-v7');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v7');
   if (await fingerprintSigningPublicKey(record.senderSigningPublicKeyJwk) !==
       record.senderSigningFingerprint)
     throw new Error('Historical sender signing-key fingerprint mismatch');

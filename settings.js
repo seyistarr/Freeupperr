@@ -517,16 +517,28 @@
   function privateTextApi() {
     if (window.FreeUpperPrivateText) return Promise.resolve(window.FreeUpperPrivateText);
     return new Promise(function (resolve, reject) {
+      var settled = false;
+      function finish(fn, value) { if (!settled) { settled = true; fn(value); } }
+      // A stale/mixed-version module graph fails to link silently; retry
+      // with a fresh versioned import and surface the real module error
+      // instead of a generic offline message.
       var timer = setTimeout(function () {
-        reject(new Error('Encryption module failed to load. Reopen Settings while online.'));
-      }, 10000);
+        import('/chat-private-text-bridge.js?v=e2ee-default-v7').then(function () {
+          if (window.FreeUpperPrivateText) finish(resolve, window.FreeUpperPrivateText);
+          else finish(reject, new Error('Encryption module failed to initialize.'));
+        }, function (error) {
+          console.error('Encryption module failed to load:', error);
+          finish(reject, new Error('Encryption module failed to load: ' +
+            (error && error.message || error)));
+        });
+      }, 8000);
       window.addEventListener('freeupper-private-text-ready', function () {
         clearTimeout(timer);
-        resolve(window.FreeUpperPrivateText);
+        finish(resolve, window.FreeUpperPrivateText);
       }, { once: true });
       if (window.FreeUpperPrivateText) {
         clearTimeout(timer);
-        resolve(window.FreeUpperPrivateText);
+        finish(resolve, window.FreeUpperPrivateText);
       }
     });
   }

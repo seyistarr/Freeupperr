@@ -83,17 +83,34 @@
     }
 
     function privateTextApi() {
-        const available = window.FreeUpperPrivateText;
-        if (available && typeof available.encrypt === 'function' &&
-            typeof available.decrypt === 'function') return Promise.resolve(available);
+        const ready = () => {
+            const api = window.FreeUpperPrivateText;
+            return api && typeof api.encrypt === 'function' &&
+                typeof api.decrypt === 'function' ? api : null;
+        };
+        if (ready()) return Promise.resolve(ready());
+        // Never hang forever waiting for the bridge: a stale/mixed-version
+        // module graph fails to link silently, which used to strand chats
+        // on 'Loading…'. Time out, retry via a fresh versioned import, and
+        // surface the real module error if that also fails.
         return new Promise((resolve, reject) => {
-            const onReady = () => {
-                const api = window.FreeUpperPrivateText;
-                if (api && typeof api.encrypt === 'function' && typeof api.decrypt === 'function') resolve(api);
-                else reject(new Error('Private messaging security module failed to initialize'));
-            };
-            window.addEventListener('freeupper-private-text-ready', onReady, { once: true });
-            // Close the race where the bridge initializes between the first read and listener registration.
+            let settled = false;
+            const finish = (fn, value) => { if (!settled) { settled = true; fn(value); } };
+            const onReady = () => { if (ready()) finish(resolve, ready()); };
+            window.addEventListener('freeupper-private-text-ready', onReady);
+            setTimeout(async () => {
+                if (ready()) return finish(resolve, ready());
+                try {
+                    await import('/chat-private-text-bridge.js?v=e2ee-default-v7');
+                } catch (error) {
+                    console.error('Encryption module failed to load:', error);
+                    return finish(reject, new Error(
+                        'Encryption module failed to load: ' + (error?.message || error)));
+                }
+                if (ready()) finish(resolve, ready());
+                else finish(reject, new Error(
+                    'Private messaging security module failed to initialize'));
+            }, 8000);
             if (window.FreeUpperPrivateText) onReady();
         });
     }
@@ -118,7 +135,7 @@
                         peerId: conv.otherUserId
                     });
                 }
-            } catch { /* retried on next open/send */ }
+            } catch (error) { console.warn('History sync failed, retried on next open/send:', error); }
         })();
     }
 
@@ -2338,6 +2355,9 @@
             composer.input.focus();
         }
 
+        // Kick history sync BEFORE loading/rendering: wrap production for a
+        // waiting peer device must not be gated behind this device's load.
+        if (privateTextConversation && !conv.is_group) kickHistorySync(convId);
         await loadMessages(convId);
         if (selection !== activitySession || selectedConversationId !== convId) return;
         if (privateTextConversation && (conv.is_group || conv.otherUserId) &&
@@ -2369,7 +2389,7 @@
                     }
                     if (selectedConversationId === convId)
                         await loadMessages(convId);
-                } catch { /* retried on next conversation open */ }
+                } catch (error) { console.warn('History sync on open failed:', error); }
             })();
             // A fresh device may be waiting on wraps another participant
             // device has not made yet. Poll quietly while this
@@ -2377,15 +2397,22 @@
             // the sync lands; stop on switch or after ~10 minutes.
             if (!conv.is_group) {
                 let syncPolls = 0;
-                const syncPoll = setInterval(async () => {
+                let syncPollInFlight = false;
+                const syncPoll = async () => {
                     syncPolls++;
-                    if (selectedConversationId !== convId || syncPolls > 40 ||
-                        !messages.some(m => m.sync_waiting)) {
-                        clearInterval(syncPoll);
-                        return;
+                    if (selectedConversationId !== convId || syncPolls > 60 ||
+                        !messages.some(m => m.sync_waiting)) return;
+                    if (!syncPollInFlight) {
+                        syncPollInFlight = true;
+                        try { await loadMessages(convId); }
+                        catch { /* next poll retries */ }
+                        finally { syncPollInFlight = false; }
                     }
-                    try { await loadMessages(convId); } catch { /* next poll retries */ }
-                }, 15000);
+                    if (selectedConversationId === convId &&
+                        messages.some(m => m.sync_waiting))
+                        setTimeout(syncPoll, syncPolls < 10 ? 3000 : 15000);
+                };
+                setTimeout(syncPoll, 3000);
             }
         }
         renderPinnedBar();
@@ -2515,6 +2542,15 @@
         } catch (err) {
             console.error('loadMessages error:', err);
             showToast(window.fuT('Failed to load messages'), 'r');
+            // Never strand the chat on 'Loading…': show a recoverable error.
+            if (convId === selectedConversationId && session === activitySession &&
+                messagesArea.querySelector('.no-messages')) {
+                messagesArea.innerHTML = `<div class="no-messages"><p>${
+                    escapeHtml(window.fuT('Failed to load messages'))}</p>` +
+                    `<button type="button" id="fuRetryLoadMessages" style="margin-top:12px;padding:10px 20px;border-radius:10px;border:none;background:var(--p,#7c3aed);color:#fff;font-weight:650;cursor:pointer">Retry</button></div>`;
+                document.getElementById('fuRetryLoadMessages')?.addEventListener(
+                    'click', () => { void loadMessages(convId); });
+            }
         }
     }
 
