@@ -1,3 +1,7 @@
+## 2.4.4 — D3 data minimization
+
+Raw IP and user-agent are no longer persisted; coarse device + approximate location only.
+
 ## 2.4.3 — D10 profiles-exposure security fix
 
 Seller phone via contact RPC, owner-only interests, profiles column-grant model.

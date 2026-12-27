@@ -1,3 +1,5 @@
+import { parseDevice } from '../../supabase/functions/_shared/device.js';
+
 // FreeUpper's compatibility gateway. User JWTs are verified by Supabase, and
 // Postgres RLS remains the authorization boundary. Never bind a service-role key.
 const ORIGINS = new Set(['https://freeupper.com', 'https://www.freeupper.com',
@@ -6,7 +8,7 @@ const METHODS = new Set(['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE']);
 const FUNCTIONS = new Set(['link-preview', 'manage-sessions', 'delete-account',
   'delete-cloudinary', 'protected-publishing', 'protected-media', 'e2ee-devices',
   'complete-profile-setup']);
-// Edge Functions whose POST bodies carry gateway-injected trusted geo/IP/device
+// Edge Functions whose POST bodies carry gateway-injected trusted geo/device
 // context. Client-supplied copies are always stripped; injection (and the
 // shared-secret header) only happens for actions that require it.
 const TRUSTED_FUNCTIONS = new Set(['manage-sessions', 'complete-profile-setup']);
@@ -55,16 +57,22 @@ export function functionName(path) {
   return path.match(/^\/functions\/v1\/([a-zA-Z0-9_-]+)(?:\/.*)?$/)?.[1] || null;
 }
 // Trusted context read from the real incoming request at the edge. This is
-// the only source of detected country/region/city/IP/user-agent that the
+// the only source of detected country/region/city/device that the
 // session-registration and profile-setup Edge Functions will believe.
+// D3 data minimization: raw IP is never read or injected, and the raw
+// User-Agent is reduced to coarse device fields here and then discarded —
+// neither identifier leaves the gateway or is persisted anywhere.
 export function buildTrustedContext(request) {
   const cf = request.cf || {};
+  const device = parseDevice(request.headers.get('User-Agent'));
   return {
     country_code: cf.country || null,
     region: cf.region || null,
     city: cf.city || null,
-    ip: request.headers.get('CF-Connecting-IP') || null,
-    user_agent: request.headers.get('User-Agent') || null
+    device_type: device.device_type,
+    device_label: device.device_label,
+    os_name: device.os_name,
+    browser_name: device.browser_name
   };
 }
 // Session registration and profile-setup completion require the shared

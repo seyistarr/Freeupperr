@@ -32,7 +32,7 @@ function req(path, { body, headers = {}, cf } = {}) {
 const CF = { country: 'NG', region: 'Lagos', city: 'Lagos' };
 const SPOOF = { country_code: 'US', region: 'Texas', city: 'Austin', ip: '198.51.100.9', user_agent: 'spoofed' };
 
-test('gateway injects Cloudflare geo/IP/UA for session registration and strips spoofed trusted fields', async () => {
+test('gateway injects Cloudflare geo + coarse device (never raw IP/UA) and strips spoofed trusted fields', async () => {
   const response = await handle(req('/functions/v1/manage-sessions', {
     cf: CF,
     headers: { 'x-freeupper-trusted-secret': 'client-guess', apikey: 'caller-key' },
@@ -47,9 +47,12 @@ test('gateway injects Cloudflare geo/IP/UA for session registration and strips s
     assert.equal(sent.trusted, undefined);
     assert.deepEqual(sent.__trusted, {
       country_code: 'NG', region: 'Lagos', city: 'Lagos',
-      ip: '203.0.113.7',
-      user_agent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1'
+      device_type: 'ios', device_label: 'iPhone',
+      os_name: 'iOS', browser_name: 'Safari'
     });
+    assert.equal('ip' in sent.__trusted, false);
+    assert.equal('user_agent' in sent.__trusted, false);
+    assert.doesNotMatch(JSON.stringify(sent), /203\.0\.113\.7|Mozilla/);
     return Response.json({ ok: true, location_changed: false });
   });
   assert.equal(response.status, 200);
@@ -66,7 +69,9 @@ test('gateway injects trusted context for complete-profile-setup and allowlists 
     const sent = JSON.parse(init.body);
     assert.equal(sent.gender, 'female');
     assert.equal(sent.__trusted.country_code, 'NG');
-    assert.equal(sent.__trusted.ip, '203.0.113.7');
+    assert.equal('ip' in sent.__trusted, false);
+    assert.equal('user_agent' in sent.__trusted, false);
+    assert.equal(sent.__trusted.device_type, 'ios');
     return Response.json({ ok: true });
   });
   assert.equal(response.status, 200);
@@ -149,6 +154,9 @@ test('trusted Edge Functions verify the gateway secret and never use ip-api', as
     assert.doesNotMatch(source, /ip-api/);
   }
   assert.match(manage, /register_trusted_session/);
+  for (const source of [manage, complete]) {
+    assert.doesNotMatch(source, /p_ip|p_user_agent|trusted\.ip|trusted\.user_agent/);
+  }
   // The list projection must not expose raw IP or user-agent.
   const columns = manage.match(/SESSION_COLUMNS =\s*"([^"]+)"\s*\+\s*"([^"]+)"/);
   assert.ok(columns, 'session columns declared');
@@ -166,10 +174,10 @@ test('parseDevice identifies phones, tablets, desktops and browsers', () => {
     { device_type: 'ios', device_label: 'iPad', os_name: 'iPadOS', browser_name: 'Safari' });
   assert.deepEqual(
     parseDevice('Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A.240105.004) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'),
-    { device_type: 'android', device_label: 'Pixel 8', os_name: 'Android', browser_name: 'Chrome' });
+    { device_type: 'android', device_label: 'Android phone', os_name: 'Android', browser_name: 'Chrome' });
   assert.deepEqual(
     parseDevice('Mozilla/5.0 (Linux; Android 13; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Safari/537.36'),
-    { device_type: 'android', device_label: 'SM-X710', os_name: 'Android', browser_name: 'Samsung Internet' });
+    { device_type: 'android', device_label: 'Android tablet', os_name: 'Android', browser_name: 'Samsung Internet' });
   assert.deepEqual(
     parseDevice('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0'),
     { device_type: 'desktop', device_label: 'Windows PC', os_name: 'Windows', browser_name: 'Edge' });

@@ -4,8 +4,8 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.4.3';
-const CACHE_NAME = 'freeupper-pwa-v60-d10-profiles-exposure-v1';
+const APP_VERSION = '2.4.4';
+const CACHE_NAME = 'freeupper-pwa-v61-d3-data-minimization-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [

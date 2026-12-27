@@ -15,8 +15,13 @@ export async function invoke(handler, request, query) {
     redirect(code, destination) { status = code; headers.set('Location', destination); return this; }
   };
   const url = new URL(request.url);
+  // D3: public handlers never receive raw IP headers.
+  const inbound = Object.fromEntries(request.headers);
+  delete inbound['cf-connecting-ip'];
+  delete inbound['x-forwarded-for'];
+  delete inbound['x-real-ip'];
   await handler({ method: request.method === 'HEAD' ? 'GET' : request.method, url: url.pathname + url.search,
-    query, headers: { ...Object.fromEntries(request.headers), host: url.host } }, res);
+    query, headers: { ...inbound, host: url.host } }, res);
   // No shared cache for crawler/person variants or user-related metadata.
   headers.set('Cache-Control', 'private, no-store');
   headers.set('Vary', 'User-Agent');

@@ -1,20 +1,19 @@
 // Active-session registration/listing/revocation.
 //
-// "register" is a trusted action: it only accepts geo/IP/device values
+// "register" is a trusted action: it only accepts geo/device values
 // injected by the Cloudflare API gateway (proven by the shared secret
 // header), never values the browser claims. "list", "revoke" and
 // "revoke_others" only need the caller's verified JWT, so they keep working
 // even if the gateway secret is not configured yet.
 //
-// Raw IP and user-agent are stored server-side in user_sessions and are
-// never returned to the client.
+// D3: raw IP and raw user-agent are never injected, stored, or returned;
+// only coarse device fields and approximate geo are recorded.
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import {
   corsHeaders,
   countryName,
   isUuid,
   jsonResponse,
-  parseDevice,
   readJsonObject,
   serviceClient,
   trustedFromBody,
@@ -54,12 +53,10 @@ Deno.serve(async (req) => {
       if (!trusted) return jsonResponse(req, 400, { error: "Missing trusted context" });
       if (!sessionId) return jsonResponse(req, 401, { error: "Session not identified" });
 
-      const device = parseDevice(trusted.user_agent);
+      const device = trusted.device;
       const { data, error } = await admin.rpc("register_trusted_session", {
         p_user_id: userId,
         p_session_id: sessionId,
-        p_ip: trusted.ip,
-        p_user_agent: trusted.user_agent,
         p_country_code: trusted.country_code,
         p_country: countryName(trusted.country_code),
         p_region: trusted.region,
@@ -103,7 +100,7 @@ Deno.serve(async (req) => {
       // Display fallback: a session with no detected location (location
       // off / not yet registered) shows the first detected signup
       // location. Owner-only: this list is the caller's own sessions.
-      // Raw IP is never selected or returned.
+      // Raw IP/user-agent do not exist server-side (D3).
       const { data: setup } = await admin
         .from("profile_setup")
         .select("detected_country_code, detected_region, detected_city, home_country_code, home_region")
