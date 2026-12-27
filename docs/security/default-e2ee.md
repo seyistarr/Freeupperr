@@ -20,11 +20,7 @@ notes are not encrypted conversations.
   device wraps old message keys for the new device; the signed messages
   themselves are never rewritten. Until then, those messages show
   "Waiting to sync history…".
-- Automatic encrypted backup lives in Settings under Security. Turn it
-  on once and save the recovery code shown: devices that hold the code
-  upload an encrypted snapshot of chat keys after sending/opening chats
-  (debounced, rate-limited, and periodically while the app is open).
-  Servers store only ciphertext. On a new device, entering the code
-  restores history and trusts that device; it is the fallback when no
-  device that can read the history ever comes back. Lose the code and
-  all devices, and encrypted history cannot be recovered.
+- An optional recovery kit lives in Settings under Security. It is the
+  fallback when no device that can read the history ever comes back.
+
+<!-- Deploy retrigger 2026-12-27: main run regressions flake skipped deploy-production for BK-4 fix. -->

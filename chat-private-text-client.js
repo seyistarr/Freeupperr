@@ -13,25 +13,20 @@
  * device wraps are the durable source of truth and are re-unwrapped after
  * a reload.
  */
-import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v9';
+import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v11';
 import { generateGroupEpochKey, encryptGroupText, decryptGroupText,
-  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v9';
+  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v11';
 import { signPrivateTextPayload, verifyPrivateTextPayload,
-  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v9';
+  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v11';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice, resetE2EEDeviceTrust,
   getGroupKeyState, getGroupDirectoryPage, createGroupEpochKey, putGroupKeyWraps,
-  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v9';
-import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v9';
-import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v9';
-import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys, createAutoEncryptedBackupSnapshot, restoreAutoEncryptedBackup, persistRestoredGroupEpochKeys, loadRestoredGroupEpochKey } from './chat-private-text-history-backup.js?v=e2ee-default-v9';
-import { generateE2EERecoveryKit, parseE2EERecoveryKit, generateRecoveryCode,
-  parseRecoveryCode, isRecoveryCode, deriveRecoveryCodeKey, generateAutoBackupSalt,
-  autoBackupCiphertextChecksum, AUTO_BACKUP_KDF_ITERATIONS } from './chat-private-recovery-crypto.js?v=e2ee-default-v9';
-import { createAutoBackupScheduler, selectBoundedSnapshotRows,
-  loadAutoBackupLocalState, saveAutoBackupLocalState, saveAutoBackupLocalStatus,
-  AUTO_BACKUP_MAX_GROUPS } from './chat-private-auto-backup.js?v=e2ee-default-v9';
-import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery, storeAutoE2EEBackup, fetchAutoE2EEBackup, fetchAutoE2EEBackupStatus, flipAutoE2EEBackupPointer, retireOldAutoE2EEBackups, recordE2EERestoreAttempt } from './chat-private-media-device-client.js?v=e2ee-default-v9';
-import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity, restoreRecoverableDeviceIdentityFromAuthority, saveE2EERecoveryAuthorityRecord } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v9';
+  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v11';
+import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v11';
+import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v11';
+import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js?v=e2ee-default-v11';
+import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js?v=e2ee-default-v11';
+import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery } from './chat-private-media-device-client.js?v=e2ee-default-v11';
+import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v11';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
@@ -147,7 +142,6 @@ function contextFor(message) {
 export async function preparePrivateTextDevice({ sb, userId }) {
   await localIdentity(sb, userId);
   directories.clear();
-  scheduleAutoEncryptedBackup({ sb, userId, reason: 'open' });
   return { status: 'trusted' };
 }
 export function invalidatePrivateTextDirectory(conversationId) {
@@ -763,10 +757,8 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
   if (typeof plaintext !== 'string' || !plaintext.length)
     throw new TypeError('Message text is required');
   assertEncryptIdentity({ userId, conversationId, messageId });
-  const result = await encryptEncodedPrivatePlaintext({ sb, userId, conversationId, messageId,
+  return encryptEncodedPrivatePlaintext({ sb, userId, conversationId, messageId,
     encodedPlaintext: encodePrivatePlaintext(plaintext, replyTo) });
-  scheduleAutoEncryptedBackup({ sb, userId, reason: 'send' });
-  return result;
 }
 /**
  * Encrypt one fu:2 typed-content message (media, voice, document, poll,
@@ -778,10 +770,8 @@ export async function encryptPrivateChatText({ sb, userId, conversationId, messa
 export async function encryptPrivateChatContent({ sb, userId, conversationId, messageId, content }) {
   assertEncryptIdentity({ userId, conversationId, messageId });
   validatePrivateContent(content);
-  const result = await encryptEncodedPrivatePlaintext({ sb, userId, conversationId, messageId,
+  return encryptEncodedPrivatePlaintext({ sb, userId, conversationId, messageId,
     encodedPlaintext: JSON.stringify(content) });
-  scheduleAutoEncryptedBackup({ sb, userId, reason: 'send' });
-  return result;
 }
 // History-sync wrap row -> payload-style envelope. Wraps live outside the
 // signed payload (e2ee_message_key_wraps); decrypt merges them into a
@@ -880,20 +870,7 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
               const rawKey = await loadGroupEpochKey(
                 { state, identity, userId, conversationId, epoch });
               if (rawKey) groupEpochKeyByEpoch.set(epoch, rawKey);
-            } catch { /* restored-backup fallback below */ }
-            if (!groupEpochKeyByEpoch.has(epoch)) {
-              // Epoch keys restored from the encrypted backup let this
-              // device read group history before any member device
-              // distributes a wrap for it.
-              try {
-                const restoredKey = await loadRestoredGroupEpochKey(
-                  { accountId: userId, conversationId, epoch });
-                if (restoredKey) {
-                  groupEpochKeys.set(epochKeyCacheKey(userId, conversationId, epoch), restoredKey);
-                  groupEpochKeyByEpoch.set(epoch, restoredKey);
-                }
-              } catch { /* rows in this epoch placeholder below */ }
-            }
+            } catch { /* rows in this epoch placeholder below */ }
           }
         }
       } catch { /* v2 rows placeholder below; v1 and legacy rows still render */ }
@@ -1051,7 +1028,6 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
         sync_waiting: !devices.isGroup && !hasOwnEnvelope });
     }
   }
-  scheduleAutoEncryptedBackup({ sb, userId, reason: 'open' });
   return output;
 }
 
@@ -1060,9 +1036,9 @@ export async function decryptPrivateChatMessages({ sb, userId, conversationId, r
  * Fetch every encrypted row for the supplied conversations in bounded pages.
  * This avoids silently backing up only the currently rendered chat window.
  */
-export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, conversationIds, pageSize = 500, allowEmpty = false }) {
+export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, conversationIds, pageSize = 500 }) {
   await sessionFor(sb, userId);
-  if (!Array.isArray(conversationIds) || (!allowEmpty && !conversationIds.length) ||
+  if (!Array.isArray(conversationIds) || !conversationIds.length ||
       conversationIds.some(id => !UUID.test(id || '')) ||
       !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 1000) {
     throw new TypeError('Valid conversation IDs and page size are required');
@@ -1101,10 +1077,25 @@ export async function fetchCompleteEncryptedPrivateTextHistory({ sb, userId, con
       offset += page.length;
     }
   }
-  if (!rows.length && !allowEmpty) throw new Error('No encrypted messages to back up yet. Send an encrypted message first.');
+  if (!rows.length) throw new Error('No encrypted messages to back up yet. Send an encrypted message first.');
   return rows;
 }
 
+// Stage-coded backup diagnostics: every create-backup stage failure carries
+// a short code (BK-n) and stage label on the error so Settings can show e.g.
+// "Backup could not be created (BK-3: signing-identity)." without surfacing
+// raw storage text. The original error stays on `cause` for console logs.
+async function backupStage(code, stage, operation) {
+  try { return await operation(); }
+  catch (error) {
+    if (error && typeof error === 'object' && /^BK-\d+[a-z]?$/.test(error.code || '')) throw error;
+    const coded = new Error(error?.message || 'Encrypted backup failed');
+    coded.code = code;
+    coded.stage = stage;
+    coded.cause = error;
+    throw coded;
+  }
+}
 /**
  * Create and upload a recovery-kit-encrypted history backup from the complete
  * encrypted rows supplied by the caller. The recovery kit is returned once and
@@ -1116,38 +1107,53 @@ export async function createAndStorePrivateTextHistoryBackup({ sb, userId, rows 
     throw new TypeError('Complete encrypted message history is required');
   if (rows.some(row => row?.encryption_version !== 1))
     throw new Error('History backup requires encrypted-only message rows');
-  const session = await sessionFor(sb, userId);
-  const identity = await localIdentity(sb, userId);
+  const session = await backupStage('BK-1', 'identity', () => sessionFor(sb, userId));
+  const identity = await backupStage('BK-1', 'identity', () => localIdentity(sb, userId));
   const conversationIds = [...new Set(rows.map(row => row.conversation_id))];
   if (conversationIds.some(id => !UUID.test(id || '')))
     throw new Error('Encrypted history contains an invalid conversation ID');
-  const trustedDevicesByConversation = await Promise.all(conversationIds.map(async conversationId => ({
-    conversationId, devices: await directoryFor(sb, userId, conversationId)
-  })));
-  const existingBackups = await listE2EERecoveryBackups({ accessToken:session.access_token });
-  const versions = (existingBackups.backups || []).map(item => item.key_version);
-  const keyVersion = versions.length ? Math.max(...versions) + 1 : 1;
-  if (!Number.isSafeInteger(keyVersion) || keyVersion < 1)
-    throw new Error('Recovery backup version space is exhausted');
+  const { trustedDevicesByConversation, keyVersion, historyWrapsByMessageId } = await backupStage('BK-2', 'history', async () => {
+    const trustedDevicesByConversation = await Promise.all(conversationIds.map(async conversationId => ({
+      conversationId, devices: await directoryFor(sb, userId, conversationId)
+    })));
+    const existingBackups = await listE2EERecoveryBackups({ accessToken:session.access_token });
+    const versions = (existingBackups.backups || []).map(item => item.key_version);
+    const keyVersion = versions.length ? Math.max(...versions) + 1 : 1;
+    if (!Number.isSafeInteger(keyVersion) || keyVersion < 1)
+      throw new Error('Recovery backup version space is exhausted');
+    // History-sync wraps let this device export keys for rows it was
+    // synced into; best-effort, unreadable rows are skipped downstream.
+    const historyWrapsByMessageId = new Map();
+    for (const conversationId of conversationIds) {
+      try {
+        const ids = rows.filter(row => row.conversation_id === conversationId).map(row => row.id);
+        for (const [messageId, envelopes] of await fetchHistoryWraps(sb, userId, conversationId, ids))
+          historyWrapsByMessageId.set(messageId, envelopes);
+      } catch { /* payload envelopes still export */ }
+    }
+    return { trustedDevicesByConversation, keyVersion, historyWrapsByMessageId };
+  });
   const { kit, secret } = generateE2EERecoveryKit();
   const backupId = crypto.randomUUID();
   try {
-    const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id, rotate: true });
-    const envelope = await createPrivateTextHistoryBackup({
+    const authority = await backupStage('BK-3', 'signing-identity',
+      () => ensureE2EERecoveryAuthority({ deviceId: identity.id, rotate: true }));
+    const envelope = await backupStage('BK-4', 'envelope', () => createPrivateTextHistoryBackup({
       accountId: userId, backupId, keyVersion, recoverySecret: secret,
       rows, trustedDevicesByConversation, localDeviceId: identity.id,
       localPrivateKey: identity.privateKey,
-      recoveryAuthorityPrivateKey: authority.backupRecord
-    });
-    await storeE2EERecoveryBackup({
+      recoveryAuthorityPrivateKey: authority.backupRecord, historyWrapsByMessageId
+    }));
+    await backupStage('BK-5', 'upload', () => storeE2EERecoveryBackup({
       accessToken: session.access_token, backupId, keyVersion, envelope
-    });
-    await registerE2EERecoveryAuthority({ accessToken:session.access_token,
+    }));
+    await backupStage('BK-6', 'authority-register', () => registerE2EERecoveryAuthority({ accessToken:session.access_token,
       deviceId:identity.id, backupId, keyVersion,
-      publicKeyJwk:authority.publicKeyJwk, fingerprint:authority.fingerprint });
+      publicKeyJwk:authority.publicKeyJwk, fingerprint:authority.fingerprint }));
     return Object.freeze({
       backupId, keyVersion, recoveryKit: kit,
-      encryptedMessageCount: rows.length,
+      encryptedMessageCount: envelope.backedUpCount ?? rows.length,
+      skippedMessageCount: envelope.skippedCount ?? 0,
       uploaded: true,
       warning: 'Store this recovery kit securely. It cannot be retrieved from FreeUpper.'
     });
@@ -1587,575 +1593,3 @@ export async function distributeGroupKeys({ sb, userId, conversationId }) {
  * epoch keys, not message envelopes, are what new devices are missing.
  */
 export const rewrapMissingGroupEnvelopes = distributeGroupKeys;
-
-/*
- * Automatic encrypted backup + recovery code.
- *
- * Trust state machine (no silent trust):
- *  - Sign-in auto-trusts a registering device for FUTURE messages only;
- *    it grants no history keys and no backup access.
- *  - A backup snapshot is ciphertext under a key derived from the user's
- *    recovery code. The server stores envelope + checksum + metadata and
- *    can neither read it nor test code guesses.
- *  - Restore/enable requires the user to explicitly enter the code on
- *    this device (plus the handler's recent-auth gate for trust changes).
- *    Decrypting the bundle locally is the approval factor: only then can
- *    the client sign the server challenge with the recovery authority
- *    inside the bundle, and only a valid signature trusts the FRESH
- *    device identity minted for the restore. A wrong code changes no
- *    trust, storage or device state. A revoked device identity is never
- *    revived; restore always mints a new device ID.
- *  - Automatic snapshots only run from a trusted device that holds the
- *    derived backup key locally (setup, enable-with-code, or restore).
- */
-const autoBackupSchedulers = new Map();
-
-async function enumerateBackupConversations(sb, userId) {
-  const directIds = [];
-  let directTruncated = false;
-  for (let offset = 0; offset < 200; offset += 100) {
-    const { data, error } = await sb.from('conversations')
-      .select('id')
-      .eq('is_group', false).eq('is_note', false)
-      .or('user1_id.eq.' + userId + ',user2_id.eq.' + userId)
-      .order('updated_at', { ascending: false })
-      .range(offset, offset + 99);
-    if (error) throw error;
-    directIds.push(...(data || []).map(item => item.id).filter(id => UUID.test(id || '')));
-    if (!data || data.length < 100) break;
-    if (offset + 100 >= 200) directTruncated = true;
-  }
-  const memberIds = [];
-  for (let offset = 0; ; offset += 500) {
-    const { data, error } = await sb.from('conversation_members')
-      .select('conversation_id')
-      .eq('user_id', userId)
-      .order('conversation_id', { ascending: true })
-      .range(offset, offset + 499);
-    if (error) throw error;
-    memberIds.push(...(data || []).map(item => item.conversation_id).filter(id => UUID.test(id || '')));
-    if (!data || data.length < 500) break;
-  }
-  const groupIds = [];
-  for (let index = 0; index < memberIds.length; index += 100) {
-    const { data, error } = await sb.from('conversations')
-      .select('id,is_group,is_note')
-      .in('id', memberIds.slice(index, index + 100));
-    if (error) throw error;
-    for (const row of data || [])
-      if (row.is_group === true && row.is_note !== true && UUID.test(row.id || ''))
-        groupIds.push(row.id);
-  }
-  return {
-    directIds: [...new Set(directIds)],
-    groupIds: [...new Set(groupIds)],
-    groupsTruncated: groupIds.length > AUTO_BACKUP_MAX_GROUPS || directTruncated
-  };
-}
-
-async function authenticatedSenderKeysFor(sb, userId, conversationIds) {
-  const directoriesForConversations = await Promise.all(
-    [...new Set(conversationIds)].map(async conversationId => {
-      try {
-        return { conversationId, devices: await directoryFor(sb, userId, conversationId) };
-      } catch { return { conversationId, devices: [] }; }
-    }));
-  const unique = new Map();
-  for (const { devices } of directoriesForConversations) {
-    for (const device of devices.filter(item => item.signing_public_key_jwk && item.signing_fingerprint))
-      unique.set(device.account_id + ':' + device.signing_fingerprint, {
-        accountId: device.account_id, fingerprint: device.signing_fingerprint,
-        publicKeyJwk: device.signing_public_key_jwk, status: device.status
-      });
-    for (const device of devices.historicalSigningKeys || [])
-      unique.set(device.account_id + ':' + device.fingerprint, {
-        accountId: device.account_id, fingerprint: device.fingerprint,
-        publicKeyJwk: device.public_key_jwk, status: 'historical'
-      });
-  }
-  return { directoriesForConversations, authenticatedSenderKeys: [...unique.values()] };
-}
-
-async function collectAutoBackupInputs(sb, userId, identity) {
-  const { directIds, groupIds, groupsTruncated } =
-    await enumerateBackupConversations(sb, userId);
-  const allIds = [...directIds, ...groupIds.slice(0, AUTO_BACKUP_MAX_GROUPS)];
-  // Bounded fetch: newest 1,000 encrypted rows per conversation, so a
-  // huge history cannot make an automatic snapshot unbounded work. The
-  // snapshot selection below then keeps the newest rows that fit.
-  const rows = [];
-  let rowsTruncated = false;
-  for (let index = 0; index < allIds.length; index += 8) {
-    const pages = await Promise.all(allIds.slice(index, index + 8).map(async conversationId => {
-      const { data, error } = await sb.from('messages')
-        .select('id,conversation_id,sender_id,encryption_version,encrypted_payload,text,created_at')
-        .eq('conversation_id', conversationId)
-        .eq('encryption_version', 1)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .range(0, 999);
-      if (error) throw error;
-      return data || [];
-    }));
-    for (const page of pages) {
-      if (page.length >= 1000) rowsTruncated = true;
-      for (const row of page) {
-        if (row.text != null || row.encrypted_payload == null) continue;
-        rows.push(row);
-      }
-    }
-  }
-  const bounded = selectBoundedSnapshotRows(rows);
-  const selectedConversationIds = [...new Set(bounded.rows.map(row => row.conversation_id))];
-  const { directoriesForConversations, authenticatedSenderKeys } =
-    await authenticatedSenderKeysFor(sb, userId, selectedConversationIds);
-  const groupEpochKeys = [];
-  let groupSkippedCount = 0;
-  for (const conversationId of groupIds.slice(0, AUTO_BACKUP_MAX_GROUPS)) {
-    try {
-      const state = await fetchGroupState(sb, userId, conversationId);
-      if (state?.isGroup === false) continue;
-      for (const epoch of groupStateEpochs(state)) {
-        let rawKey = await loadGroupEpochKey(
-          { state, identity, userId, conversationId, epoch }).catch(() => null);
-        if (!rawKey) {
-          rawKey = await loadRestoredGroupEpochKey(
-            { accountId: userId, conversationId, epoch }).catch(() => null);
-        }
-        if (rawKey) groupEpochKeys.push({ conversationId, epoch, rawKey });
-        else groupSkippedCount++;
-      }
-    } catch { groupSkippedCount++; }
-  }
-  return {
-    rows: bounded.rows,
-    truncated: bounded.truncated || groupsTruncated || rowsTruncated,
-    omittedCount: bounded.omittedCount,
-    trustedDevicesByConversation: directoriesForConversations,
-    authenticatedSenderKeys, groupEpochKeys, groupSkippedCount,
-    conversationIds: allIds
-  };
-}
-
-async function buildAndVerifySnapshot(sb, userId, identity, inputs, {
-  backupId, keyVersion, snapshotVersion, backupKey, salt, kdfIterations, authority
-}) {
-  const snapshot = await createAutoEncryptedBackupSnapshot({
-    accountId: userId, backupId, keyVersion, snapshotVersion,
-    writerDeviceId: identity.id, backupKey, salt, kdfIterations,
-    rows: inputs.rows,
-    trustedDevicesByConversation: inputs.trustedDevicesByConversation,
-    localDeviceId: identity.id, localPrivateKey: identity.privateKey,
-    recoveryAuthorityPrivateKey: authority.backupRecord,
-    groupEpochKeys: inputs.groupEpochKeys,
-    identity: {
-      sourceDeviceId: identity.id,
-      signingFingerprint: identity.signing.fingerprint
-    },
-    truncated: inputs.truncated, omittedCount: inputs.omittedCount
-  });
-  // Self-verify decryptability locally before upload: a snapshot this
-  // device cannot decrypt must never replace the last valid recovery
-  // point. The server additionally verifies the ciphertext checksum
-  // before flipping the current pointer, in the same transaction.
-  const verified = await restoreAutoEncryptedBackup({
-    accountId: userId, backupKey, encryptedBackup: snapshot.envelope,
-    authenticatedSenderKeys: inputs.authenticatedSenderKeys,
-    allowUnauthenticatedRecords: true
-  });
-  if (verified.records.length !== snapshot.messageCount ||
-      verified.groupEpochKeys.length !== snapshot.groupEpochCount)
-    throw new Error('Encrypted backup self-verification failed; keeping the previous backup');
-  const checksum = await autoBackupCiphertextChecksum(snapshot.envelope);
-  return { ...snapshot, checksum };
-}
-
-/**
- * Set up automatic encrypted backup (or regenerate the recovery code).
- * Regenerating rotates the recovery authority and backup generation, so
- * the old code stops working once the new generation is registered and
- * the pointer flips; an interrupted setup leaves the previous recovery
- * point current and usable.
- */
-export async function setupAutoEncryptedBackup({ sb, userId, regenerate = false }) {
-  const session = await sessionFor(sb, userId);
-  const identity = await localIdentity(sb, userId);
-  const status = await fetchAutoE2EEBackupStatus({ accessToken: session.access_token });
-  if (status?.hasBackup && !regenerate)
-    throw new Error('Encrypted backup is already on. Regenerate the recovery code to replace it; the old code will stop working.');
-  const existingBackups = await listE2EERecoveryBackups({ accessToken: session.access_token });
-  const versions = [
-    ...(existingBackups.backups || []).map(item => item.key_version),
-    status?.keyVersion || 0, status?.authority?.keyVersion || 0
-  ].filter(value => Number.isSafeInteger(value));
-  const keyVersion = (versions.length ? Math.max(...versions) : 0) + 1;
-  const backupId = crypto.randomUUID();
-  const { code, secret } = generateRecoveryCode();
-  const salt = generateAutoBackupSalt();
-  try {
-    const backupKey = await deriveRecoveryCodeKey({
-      secret, salt, iterations: AUTO_BACKUP_KDF_ITERATIONS
-    });
-    const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id, rotate: true });
-    const inputs = await collectAutoBackupInputs(sb, userId, identity);
-    const snapshot = await buildAndVerifySnapshot(sb, userId, identity, inputs, {
-      backupId, keyVersion, snapshotVersion: 1,
-      backupKey, salt, kdfIterations: AUTO_BACKUP_KDF_ITERATIONS, authority
-    });
-    // Store the new generation without flipping the pointer, register the
-    // authority, then flip. Any interruption before the flip keeps the
-    // previous pointer + authority pair as the recovery point.
-    await storeAutoE2EEBackup({
-      accessToken: session.access_token, backupId, keyVersion,
-      envelope: snapshot.envelope, checksum: snapshot.checksum, flipPointer: false
-    });
-    await registerE2EERecoveryAuthority({
-      accessToken: session.access_token, deviceId: identity.id, backupId, keyVersion,
-      publicKeyJwk: authority.publicKeyJwk, fingerprint: authority.fingerprint
-    });
-    await flipAutoE2EEBackupPointer({
-      accessToken: session.access_token, backupId, snapshotVersion: 1
-    });
-    await retireOldAutoE2EEBackups({ accessToken: session.access_token }).catch(() => {});
-    let enabledOnThisDevice = true;
-    try {
-      await saveAutoBackupLocalState({
-        accountId: userId, backupId, keyVersion, salt,
-        kdfIterations: AUTO_BACKUP_KDF_ITERATIONS, backupKey,
-        writerDeviceId: identity.id
-      });
-      await saveAutoBackupLocalStatus({
-        accountId: userId,
-        status: {
-          snapshotVersion: 1, lastBackupAt: Date.now(), lastAttemptAt: Date.now(),
-          messageCount: snapshot.messageCount, groupEpochCount: snapshot.groupEpochCount,
-          truncated: snapshot.truncated, skippedCount: snapshot.skippedCount
-        }
-      });
-    } catch { enabledOnThisDevice = false; }
-    return Object.freeze({
-      recoveryCode: code, backupId, keyVersion, snapshotVersion: 1,
-      messageCount: snapshot.messageCount, groupEpochCount: snapshot.groupEpochCount,
-      truncated: snapshot.truncated, skippedCount: snapshot.skippedCount,
-      enabledOnThisDevice,
-      warning: 'Save this recovery code somewhere safe. It is shown once and FreeUpper cannot retrieve it. If you lose the code and all your devices, your encrypted history cannot be recovered.'
-    });
-  } finally {
-    secret.fill(0);
-  }
-}
-
-async function fetchAutoBackupCandidates(session) {
-  const result = await fetchAutoE2EEBackup({ accessToken: session.access_token });
-  const candidates = [result?.current, result?.pending, result?.previous]
-    .filter(item => item?.envelope);
-  const seen = new Set();
-  return candidates.filter(item => {
-    const id = item.envelope.backupId + ':' + item.envelope.snapshotVersion;
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
-}
-
-async function recordRestoreAttemptOrThrow(session) {
-  const attempt = await recordE2EERestoreAttempt({ accessToken: session.access_token });
-  if (attempt?.allowed === false) {
-    const minutes = Math.max(1, Math.ceil((attempt.retryAfterSeconds || 3600) / 60));
-    throw new Error('Too many recovery attempts. Try again in about ' + minutes + ' minutes.');
-  }
-}
-
-async function decryptAutoBackupWithCode(sb, userId, recoveryCode) {
-  const session = await sessionFor(sb, userId);
-  if (!isRecoveryCode(recoveryCode || ''))
-    throw new Error('Enter a valid recovery code (it starts with FU2-).');
-  await recordRestoreAttemptOrThrow(session);
-  const candidates = await fetchAutoBackupCandidates(session);
-  if (!candidates.length)
-    throw new Error('No encrypted backup was found for this account.');
-  const { directIds, groupIds } = await enumerateBackupConversations(sb, userId);
-  const { authenticatedSenderKeys } =
-    await authenticatedSenderKeysFor(sb, userId, [...directIds, ...groupIds]);
-  let lastError = null;
-  for (const candidate of candidates) {
-    try {
-      const restored = await restoreAutoEncryptedBackup({
-        accountId: userId, recoveryCode, encryptedBackup: candidate.envelope,
-        authenticatedSenderKeys, allowUnauthenticatedRecords: true
-      });
-      return { session, candidate, restored, authenticatedSenderKeys };
-    } catch (error) { lastError = error; }
-  }
-  // Same clear error for wrong code and tampered/substituted backup; no
-  // trust or storage state has changed.
-  throw new Error('Recovery code is incorrect or the encrypted backup was modified. Check the code and try again.');
-}
-
-/**
- * Enable automatic backup on an already trusted device by entering the
- * recovery code. Proves the code by decrypting the current snapshot
- * locally, stores only the derived non-extractable key, then refreshes
- * the snapshot from this device.
- */
-export async function enableAutoEncryptedBackupOnDevice({ sb, userId, recoveryCode }) {
-  const identity = await localIdentity(sb, userId);
-  const { session, candidate, restored } =
-    await decryptAutoBackupWithCode(sb, userId, recoveryCode);
-  const status = await fetchAutoE2EEBackupStatus({ accessToken: session.access_token });
-  if (status?.authority?.backupId && status.authority.backupId !== candidate.envelope.backupId)
-    throw new Error('This backup generation is not the registered one. Finish or regenerate setup on the device that created it.');
-  const backupKey = await deriveRecoveryCodeKey({
-    code: recoveryCode, salt: candidate.envelope.salt,
-    iterations: candidate.envelope.kdfIterations
-  });
-  await saveE2EERecoveryAuthorityRecord({
-    deviceId: identity.id, backupRecord: restored.recoveryAuthorityPrivateKey
-  });
-  await saveAutoBackupLocalState({
-    accountId: userId, backupId: candidate.envelope.backupId,
-    keyVersion: candidate.envelope.keyVersion, salt: candidate.envelope.salt,
-    kdfIterations: candidate.envelope.kdfIterations, backupKey,
-    writerDeviceId: identity.id
-  });
-  await saveAutoBackupLocalStatus({
-    accountId: userId,
-    status: { snapshotVersion: candidate.envelope.snapshotVersion }
-  });
-  // Enabling on a new (auto-trusted-for-future) device also restores the
-  // backed-up history/group keys locally; the code entry above is the
-  // explicit factor that releases them.
-  const storedHistory = await persistRestoredPrivateTextHistoryKeys({
-    accountId: userId, records: restored.records
-  });
-  const storedGroups = await persistRestoredGroupEpochKeys({
-    accountId: userId, groupEpochKeys: restored.groupEpochKeys
-  });
-  directories.clear();
-  const refreshed = await runAutoEncryptedBackup({ sb, userId, reason: 'enable' })
-    .catch(error => ({ refreshed: false, error: error?.message || 'snapshot refresh failed' }));
-  return Object.freeze({
-    enabled: true, backupId: candidate.envelope.backupId,
-    restoredMessageCount: storedHistory.stored,
-    groupEpochCount: storedGroups.stored,
-    refreshed: refreshed?.stored === true
-  });
-}
-
-/**
- * Run one automatic snapshot from this device. No-op when this device
- * does not hold the backup key. Last-writer-wins by monotonic snapshot
- * version: a stale writer is rejected by the server and retries once
- * above the current version; a different backup generation (code
- * regenerated elsewhere) stops this device until the new code is
- * entered here.
- */
-export async function runAutoEncryptedBackup({ sb, userId, reason = 'activity' }) {
-  const local = await loadAutoBackupLocalState({ accountId: userId }).catch(() => null);
-  if (!local) return { enabled: false, stored: false };
-  const session = await sessionFor(sb, userId);
-  const identity = await localIdentity(sb, userId);
-  const status = await fetchAutoE2EEBackupStatus({ accessToken: session.access_token });
-  if (status?.hasBackup && status.backupId !== local.backupId) {
-    await saveAutoBackupLocalStatus({
-      accountId: userId,
-      status: {
-        snapshotVersion: local.status?.snapshotVersion || 0,
-        lastAttemptAt: Date.now(),
-        lastError: 'Recovery code was regenerated on another device. Enter the new code here to resume automatic backup.'
-      }
-    }).catch(() => {});
-    return { enabled: true, stored: false, conflict: true };
-  }
-  const authority = await ensureE2EERecoveryAuthority({ deviceId: identity.id });
-  if (status?.authority?.fingerprint && authority.fingerprint !== status.authority.fingerprint)
-    throw new Error('Recovery authority on this device does not match the registered backup. Enter your recovery code in Settings to resume automatic backup.');
-  const inputs = await collectAutoBackupInputs(sb, userId, identity);
-  let snapshotVersion = Math.max(
-    local.status?.snapshotVersion || 0, status?.snapshotVersion || 0) + 1;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const snapshot = await buildAndVerifySnapshot(sb, userId, identity, inputs, {
-      backupId: local.backupId, keyVersion: local.keyVersion, snapshotVersion,
-      backupKey: local.backupKey, salt: local.salt,
-      kdfIterations: local.kdfIterations, authority
-    });
-    try {
-      await storeAutoE2EEBackup({
-        accessToken: session.access_token, backupId: local.backupId,
-        keyVersion: local.keyVersion, envelope: snapshot.envelope,
-        checksum: snapshot.checksum, flipPointer: true
-      });
-    } catch (error) {
-      if (error?.code === 'auto_backup_stale' && attempt === 0) {
-        const fresh = await fetchAutoE2EEBackupStatus({ accessToken: session.access_token });
-        if (fresh?.backupId && fresh.backupId !== local.backupId)
-          return { enabled: true, stored: false, conflict: true };
-        snapshotVersion = Math.max(snapshotVersion, fresh?.snapshotVersion || 0) + 1;
-        continue;
-      }
-      throw error;
-    }
-    await saveAutoBackupLocalStatus({
-      accountId: userId,
-      status: {
-        snapshotVersion, lastBackupAt: Date.now(), lastAttemptAt: Date.now(),
-        messageCount: snapshot.messageCount, groupEpochCount: snapshot.groupEpochCount,
-        truncated: snapshot.truncated,
-        skippedCount: snapshot.skippedCount + inputs.groupSkippedCount
-      }
-    }).catch(() => {});
-    return {
-      enabled: true, stored: true, snapshotVersion, reason,
-      messageCount: snapshot.messageCount, groupEpochCount: snapshot.groupEpochCount,
-      truncated: snapshot.truncated, skippedCount: snapshot.skippedCount
-    };
-  }
-  return { enabled: true, stored: false, conflict: true };
-}
-
-/** Non-blocking trigger used on send/open/periodic; never throws. */
-export function scheduleAutoEncryptedBackup({ sb, userId, reason = 'activity' } = {}) {
-  try {
-    if (!sb || !UUID.test(userId || '')) return;
-    let entry = autoBackupSchedulers.get(userId);
-    if (!entry) {
-      entry = { sb, userId, scheduler: null };
-      entry.scheduler = createAutoBackupScheduler({
-        run: runReason => runAutoEncryptedBackup({ sb: entry.sb, userId, reason: runReason }),
-        onError: error => {
-          console.warn('Automatic encrypted backup deferred:', error?.message || error);
-          saveAutoBackupLocalStatus({
-            accountId: userId,
-            status: { lastAttemptAt: Date.now(), lastError: String(error?.message || error).slice(0, 200) }
-          }).catch(() => {});
-        }
-      });
-      autoBackupSchedulers.set(userId, entry);
-      entry.scheduler.startPeriodic();
-    }
-    entry.sb = sb;
-    entry.scheduler.trigger(reason);
-  } catch { /* backup scheduling must never break messaging */ }
-}
-
-export async function getAutoEncryptedBackupStatus({ sb, userId }) {
-  const session = await sessionFor(sb, userId);
-  const [server, local] = await Promise.all([
-    fetchAutoE2EEBackupStatus({ accessToken: session.access_token }).catch(() => null),
-    loadAutoBackupLocalState({ accountId: userId }).catch(() => null)
-  ]);
-  const hasBackup = server?.hasBackup === true;
-  const enabledOnThisDevice = !!local && (!hasBackup || local.backupId === server.backupId);
-  return Object.freeze({
-    hasBackup,
-    enabledOnThisDevice,
-    needsRecoveryCode: hasBackup && !enabledOnThisDevice,
-    backupId: server?.backupId || local?.backupId || null,
-    keyVersion: server?.keyVersion || local?.keyVersion || null,
-    snapshotVersion: server?.snapshotVersion || local?.status?.snapshotVersion || null,
-    writerDeviceId: server?.writerDeviceId || null,
-    lastBackedUpAt: server?.updatedAt || null,
-    lastLocalBackupAt: local?.status?.lastBackupAt || null,
-    messageCount: local?.status?.messageCount ?? null,
-    groupEpochCount: local?.status?.groupEpochCount ?? null,
-    truncated: local?.status?.truncated === true,
-    lastError: local?.status?.lastError || null
-  });
-}
-
-/**
- * Restore on a new/reinstalled device with the recovery code. The code
- * is the explicit approval factor: it decrypts the bundle locally, the
- * authority inside signs the server challenge for a FRESH device
- * identity, and only that verified signature trusts the device. Wrong
- * code, tampering or another account's backup fail before any change.
- */
-export async function restoreAutoEncryptedBackupWithCode({ sb, userId, recoveryCode }) {
-  const { session, candidate, restored } =
-    await decryptAutoBackupWithCode(sb, userId, recoveryCode);
-  const envelope = candidate.envelope;
-  const serverStatus = await fetchAutoE2EEBackupStatus({ accessToken: session.access_token })
-    .catch(() => null);
-  if (serverStatus?.authority?.backupId &&
-      serverStatus.authority.backupId !== envelope.backupId)
-    throw new Error('This backup generation was not finished on the device that created it. Complete setup there, or restore with the previous recovery code.');
-  const currentDeviceId = (() => {
-    try { return localStorage.getItem(DEVICE_KEY + userId); } catch { return null; }
-  })();
-  let recoveredDeviceId = crypto.randomUUID().replaceAll('-', '');
-  if (recoveredDeviceId === currentDeviceId)
-    recoveredDeviceId = crypto.randomUUID().replaceAll('-', '');
-  const recovered = await restoreRecoverableDeviceIdentityFromAuthority({
-    deviceId: recoveredDeviceId, accountId: userId,
-    backupId: envelope.backupId, keyVersion: envelope.keyVersion,
-    recoveryAuthorityPrivateKey: restored.recoveryAuthorityPrivateKey,
-    label: 'Recovered device'
-  });
-  const challenge = await createE2EERecoveryChallenge({
-    accessToken: session.access_token, backupId: envelope.backupId,
-    deviceId: recoveredDeviceId,
-    ecdhPublicKeyJwk: recovered.publicKeyJwk,
-    ecdhFingerprint: recovered.fingerprint,
-    signingPublicKeyJwk: recovered.signingPublicKeyJwk,
-    signingFingerprint: recovered.signingFingerprint
-  });
-  if (challenge.accountId !== userId || challenge.backupId !== envelope.backupId ||
-      challenge.deviceId !== recoveredDeviceId ||
-      challenge.recoveryFingerprint !== recovered.recoveryAuthorityFingerprint ||
-      challenge.keyVersion !== envelope.keyVersion)
-    throw new Error('Recovery authority does not match the server-registered backup');
-  const finalized = await finalizeE2EERecovery({
-    accessToken: session.access_token, challenge,
-    recoveryAuthorityPrivateKey: recovered.recoveryAuthorityPrivateKey,
-    label: 'Recovered device'
-  });
-  if (finalized.status !== 'trusted' && finalized.status !== 'pending_approval')
-    throw new Error('Recovered device was not trusted');
-  localStorage.setItem(DEVICE_KEY + userId, recoveredDeviceId);
-  identityPromises.delete(userId);
-  directories.clear();
-  groupEpochKeys.clear();
-  const storedHistory = await persistRestoredPrivateTextHistoryKeys({
-    accountId: userId, records: restored.records
-  });
-  const storedGroups = await persistRestoredGroupEpochKeys({
-    accountId: userId, groupEpochKeys: restored.groupEpochKeys
-  });
-  // Automatic backup continues on the restored device: store only the
-  // derived non-extractable key and the authority record, never the code.
-  let enabledOnThisDevice = true;
-  try {
-    const backupKey = await deriveRecoveryCodeKey({
-      code: recoveryCode, salt: envelope.salt, iterations: envelope.kdfIterations
-    });
-    await saveE2EERecoveryAuthorityRecord({
-      deviceId: recoveredDeviceId, backupRecord: restored.recoveryAuthorityPrivateKey
-    });
-    await saveAutoBackupLocalState({
-      accountId: userId, backupId: envelope.backupId,
-      keyVersion: envelope.keyVersion, salt: envelope.salt,
-      kdfIterations: envelope.kdfIterations, backupKey,
-      writerDeviceId: recoveredDeviceId
-    });
-    await saveAutoBackupLocalStatus({
-      accountId: userId,
-      status: {
-        snapshotVersion: envelope.snapshotVersion,
-        messageCount: restored.records.length,
-        groupEpochCount: restored.groupEpochKeys.length,
-        truncated: restored.truncated
-      }
-    });
-  } catch { enabledOnThisDevice = false; }
-  scheduleAutoEncryptedBackup({ sb, userId, reason: 'restore' });
-  return Object.freeze({
-    status: finalized.status, deviceId: recoveredDeviceId,
-    restoredMessageCount: storedHistory.stored,
-    restoredGroupEpochCount: storedGroups.stored,
-    droppedCount: restored.droppedCount || 0,
-    truncated: restored.truncated,
-    deviceApprovalStillRequired: finalized.status !== 'trusted',
-    enabledOnThisDevice,
-    recoveryFinalized: true
-  });
-}

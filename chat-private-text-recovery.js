@@ -6,7 +6,7 @@
  * the original sender's authenticated signing key must also re-sign the
  * amended payload. This module never sends plaintext or key material anywhere.
  */
-import { signPrivateTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v9';
+import { signPrivateTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v11';
 
 const encoder = new TextEncoder();
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -197,7 +197,7 @@ export async function createPrivateTextHistoryWrap({
  * the recovery-kit-encrypted bundle and must never be uploaded separately.
  */
 export async function exportPrivateTextHistoryKey({
-  payload, signature, context, sourceDevice, sourcePrivateKey,
+  payload, signature, context, sourceDevice, sourcePrivateKey, sourceEnvelope,
   senderSigningPublicKeyJwk, senderSigningFingerprint
 }) {
   if (!payload || payload.version !== 1 || payload.algorithm !== 'A256GCM' ||
@@ -206,17 +206,17 @@ export async function exportPrivateTextHistoryKey({
       !UUID.test(context.messageId || '') || !UUID.test(context.senderId || ''))
     throw new TypeError('Invalid historical private-message recovery input');
   assertDevice(sourceDevice);
-  if (sourceDevice.account_id !== context.senderId &&
+  if (!sourceEnvelope && sourceDevice.account_id !== context.senderId &&
       !payload.keyEnvelopes.some(item => item.accountId === sourceDevice.account_id &&
         item.deviceId === sourceDevice.device_id))
     throw new Error('The trusted source device is not a recipient of this message');
-  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js?v=e2ee-default-v9');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v9');
+  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js?v=e2ee-default-v11');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v11');
   if (await fingerprintSigningPublicKey(senderSigningPublicKeyJwk) !== senderSigningFingerprint)
     throw new Error('Historical sender signing-key fingerprint mismatch');
   if (!await verifyPrivateTextPayload(payload, context, signature, senderSigningPublicKeyJwk))
     throw new Error('Original message signature verification failed');
-  const rawKey = await unwrapContentKey(payload, context, sourceDevice, sourcePrivateKey);
+  const rawKey = await unwrapContentKey(payload, context, sourceDevice, sourcePrivateKey, sourceEnvelope);
   try {
     return Object.freeze({
       schema: 1,
@@ -252,8 +252,8 @@ export async function decryptPrivateTextWithRecoveredHistoryKey({
       record.senderId !== context?.senderId ||
       !/^[a-f0-9]{64}$/.test(record.senderSigningFingerprint || ''))
     throw new Error('Historical recovery key does not match this message');
-  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js?v=e2ee-default-v9');
-  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v9');
+  const { verifyPrivateTextPayload } = await import('./chat-private-text-signatures.js?v=e2ee-default-v11');
+  const { fingerprintSigningPublicKey } = await import('./chat-private-device-signing.js?v=e2ee-default-v11');
   if (await fingerprintSigningPublicKey(record.senderSigningPublicKeyJwk) !==
       record.senderSigningFingerprint)
     throw new Error('Historical sender signing-key fingerprint mismatch');

@@ -1,7 +1,7 @@
 importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 
 // Bump this version when precached app assets change so installed PWAs refresh.
-const CACHE_NAME = 'freeupper-pwa-v52-e2ee-default-v9';
+const CACHE_NAME = 'freeupper-pwa-v54-e2ee-default-v11';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -29,26 +29,25 @@ const URLS_TO_CACHE = [
   './chat.html',
   './notification.html',
   './js/freeupper-routes.js?v=clean-urls-v1',
-  './chat.js?v=e2ee-default-v9',
+  './chat.js?v=e2ee-default-v11',
   './ui-sounds.js?v=4',
   './auth.js?v=profile-setup-v1',
-  './settings.js?v=e2ee-default-v9',
-  './chat-private-auto-backup.js?v=e2ee-default-v9',
-  './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v9',
-  './chat-private-device-signing.js?v=e2ee-default-v9',
-  './chat-private-file-crypto.js?v=e2ee-default-v9',
-  './chat-private-group-crypto.js?v=e2ee-default-v9',
-  './chat-private-media-crypto.js?v=e2ee-default-v9',
-  './chat-private-media-device-client.js?v=e2ee-default-v9',
-  './chat-private-media-device-proof.js?v=e2ee-default-v9',
-  './chat-private-media-device-store.js?v=e2ee-default-v9',
-  './chat-private-recovery-crypto.js?v=e2ee-default-v9',
-  './chat-private-text-bridge.js?v=e2ee-default-v9',
-  './chat-private-text-client.js?v=e2ee-default-v9',
-  './chat-private-text-crypto.js?v=e2ee-default-v9',
-  './chat-private-text-history-backup.js?v=e2ee-default-v9',
-  './chat-private-text-recovery.js?v=e2ee-default-v9',
-  './chat-private-text-signatures.js?v=e2ee-default-v9',
+  './settings.js?v=e2ee-default-v11',
+  './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v11',
+  './chat-private-device-signing.js?v=e2ee-default-v11',
+  './chat-private-file-crypto.js?v=e2ee-default-v11',
+  './chat-private-group-crypto.js?v=e2ee-default-v11',
+  './chat-private-media-crypto.js?v=e2ee-default-v11',
+  './chat-private-media-device-client.js?v=e2ee-default-v11',
+  './chat-private-media-device-proof.js?v=e2ee-default-v11',
+  './chat-private-media-device-store.js?v=e2ee-default-v11',
+  './chat-private-recovery-crypto.js?v=e2ee-default-v11',
+  './chat-private-text-bridge.js?v=e2ee-default-v11',
+  './chat-private-text-client.js?v=e2ee-default-v11',
+  './chat-private-text-crypto.js?v=e2ee-default-v11',
+  './chat-private-text-history-backup.js?v=e2ee-default-v11',
+  './chat-private-text-recovery.js?v=e2ee-default-v11',
+  './chat-private-text-signatures.js?v=e2ee-default-v11',
   './onboarding.js?v=profile-setup-v1',
   './onboarding-setup.js?v=profile-setup-v2',
   './market.js?v=interaction-sounds-v4',
