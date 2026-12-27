@@ -13,20 +13,20 @@
  * device wraps are the durable source of truth and are re-unwrapped after
  * a reload.
  */
-import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js';
+import { encryptPrivateText, decryptPrivateText } from './chat-private-text-crypto.js?v=e2ee-default-v7';
 import { generateGroupEpochKey, encryptGroupText, decryptGroupText,
-  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js';
+  wrapGroupEpochKey, unwrapGroupEpochKey } from './chat-private-group-crypto.js?v=e2ee-default-v7';
 import { signPrivateTextPayload, verifyPrivateTextPayload,
-  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js';
+  signGroupTextPayload, verifyGroupTextPayload } from './chat-private-text-signatures.js?v=e2ee-default-v7';
 import { registerE2EEDevice, bindE2EEDeviceSigningKey, listConversationE2EEDevices, consentToPrivateConversationE2EE, listE2EEDevices, approveE2EEDevice, resetE2EEDeviceTrust,
   getGroupKeyState, getGroupDirectoryPage, createGroupEpochKey, putGroupKeyWraps,
-  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js';
-import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js';
-import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js';
-import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js';
-import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js';
-import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery } from './chat-private-media-device-client.js';
-import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity } from './chat-private-device-recovery-lifecycle.js';
+  getGroupSignerKeys, getHistoryKeyWraps, putHistoryKeyWraps } from './chat-private-media-device-client.js?v=e2ee-default-v7';
+import { createPrivateTextHistoryWrap } from './chat-private-text-recovery.js?v=e2ee-default-v7';
+import { loadDevicePrivateKey, loadDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v7';
+import { loadRestoredPrivateTextHistoryKey, decryptWithRestoredPrivateTextHistoryKey, createPrivateTextHistoryBackup, restorePrivateTextHistoryBackup, persistRestoredPrivateTextHistoryKeys } from './chat-private-text-history-backup.js?v=e2ee-default-v7';
+import { generateE2EERecoveryKit, parseE2EERecoveryKit } from './chat-private-recovery-crypto.js?v=e2ee-default-v7';
+import { storeE2EERecoveryBackup, fetchE2EERecoveryBackup, listE2EERecoveryBackups, registerE2EERecoveryAuthority, createE2EERecoveryChallenge, finalizeE2EERecovery } from './chat-private-media-device-client.js?v=e2ee-default-v7';
+import { ensureE2EERecoveryAuthority, restoreRecoverableDeviceIdentity } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v7';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_KEY = 'freeupper.e2ee.device-id.v1:';
@@ -1289,9 +1289,11 @@ export async function resetPrivateTextDeviceTrust({ sb, userId }) {
  */
 export async function buildHistorySyncWraps({
   rows, existingWrapsByMessage = new Map(), targets, sourceDevice,
-  sourcePrivateKey, participantAccountIds, verifyRow = null, maxWraps = 1000
+  sourcePrivateKey, participantAccountIds, verifyRow = null, maxWraps = 1000,
+  stats = null
 }) {
   const wraps = [];
+  const bump = key => { if (stats) stats[key] = (stats[key] || 0) + 1; };
   for (const row of rows || []) {
     if (wraps.length >= maxWraps) break;
     try {
@@ -1306,14 +1308,14 @@ export async function buildHistorySyncWraps({
       const missing = (targets || []).filter(device =>
         device?.status === 'trusted' &&
         !covered.has(device.account_id + ':' + device.device_id));
-      if (!missing.length) continue;
+      if (!missing.length) { bump('noMissing'); continue; }
       const sourceEnvelope = payload.keyEnvelopes.find(item =>
         item.accountId === sourceDevice.account_id &&
         item.deviceId === sourceDevice.device_id) ||
         existing.find(item => item.accountId === sourceDevice.account_id &&
           item.deviceId === sourceDevice.device_id) || null;
-      if (!sourceEnvelope) continue;
-      if (verifyRow && !await verifyRow(row)) continue;
+      if (!sourceEnvelope) { bump('noSourceEnvelope'); continue; }
+      if (verifyRow && !await verifyRow(row)) { bump('verifyFailed'); continue; }
       for (const targetDevice of missing) {
         if (wraps.length >= maxWraps) break;
         const envelope = await createPrivateTextHistoryWrap({
@@ -1322,7 +1324,7 @@ export async function buildHistorySyncWraps({
         });
         wraps.push({ messageId: row.id, ...serverWrapFromEnvelope(envelope) });
       }
-    } catch { /* best-effort per message: a later open retries */ }
+    } catch { bump('unwrapFailed'); /* best-effort per message: a later open retries */ }
   }
   return wraps;
 }
@@ -1422,26 +1424,44 @@ export async function syncPrivateTextHistory({ sb, userId, conversationId, peerI
     }
     return false;
   };
+  const stats = {};
   const wraps = await buildHistorySyncWraps({
     rows, existingWrapsByMessage, targets, sourceDevice,
     sourcePrivateKey: identity.privateKey,
-    participantAccountIds: [userId, peerId], verifyRow
+    participantAccountIds: [userId, peerId], verifyRow, stats
   });
   let synced = 0;
   if (wraps.length) {
     const session = await sessionFor(sb, userId);
-    for (let index = 0; index < wraps.length; index += 500) {
-      const result = await putHistoryKeyWraps({
-        accessToken: session.access_token, conversationId,
-        actorDeviceId: identity.id, wraps: wraps.slice(index, index + 500)
-      });
-      synced += Number.isSafeInteger(result?.inserted) ? result.inserted : 0;
-    }
+    // The RPC validates a batch all-or-nothing; bisect a rejected batch so
+    // one stale wrap (revoked target, deleted message) cannot poison 500.
+    const putBatch = async batch => {
+      try {
+        const result = await putHistoryKeyWraps({
+          accessToken: session.access_token, conversationId,
+          actorDeviceId: identity.id, wraps: batch
+        });
+        synced += Number.isSafeInteger(result?.inserted) ? result.inserted : 0;
+      } catch (error) {
+        if (batch.length <= 1) {
+          stats.putFailed = (stats.putFailed || 0) + 1;
+          console.warn('History sync wrap rejected:', error);
+          return;
+        }
+        const mid = Math.ceil(batch.length / 2);
+        await putBatch(batch.slice(0, mid));
+        await putBatch(batch.slice(mid));
+      }
+    };
+    for (let index = 0; index < wraps.length; index += 500)
+      await putBatch(wraps.slice(index, index + 500));
   }
+  if (!synced && rows.length)
+    console.info('History sync produced no wraps:', stats);
   const nextOffset = page.length >= 800 ? (offset > 0 ? offset : 200) + 800 : 0;
   saveHistorySyncCursor(userId, conversationId, deviceSet, nextOffset);
   return { synced, rewrapped: synced, scanned: rows.length,
-    peerHasDevice, remaining: nextOffset > 0 };
+    peerHasDevice, remaining: nextOffset > 0, stats };
 }
 
 /**

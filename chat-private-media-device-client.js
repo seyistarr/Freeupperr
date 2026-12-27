@@ -1,10 +1,10 @@
-import { generateDeviceKeyPair } from './chat-private-media-crypto.js';
-import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js';
-import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js';
+import { generateDeviceKeyPair } from './chat-private-media-crypto.js?v=e2ee-default-v7';
+import { ensureDeviceIdentity, saveDevicePrivateKey, replaceDevicePrivateKey, loadDevicePrivateKey, deleteDevicePrivateKey } from './chat-private-media-device-store.js?v=e2ee-default-v7';
+import { createDeviceProofOfPossession, fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v7';
 import { ensureDeviceSigningIdentity, loadDeviceSigningIdentity, saveTemporaryDeviceSigningIdentity,
-  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js';
-import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js';
-import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js';
+  loadTemporaryDeviceSigningIdentity, replaceDeviceSigningIdentity, deleteTemporaryDeviceSigningIdentity } from './chat-private-media-device-store.js?v=e2ee-default-v7';
+import { createDeviceSigningProof, generateDeviceSigningKeyPair, fingerprintSigningPublicKey } from './chat-private-device-signing.js?v=e2ee-default-v7';
+import { signE2EERecoveryChallenge } from './chat-private-device-recovery-lifecycle.js?v=e2ee-default-v7';
 
 const ENDPOINT = 'https://api.freeupper.com/functions/v1/e2ee-devices';
 const DEVICE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -23,6 +23,9 @@ async function request(accessToken, body) {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
     cache: 'no-store',
+    // A stalled connection must reject, never hang decrypt/sync forever.
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+      ? AbortSignal.timeout(15000) : undefined,
     body: JSON.stringify(body)
   });
   let result;
