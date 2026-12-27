@@ -551,6 +551,35 @@
       var user = getCurrentUser();
       return user && user.id;
     }
+    // Never surface raw storage/clone errors (Safari IndexedDB abort text
+    // reached users verbatim); keep only known safe, actionable messages.
+    function friendlyBackupError(error, action) {
+      console.error('Encrypted backup ' + action + ' failed:', error);
+      var message = error && error.message || '';
+      if (/^No private chats/.test(message) ||
+          /^Sign in again/.test(message) ||
+          /^No encrypted private-text messages/.test(message) ||
+          /recovery kit is incorrect/i.test(message) ||
+          /Invalid FreeUpper recovery kit/i.test(message) ||
+          /^Encrypted recovery backup was not found/.test(message) ||
+          /^Encryption module failed to load/.test(message) ||
+          /^Too many recovery attempts/.test(message) ||
+          /^Enter a valid recovery code/.test(message) ||
+          /^No encrypted backup was found/.test(message) ||
+          /recovery code is incorrect/i.test(message) ||
+          /^This backup generation is not the registered one/.test(message) ||
+          /^Recovery authority on this device does not match/.test(message) ||
+          /^This backup belongs to a different account/.test(message) ||
+          /enter your recovery code again/.test(message))
+        return message;
+      if (action === 'restore')
+        return 'Restore could not be completed on this device. Check the backup ID and recovery kit, then try again.';
+      if (action === 'approve')
+        return 'Approval could not be completed on this device. Please try again.';
+      if (action === 'auto-restore')
+        return 'Restore could not be completed on this device. Check your recovery code, then try again.';
+      return 'Backup could not be created on this device. Please try again; if it keeps happening, reopen FreeUpper and retry.';
+    }
     async function fetchRecoveryConversationIds(userId) {
       var ids = [];
       for (var offset = 0; ; offset += 500) {
@@ -605,7 +634,7 @@
               status.textContent = 'Device approved. It can now use its restored encrypted history.';
               await refreshPendingDevices();
             } catch (error) {
-              status.textContent = 'Approval failed: ' + (error && error.message || 'Unknown error');
+              status.textContent = friendlyBackupError(error, 'approve');
               approve.disabled = false;
             }
           };
@@ -651,7 +680,10 @@
           if (input && window.location.hash === '#encrypted-backup') input.focus();
         }
         if (autoBackupState.lastError)
-          autoStatusEl.textContent += ' Last attempt: ' + autoBackupState.lastError;
+          autoStatusEl.textContent += ' Last attempt: ' +
+            (/IDBTransaction|DataCloneError|AbortError|ConstraintError|QuotaExceededError/i.test(autoBackupState.lastError)
+              ? 'could not be saved on this device; it will retry automatically.'
+              : autoBackupState.lastError);
       } catch (e) {
         autoStatusEl.textContent = 'Encrypted backup status is unavailable right now.';
       }
@@ -723,7 +755,7 @@
         status.appendChild(saved);
         await refreshAutoBackupStatus();
       } catch (error) {
-        status.textContent = 'Encrypted backup setup failed: ' + (error && error.message || 'Unknown error');
+        status.textContent = friendlyBackupError(error, 'create');
       } finally { setupButton.disabled = false; }
     };
     panel.querySelector('#fuRestoreAutoBackup').onclick = async function () {
@@ -764,7 +796,7 @@
         await refreshAutoBackupStatus();
         await refreshPendingDevices();
       } catch (error) {
-        status.textContent = 'Restore failed: ' + (error && error.message || 'Unknown error');
+        status.textContent = friendlyBackupError(error, 'auto-restore');
       } finally { button.disabled = false; }
     };
     panel.querySelector('#fuRestoreE2EEBackup').onclick = async function () {
@@ -791,7 +823,7 @@
           : 'History restored and this device is now trusted for encryption (' + result.restoredMessageCount + ' historical message keys).';
         await refreshPendingDevices();
       } catch (error) {
-        status.textContent = 'Restore failed: ' + (error && error.message || 'Unknown error');
+        status.textContent = friendlyBackupError(error, 'restore');
       } finally { button.disabled = false; }
     };
     refreshPendingDevices();

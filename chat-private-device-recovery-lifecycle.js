@@ -99,7 +99,7 @@ function readDeviceRecords(db, keys) {
       failure = friendlyAutoBackupStorageError(error, 'Unable to read E2EE key storage');
       abortQuietly(tx);
     }
-    tx.oncomplete = () => resolve(results);
+    tx.oncomplete = () => { try { resolve(results); } catch (error) { reject(friendlyAutoBackupStorageError(error, 'Unable to read E2EE key storage')); } };
     tx.onerror = () => reject(failure || friendlyAutoBackupStorageError(tx.error, 'Unable to read E2EE key storage'));
     tx.onabort = () => reject(failure || friendlyAutoBackupStorageError(tx.error, 'Unable to read E2EE key storage'));
   });
@@ -162,7 +162,7 @@ async function persistNewIdentity(record, indexedDBImpl) {
         failure = friendlyAutoBackupStorageError(error, 'Unable to persist recoverable device identity');
         abortQuietly(tx);
       }
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyAutoBackupStorageError(error, 'Unable to persist recoverable device identity')); } };
       tx.onerror = () => reject(failure || friendlyAutoBackupStorageError(tx.error, 'Unable to persist recoverable device identity'));
       tx.onabort = () => reject(failure || friendlyAutoBackupStorageError(tx.error, 'Unable to persist recoverable device identity'));
     });
@@ -282,7 +282,7 @@ export async function ensureE2EERecoveryAuthority({ deviceId, indexedDBImpl, rot
         failure = friendlyAutoBackupStorageError(error, 'Unable to persist recovery authority');
         abortQuietly(tx);
       }
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyAutoBackupStorageError(error, 'Unable to persist recovery authority')); } };
       tx.onerror = () => reject(failure || friendlyAutoBackupStorageError(tx.error, 'Unable to persist recovery authority'));
       tx.onabort = () => reject(failure || friendlyAutoBackupStorageError(tx.error, 'Unable to persist recovery authority'));
     });
@@ -471,7 +471,7 @@ export async function saveE2EERecoveryAuthorityRecord({ deviceId, backupRecord, 
         abortQuietly(tx);
         return;
       }
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyAutoBackupStorageError(error, 'Unable to persist recovery authority')); } };
       tx.onerror = () => reject(friendlyAutoBackupStorageError(tx.error, 'Unable to persist recovery authority'));
       tx.onabort = () => reject(friendlyAutoBackupStorageError(tx.error, 'Unable to persist recovery authority'));
     });

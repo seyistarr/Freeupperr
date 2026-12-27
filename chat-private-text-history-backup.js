@@ -481,7 +481,7 @@ function historyTransact(db, stores, mode, operation, fallback) {
       failure = friendlyAutoBackupStorageError(error, fallback);
       abortHistoryTx(tx);
     }
-    tx.oncomplete = () => resolve(result);
+    tx.oncomplete = () => { try { resolve(result); } catch (error) { reject(friendlyAutoBackupStorageError(error, fallback)); } };
     tx.onerror = () => reject(failure || friendlyAutoBackupStorageError(tx.error, fallback));
     tx.onabort = () => reject(failure || friendlyAutoBackupStorageError(tx.error, fallback));
   });
@@ -583,8 +583,15 @@ export async function clearRestoredPrivateTextHistoryKeys({ accountId, indexedDB
   if (!UUID.test(accountId || '')) throw new TypeError('Valid account is required');
   const db = await openHistoryDb(indexedDBImpl);
   try {
-    await historyTransact(db, [HISTORY_STORE, GROUP_EPOCH_STORE, HISTORY_WRAPPING_STORE],
-      'readwrite', tx => {
+    // Explicit guarded transaction (not historyTransact): cursor handlers
+    // must capture failures instead of throwing inside onsuccess, which
+    // aborts with raw IDBTransaction text on Safari.
+    await new Promise((resolve, reject) => {
+      let tx;
+      try { tx = db.transaction([HISTORY_STORE, GROUP_EPOCH_STORE, HISTORY_WRAPPING_STORE], 'readwrite'); }
+      catch (error) { reject(friendlyAutoBackupStorageError(error, 'Unable to clear recovered history keys')); return; }
+      let failure;
+      try {
         for (const storeName of [HISTORY_STORE, GROUP_EPOCH_STORE]) {
           const request = tx.objectStore(storeName).openCursor();
           request.onsuccess = () => {
@@ -593,11 +600,25 @@ export async function clearRestoredPrivateTextHistoryKeys({ accountId, indexedDB
               if (!cursor) return;
               if (cursor.value?.accountId === accountId) cursor.delete();
               cursor.continue();
-            } catch (error) { abortHistoryTx(tx); throw error; }
+            } catch (error) {
+              failure = friendlyAutoBackupStorageError(error, 'Unable to clear recovered history keys');
+              abortHistoryTx(tx);
+            }
+          };
+          request.onerror = () => {
+            failure = friendlyAutoBackupStorageError(request.error, 'Unable to clear recovered history keys');
+            abortHistoryTx(tx);
           };
         }
-        return tx.objectStore(HISTORY_WRAPPING_STORE).delete(accountId);
-      }, 'Unable to clear recovered history keys');
+        tx.objectStore(HISTORY_WRAPPING_STORE).delete(accountId);
+      } catch (error) {
+        failure = friendlyAutoBackupStorageError(error, 'Unable to clear recovered history keys');
+        abortHistoryTx(tx);
+      }
+      tx.oncomplete = () => { try { resolve(); } catch (error) { reject(friendlyAutoBackupStorageError(error, 'Unable to clear recovered history keys')); } };
+      tx.onerror = () => reject(failure || friendlyAutoBackupStorageError(tx.error, 'Unable to clear recovered history keys'));
+      tx.onabort = () => reject(failure || friendlyAutoBackupStorageError(tx.error, 'Unable to clear recovered history keys'));
+    });
   } finally { db.close(); }
 }
 

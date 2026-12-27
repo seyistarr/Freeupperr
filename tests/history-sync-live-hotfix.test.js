@@ -30,7 +30,7 @@ test('bridge tags and app pins use the same release version', async () => {
   for (const page of ['chat.html', 'settings.html']) {
     const html = await readFile(page, 'utf8');
     assert.ok(html.includes('/chat-private-text-bridge.js?v=e2ee-default-v9'), page);
-    assert.ok(!html.includes('e2ee-default-v6'), page);
+    assert.ok(!html.includes('e2ee-default-v8'), page);
   }
 });
 

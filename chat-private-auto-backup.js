@@ -92,7 +92,7 @@ function transact(mode, operation, fallback, indexedDBImpl) {
       failure = friendlyAutoBackupStorageError(error, fallback);
       abortQuietly(tx);
     }
-    tx.oncomplete = () => { db.close(); resolve(result); };
+    tx.oncomplete = () => { try { db.close(); resolve(result); } catch (error) { reject(friendlyAutoBackupStorageError(error, fallback)); } };
     tx.onerror = () => { db.close(); reject(failure || friendlyAutoBackupStorageError(tx.error, fallback)); };
     tx.onabort = () => { db.close(); reject(failure || friendlyAutoBackupStorageError(tx.error, fallback)); };
   }));
