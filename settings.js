@@ -523,7 +523,7 @@
       // with a fresh versioned import and surface the real module error
       // instead of a generic offline message.
       var timer = setTimeout(function () {
-        import('/chat-private-text-bridge.js?v=e2ee-default-v10').then(function () {
+        import('/chat-private-text-bridge.js?v=e2ee-default-v11').then(function () {
           if (window.FreeUpperPrivateText) finish(resolve, window.FreeUpperPrivateText);
           else finish(reject, new Error('Encryption module failed to initialize.'));
         }, function (error) {
@@ -567,7 +567,7 @@
       // Short stage code for support diagnostics, e.g.
       // "Backup could not be created (BK-3: signing-identity)." The code and
       // stage are ours; raw error text is never shown.
-      var diagnostic = error && /^BK-\d+$/.test(error.code || '') &&
+      var diagnostic = error && /^BK-\d+[a-z]?$/.test(error.code || '') &&
           /^[a-z-]+$/.test(error.stage || '')
         ? ' (' + error.code + ': ' + error.stage + ')' : '';
       return action === 'restore'
@@ -647,7 +647,7 @@
         var security = await privateTextApi();
         try { await security.prepare({ sb: sb, userId: userId }); }
         catch (prepareError) {
-          if (!/^BK-\d+$/.test(prepareError && prepareError.code || '')) {
+          if (!/^BK-\d+[a-z]?$/.test(prepareError && prepareError.code || '')) {
             prepareError.code = 'BK-1'; prepareError.stage = 'identity';
           }
           throw prepareError;
@@ -661,13 +661,13 @@
             sb: sb, userId: userId, conversationIds: conversationIds
           });
         } catch (historyError) {
-          if (!/^BK-\d+$/.test(historyError && historyError.code || '')) {
+          if (!/^BK-\d+[a-z]?$/.test(historyError && historyError.code || '')) {
             historyError.code = 'BK-2'; historyError.stage = 'history';
           }
           throw historyError;
         }
         var result = await security.createRecoveryBackup({ sb: sb, userId: userId, rows: rows });
-        status.textContent = 'Backup saved. Keep both the backup ID and recovery kit somewhere safe. FreeUpper cannot retrieve your recovery kit.';
+        status.textContent = 'Backup saved (' + (result.encryptedMessageCount || 0) + ' messages' + (result.skippedMessageCount ? ', ' + result.skippedMessageCount + ' not readable on this device yet and skipped' : '') + '). Keep both the backup ID and recovery kit somewhere safe. FreeUpper cannot retrieve your recovery kit.';
         var backupIdLabel = document.createElement('div');
         backupIdLabel.style.cssText = 'margin-top:8px;font-size:12px;overflow-wrap:anywhere;';
         backupIdLabel.textContent = 'Backup ID: ' + result.backupId;

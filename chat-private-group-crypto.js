@@ -16,7 +16,7 @@
  * the durable source of truth. This module does not decide whether a
  * conversation is encrypted; callers must fail closed.
  */
-import { fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v10';
+import { fingerprintDevicePublicKey } from './chat-private-media-device-proof.js?v=e2ee-default-v11';
 
 const VERSION = 2;
 const encoder = new TextEncoder();
