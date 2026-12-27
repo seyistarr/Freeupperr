@@ -23,6 +23,37 @@ function publicJwk(value) {
     typeof value.x==="string" && typeof value.y==="string" && !("d" in value) &&
     /^[A-Za-z0-9_-]{43}$/.test(value.x) && /^[A-Za-z0-9_-]{43}$/.test(value.y);
 }
+// One batch of group epoch-key wraps: 1..500 items of
+// {accountId, deviceId, keyVersion, fingerprint,
+//  wrappedKey:{ephemeralPublicKey, salt, nonce, wrappedKey}}.
+// The database RPC re-validates all of this and that each target is a
+// current member's trusted device; this check only rejects malformed
+// batches before the RPC.
+const GROUP_WRAP_ENVELOPE_KEYS = ["ephemeralPublicKey","salt","nonce","wrappedKey"];
+function validGroupWraps(wraps) {
+  if(!Array.isArray(wraps)||wraps.length<1||wraps.length>500)return false;
+  const seen=new Set();
+  for(const wrap of wraps) {
+    if(!wrap||typeof wrap!=="object"||Array.isArray(wrap))return false;
+    const {accountId,deviceId,keyVersion,fingerprint,wrappedKey}=wrap;
+    if(!UUID.test(accountId||"")||!DEVICE.test(deviceId||"")||
+       !Number.isSafeInteger(keyVersion)||keyVersion<1||keyVersion>2147483647||
+       !FP.test(fingerprint||"")||
+       !wrappedKey||typeof wrappedKey!=="object"||Array.isArray(wrappedKey))
+      return false;
+    const keys=Object.keys(wrappedKey);
+    if(keys.length!==GROUP_WRAP_ENVELOPE_KEYS.length||
+       !GROUP_WRAP_ENVELOPE_KEYS.every(key=>key in wrappedKey))return false;
+    if(!publicJwk(wrappedKey.ephemeralPublicKey)||
+       ![wrappedKey.salt,wrappedKey.nonce,wrappedKey.wrappedKey].every(value=>
+         typeof value==="string"&&/^[A-Za-z0-9_-]{8,255}$/.test(value)))
+      return false;
+    const target=accountId.toLowerCase()+":"+deviceId;
+    if(seen.has(target))return false;
+    seen.add(target);
+  }
+  return true;
+}
 async function fingerprint(jwk) {
   const canonical=JSON.stringify({crv:jwk.crv,kty:jwk.kty,x:jwk.x,y:jwk.y});
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(canonical))),
@@ -148,6 +179,27 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
     if(raw.length>6_100_000)return json(413,{error:"Request too large"},cors);
     const body=JSON.parse(raw);
     if(!body||typeof body!=="object"||Array.isArray(body))return json(400,{error:"Invalid request"},cors);
+
+    // Group-key actions are member-only: a non-member, a note, a 1:1 and a
+    // missing conversation all get the same 404. Membership is resolved
+    // from conversation_members; never accept a caller-supplied account
+    // list as proof of membership.
+    const resolveGroupMember=async conversationId=>{
+      if(typeof conversationId!=="string"||!UUID.test(conversationId))
+        return {response:json(400,{error:"Invalid conversation"},cors)};
+      const {data:conversation,error}=await db.from("conversations")
+        .select("id,user1_id,user2_id,is_group,is_note")
+        .eq("id",conversationId).maybeSingle();
+      if(error)return {response:json(503,{error:"Private conversation unavailable"},cors)};
+      if(!conversation||conversation.is_note===true||conversation.is_group!==true)
+        return {response:json(404,{error:"Private conversation unavailable"},cors)};
+      const {data:member,error:memberError}=await db.from("conversation_members")
+        .select("user_id").eq("conversation_id",conversationId)
+        .eq("user_id",accountId).maybeSingle();
+      if(memberError)return {response:json(503,{error:"Private conversation unavailable"},cors)};
+      if(!member)return {response:json(404,{error:"Private conversation unavailable"},cors)};
+      return {conversation};
+    };
 
     if(body.action==="challenge") {
       const op=body.operation, deviceId=body.deviceId, target=body.targetDeviceId||null;
@@ -475,9 +527,9 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       return json(200,{deleted:Array.isArray(data)&&data.length===1},cors);
     }
     if(body.action==="consent-conversation") {
-      // Compatibility stub: 1:1 encryption is on by default, there is no
-      // consent to record. Older clients still call this; answer enabled
-      // after a participant sanity check against the conversation row.
+      // Compatibility stub: encryption is on by default (1:1 phase 1, groups
+      // phase 2), there is no consent to record. Older clients still call
+      // this; answer enabled after a participant/member sanity check.
       const conversationId=body.conversationId;
       if(typeof conversationId!=="string"||!UUID.test(conversationId))
         return json(400,{error:"Invalid conversation"},cors);
@@ -485,12 +537,89 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
         .select("id,user1_id,user2_id,is_group,is_note")
         .eq("id",conversationId).maybeSingle();
       if(error)return json(503,{error:"Private conversation unavailable"},cors);
-      if(!conversation||conversation.is_group===true||conversation.is_note===true||
-         ![conversation.user1_id,conversation.user2_id].includes(accountId)||
+      if(!conversation||conversation.is_note===true)
+        return json(404,{error:"Private conversation unavailable"},cors);
+      if(conversation.is_group===true) {
+        const {data:member,error:memberError}=await db.from("conversation_members")
+          .select("user_id").eq("conversation_id",conversationId)
+          .eq("user_id",accountId).maybeSingle();
+        if(memberError)return json(503,{error:"Private conversation unavailable"},cors);
+        if(!member)return json(404,{error:"Private conversation unavailable"},cors);
+        return json(200,{enabled:true},cors);
+      }
+      if(![conversation.user1_id,conversation.user2_id].includes(accountId)||
          !conversation.user1_id||!conversation.user2_id||
          conversation.user1_id===conversation.user2_id)
         return json(404,{error:"Private conversation unavailable"},cors);
       return json(200,{enabled:true},cors);
+    }
+    if(["group-key-state","group-directory-page","group-key-create",
+        "group-key-wraps-put","group-signer-keys"].includes(body.action)) {
+      // Phase 2 group-key epochs. The database RPCs do the authoritative
+      // validation (actor membership/trusted device, wrap targets are
+      // current members' trusted devices, first-writer-wins epoch
+      // creation, no same-key-version wrap overwrite); this layer
+      // authenticates, checks membership, bounds batch/page sizes and
+      // maps conflicts to 409.
+      const resolved=await resolveGroupMember(body.conversationId);
+      if(resolved.response)return resolved.response;
+      const conversationId=body.conversationId;
+      if(body.action==="group-key-state") {
+        const {data,error}=await db.rpc("e2ee_group_key_state",{
+          p_conversation:conversationId,p_account:accountId});
+        if(error||!data||typeof data!=="object"||Array.isArray(data))
+          return json(503,{error:"Group key state unavailable"},cors);
+        return json(200,{...data,isGroup:true},cors);
+      }
+      if(body.action==="group-directory-page") {
+        const offset=body.offset??0, limit=body.limit??500;
+        if(!Number.isSafeInteger(offset)||offset<0||
+           !Number.isSafeInteger(limit)||limit<1)
+          return json(400,{error:"Invalid directory page"},cors);
+        const {data,error}=await db.rpc("e2ee_group_directory_page",{
+          p_conversation:conversationId,p_offset:offset,
+          p_limit:Math.min(limit,500)});
+        if(error||!data||typeof data!=="object"||Array.isArray(data))
+          return json(503,{error:"Recipient device directory unavailable"},cors);
+        return json(200,data,cors);
+      }
+      if(body.action==="group-signer-keys") {
+        // Signing keys for verifying old messages; target accounts need
+        // not be current members (a removed member's messages still have
+        // to verify), but the caller must be a member (checked above)
+        // and the list is bounded.
+        if(!Array.isArray(body.accountIds)||body.accountIds.length<1||
+           body.accountIds.length>100||
+           body.accountIds.some(id=>typeof id!=="string"||!UUID.test(id)))
+          return json(400,{error:"Invalid account list"},cors);
+        const {data,error}=await db.rpc("e2ee_group_signer_keys",{
+          p_conversation:conversationId,
+          p_account_ids:[...new Set(body.accountIds)]});
+        if(error||!Array.isArray(data))
+          return json(503,{error:"Signing key directory unavailable"},cors);
+        return json(200,{historicalSigningKeys:data,signerKeys:data},cors);
+      }
+      const epoch=body.epoch, actorDeviceId=body.actorDeviceId;
+      if(!Number.isSafeInteger(epoch)||epoch<1||epoch>2147483647||
+         !DEVICE.test(actorDeviceId||"")||!validGroupWraps(body.wraps))
+        return json(400,{error:"Invalid group key wraps"},cors);
+      if(body.action==="group-key-create") {
+        const {data,error}=await db.rpc("e2ee_group_create_epoch",{
+          p_conversation:conversationId,p_epoch:epoch,p_actor:accountId,
+          p_actor_device:actorDeviceId,p_wraps:body.wraps});
+        if(error||!data||typeof data!=="object")
+          return json(409,{error:"Group key epoch could not be created"},cors);
+        if(data.created!==true)
+          return json(409,{error:"Group key epoch already exists",
+            epoch:data.epoch??null},cors);
+        return json(200,data,cors);
+      }
+      const {data,error}=await db.rpc("e2ee_group_put_wraps",{
+        p_conversation:conversationId,p_epoch:epoch,p_actor:accountId,
+        p_actor_device:actorDeviceId,p_wraps:body.wraps});
+      if(error||!data||typeof data!=="object")
+        return json(409,{error:"Group key wraps could not be stored"},cors);
+      return json(200,data,cors);
     }
     if(body.action==="conversation-devices") {
       const conversationId=body.conversationId;
@@ -501,9 +630,70 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const {data:conversation,error:conversationError}=await db.from("conversations")
         .select("id,user1_id,user2_id,is_group,is_note")
         .eq("id",conversationId).maybeSingle();
-      if(conversationError||!conversation||
-         conversation.is_group===true||conversation.is_note===true||
-         ![conversation.user1_id,conversation.user2_id].includes(accountId)||
+      if(conversationError||!conversation||conversation.is_note===true)
+        return json(404,{error:"Private conversation unavailable"},cors);
+      const validDevice=row=>row&&DEVICE.test(row.device_id||"")&&
+        publicJwk(row.public_key_jwk)&&publicJwk(row.signing_public_key_jwk)&&
+        FP.test(row.fingerprint||"")&&FP.test(row.signing_fingerprint||"")&&
+        Number.isSafeInteger(row.key_version)&&row.key_version>0;
+      // Historical signing public keys remain available to verify signatures
+      // on old ciphertext after a sender device is revoked or its signing
+      // key rotates. They are never returned as recipient encryption devices.
+      const buildHistoricalSigningKeys=entries=>{
+        const keys=[];
+        for(const [ownerId,current,history] of entries) {
+          for(const row of current) {
+            if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
+               FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
+               row.signing_key_version>0)
+              keys.push({account_id:ownerId,device_id:row.device_id,
+                public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
+                key_version:row.signing_key_version,status:row.status});
+          }
+          for(const row of history) {
+            if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
+               FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
+               row.signing_key_version>0)
+              keys.push({account_id:ownerId,device_id:row.device_id,
+                public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
+                key_version:row.signing_key_version,status:"historical"});
+          }
+        }
+        return keys;
+      };
+      if(conversation.is_group===true) {
+        // Phase 2 epoch model: conversation-devices returns only the
+        // caller's own valid trusted devices. The full member/device
+        // directory is paged through group-directory-page and epoch keys
+        // are wrapped once per device, so there is no device-count cap
+        // here however large the group is. Blocks deliberately do not
+        // gate groups (unlike 1:1): a blocked member is still a group
+        // member who can read group messages.
+        const {data:member,error:memberError}=await db.from("conversation_members")
+          .select("user_id").eq("conversation_id",conversationId)
+          .eq("user_id",accountId).maybeSingle();
+        if(memberError)
+          return json(503,{error:"Recipient device directory unavailable"},cors);
+        if(!member)
+          return json(404,{error:"Private conversation unavailable"},cors);
+        const {data:ownRows,error:ownError}=await db.from("e2ee_devices")
+          .select("account_id,device_id,public_key_jwk,fingerprint,signing_public_key_jwk,signing_fingerprint,signing_key_version,key_version,status")
+          .eq("account_id",accountId).eq("status","trusted")
+          .order("created_at",{ascending:true});
+        if(ownError||!Array.isArray(ownRows))
+          return json(503,{error:"Recipient device directory unavailable"},cors);
+        const ownDevices=ownRows.filter(validDevice);
+        if(!ownDevices.length)
+          return json(409,{error:"This device is not ready for encrypted messaging yet"},cors);
+        const {data:state,error:stateError}=await db.rpc("e2ee_group_key_state",{
+          p_conversation:conversationId,p_account:accountId});
+        if(stateError||!state||typeof state!=="object")
+          return json(503,{error:"Recipient device directory unavailable"},cors);
+        return json(200,{conversationId,devices:ownDevices,isGroup:true,
+          peerHasDevice:state.peerHasDevice===true,
+          memberCount:state.memberCount},cors);
+      }
+      if(![conversation.user1_id,conversation.user2_id].includes(accountId)||
          !conversation.user1_id||!conversation.user2_id||
          conversation.user1_id===conversation.user2_id)
         return json(404,{error:"Private conversation unavailable"},cors);
@@ -534,10 +724,6 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       if(ownResult.error||peerResult.error||ownSigningResults.some(result=>result.error)||
          peerSigningResults.some(result=>result.error))
         return json(503,{error:"Recipient device directory unavailable"},cors);
-      const validDevice=row=>row&&DEVICE.test(row.device_id||"")&&
-        publicJwk(row.public_key_jwk)&&publicJwk(row.signing_public_key_jwk)&&
-        FP.test(row.fingerprint||"")&&FP.test(row.signing_fingerprint||"")&&
-        Number.isSafeInteger(row.key_version)&&row.key_version>0;
       // The peer may have no device yet (they have not opened FreeUpper since
       // default encryption shipped): the sender wraps for their own devices
       // only and re-wraps when the peer appears. Rows without a valid bound
@@ -547,31 +733,10 @@ export function createE2EEDevicesHandler({createClient, env, logger = console}) 
       const peerDevices=(peerResult.data||[]).filter(validDevice);
       if(!ownDevices.length)
         return json(409,{error:"This device is not ready for encrypted messaging yet"},cors);
-      // Historical signing public keys remain available to verify signatures on
-      // old ciphertext after a sender device is revoked or its signing key rotates.
-      // They are never returned as recipient encryption devices.
-      const historicalSigningKeys=[];
-      for(const [ownerId,current,history] of [
+      const historicalSigningKeys=buildHistoricalSigningKeys([
         [accountId,ownSigningResults[0].data||[],ownSigningResults[1].data||[]],
         [peerId,peerSigningResults[0].data||[],peerSigningResults[1].data||[]]
-      ]) {
-        for(const row of current) {
-          if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
-             FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
-             row.signing_key_version>0)
-            historicalSigningKeys.push({account_id:ownerId,device_id:row.device_id,
-              public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
-              key_version:row.signing_key_version,status:row.status});
-        }
-        for(const row of history) {
-          if(DEVICE.test(row.device_id||"")&&publicJwk(row.signing_public_key_jwk)&&
-             FP.test(row.signing_fingerprint||"")&&Number.isSafeInteger(row.signing_key_version)&&
-             row.signing_key_version>0)
-            historicalSigningKeys.push({account_id:ownerId,device_id:row.device_id,
-              public_key_jwk:row.signing_public_key_jwk,fingerprint:row.signing_fingerprint,
-              key_version:row.signing_key_version,status:"historical"});
-        }
-      }
+      ]);
       return json(200,{conversationId,devices:[
         ...ownDevices.map(row=>({...row,account_id:accountId})),
         ...peerDevices.map(row=>({...row,account_id:peerId}))

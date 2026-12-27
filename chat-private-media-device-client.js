@@ -27,7 +27,16 @@ async function request(accessToken, body) {
   });
   let result;
   try { result = await response.json(); } catch { throw new Error('Device service returned an invalid response'); }
-  if (!response.ok) throw new Error(result?.error || 'Device operation unavailable');
+  if (!response.ok) {
+    // Keep the HTTP status (and any epoch the handler reports, e.g. the
+    // winning epoch on a group-key-create conflict) on the error so callers
+    // can adopt server state instead of treating it as a generic failure.
+    const error = new Error(result?.error || 'Device operation unavailable');
+    error.status = response.status;
+    if (Number.isSafeInteger(result?.epoch)) error.epoch = result.epoch;
+    if (typeof result?.code === 'string') error.code = result.code;
+    throw error;
+  }
   return result;
 }
 async function prove(accessToken, challenge, privateKey) {
@@ -138,10 +147,80 @@ export async function consentToPrivateConversationE2EE({ accessToken, conversati
 
 export async function listConversationE2EEDevices({ accessToken, conversationId }) {
   assertSession(accessToken);
-  if (typeof conversationId !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId))
-    throw new TypeError('A valid private conversation ID is required');
+  assertConversationId(conversationId);
   return request(accessToken, { action: 'conversation-devices', conversationId });
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function assertConversationId(conversationId) {
+  if (typeof conversationId !== 'string' || !UUID.test(conversationId))
+    throw new TypeError('A valid private conversation ID is required');
+}
+function assertGroupWraps(wraps) {
+  if (!Array.isArray(wraps) || wraps.length < 1 || wraps.length > 500)
+    throw new TypeError('Between 1 and 500 group epoch-key wraps are required');
+  for (const wrap of wraps) {
+    if (!wrap || typeof wrap.accountId !== 'string' || !UUID.test(wrap.accountId) ||
+        typeof wrap.deviceId !== 'string' || !DEVICE_ID.test(wrap.deviceId) ||
+        !Number.isSafeInteger(wrap.keyVersion) || wrap.keyVersion < 1 ||
+        typeof wrap.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(wrap.fingerprint) ||
+        !wrap.wrappedKey || typeof wrap.wrappedKey !== 'object')
+      throw new TypeError('Invalid group epoch-key wrap');
+  }
+}
+function assertEpoch(epoch) {
+  if (!Number.isSafeInteger(epoch) || epoch < 1)
+    throw new TypeError('A valid group key epoch is required');
+}
+
+/**
+ * Group epoch-key state for the signed-in participant: current epoch, all
+ * epochs, whether membership changes require rotation before the next send,
+ * and this account's own device wraps (wrapped_key is the opaque wrap
+ * envelope produced by chat-private-group-crypto.js).
+ */
+export async function getGroupKeyState({ accessToken, conversationId }) {
+  assertSession(accessToken); assertConversationId(conversationId);
+  return request(accessToken, { action: 'group-key-state', conversationId });
+}
+
+/** One page of current group member devices, with the epochs each device
+ * already holds a wrap for, so distribution only wraps what is missing. */
+export async function getGroupDirectoryPage({ accessToken, conversationId, offset = 0, limit = 500 }) {
+  assertSession(accessToken); assertConversationId(conversationId);
+  if (!Number.isSafeInteger(offset) || offset < 0 ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 500)
+    throw new TypeError('A valid group directory page is required');
+  return request(accessToken, { action: 'group-directory-page', conversationId, offset, limit });
+}
+
+/**
+ * Create a new epoch with its first batch of device wraps (the actor's own
+ * device must be included). A concurrent creator wins: the loser receives
+ * HTTP 409 with the winning epoch on the thrown error and adopts it.
+ */
+export async function createGroupEpochKey({ accessToken, conversationId, epoch, actorDeviceId, wraps }) {
+  assertSession(accessToken); assertConversationId(conversationId);
+  assertEpoch(epoch); assertDeviceId(actorDeviceId); assertGroupWraps(wraps);
+  return request(accessToken, { action: 'group-key-create', conversationId, epoch, actorDeviceId, wraps });
+}
+
+/** Add missing device wraps for an existing epoch (distribution). */
+export async function putGroupKeyWraps({ accessToken, conversationId, epoch, actorDeviceId, wraps }) {
+  assertSession(accessToken); assertConversationId(conversationId);
+  assertEpoch(epoch); assertDeviceId(actorDeviceId); assertGroupWraps(wraps);
+  return request(accessToken, { action: 'group-key-wraps-put', conversationId, epoch, actorDeviceId, wraps });
+}
+
+/** Historical signing keys for up to 100 sender accounts, for verifying
+ * group messages whose sender device has since rotated or been revoked. */
+export async function getGroupSignerKeys({ accessToken, conversationId, accountIds }) {
+  assertSession(accessToken); assertConversationId(conversationId);
+  if (!Array.isArray(accountIds) || accountIds.length > 100 ||
+      accountIds.some(id => typeof id !== 'string' || !UUID.test(id)))
+    throw new TypeError('Up to 100 valid sender account IDs are required');
+  if (!accountIds.length) return { historicalSigningKeys: [] };
+  return request(accessToken, { action: 'group-signer-keys', conversationId, accountIds });
 }
 
 

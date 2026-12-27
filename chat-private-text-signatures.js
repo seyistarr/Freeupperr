@@ -145,6 +145,45 @@ export async function verifyPrivateTextPayload(payload, context, signature, sign
   return false;
 }
 
+// Group payloads (version 2) carry no per-device envelopes, so the signed
+// form is a fixed canonical JSON object binding the ciphertext to its
+// conversation, message, sender and key epoch.
+function canonicalGroupPayload(payload, context) {
+  assertContext(context);
+  if (!payload || payload.version !== 2 || payload.algorithm !== 'A256GCM' ||
+      !Number.isSafeInteger(payload.epoch) || payload.epoch < 1 ||
+      typeof payload.nonce !== 'string' || typeof payload.ciphertext !== 'string') {
+    throw new TypeError('Invalid encrypted group-message payload');
+  }
+  return encoder.encode(JSON.stringify({
+    domain: 'freeupper-group-text-signature-v2',
+    conversationId: context.conversationId, messageId: context.messageId,
+    senderId: context.senderId, version: payload.version, algorithm: payload.algorithm,
+    epoch: payload.epoch, nonce: payload.nonce, ciphertext: payload.ciphertext
+  }));
+}
+
+export async function signGroupTextPayload(payload, context, privateKey) {
+  assertSigningPrivateKey(privateKey);
+  const bytes = canonicalGroupPayload(payload, context);
+  const signature = await subtleApi().sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, bytes);
+  return { algorithm: 'ES256', signature: toBase64Url(new Uint8Array(signature)) };
+}
+
+export async function verifyGroupTextPayload(payload, context, signature, signingPublicKeyJwk) {
+  if (!signature || signature.algorithm !== 'ES256' ||
+      typeof signature.signature !== 'string' ||
+      !/^[A-Za-z0-9_-]{80,100}$/.test(signature.signature)) return false;
+  assertSigningPublicJwk(signingPublicKeyJwk);
+  const bytes = canonicalGroupPayload(payload, context);
+  const padded = signature.signature.replaceAll('-', '+').replaceAll('_', '/') +
+    '='.repeat((4 - signature.signature.length % 4) % 4);
+  const raw = Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+  const publicKey = await subtleApi().importKey('jwk', signingPublicKeyJwk,
+    { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  return subtleApi().verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, raw, bytes);
+}
+
 function* permutations(items) {
   if (items.length <= 1) { yield items; return; }
   for (let i = 0; i < items.length; i++) {
