@@ -5,6 +5,9 @@
 -- live in rec_shadow_profiles, surfaces stay disabled,
 -- phase2_ranking_enabled stays false), no surface activation, no
 -- widening of client access, Phase 1 live serving untouched.
+-- SPLIT: this file = schema/security/shadow core only (no historical
+-- backfills, no live triggers). Backfills+triggers are in
+-- 20261228121000_phase2b_location_backfills.sql, separately approvable.
 -- Sections are separately reviewable:
 --   A. Modular shadow ranking config + candidate core v2
 --      (freshness weight 30 candidate, soft >90d cap, Following
@@ -51,7 +54,9 @@ INSERT INTO public.rec_shadow_profiles
    '{"affinity":25,"satisfaction":35,"freshness":30,"location":8,"social":7,"quality":5,"exploration":10}'::jsonb,
    'deprioritize_preview', 4, false),
   ('video','following','candidate','{}'::jsonb,'{}'::jsonb,'demote', 0, false)
-ON CONFLICT (surface, tab, variant) DO NOTHING;
+ON CONFLICT (surface, tab, variant) DO UPDATE SET quotas=EXCLUDED.quotas,
+  weights=EXCLUDED.weights, seen_policy=EXCLUDED.seen_policy,
+  old_post_cap=EXCLUDED.old_post_cap; -- enabled never refreshed
 ALTER TABLE public.rec_shadow_profiles ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.rec_shadow_profiles FROM PUBLIC, anon, authenticated;
 
@@ -87,6 +92,11 @@ DECLARE
   v_old_cap int := 0;
   v_following boolean := (p_surface='video' AND COALESCE(p_tab,'')='following');
 BEGIN
+  -- Flag enforced in execution path, not just config assertion.
+  IF NOT COALESCE((SELECT (value)::boolean FROM public.rec_config
+                   WHERE key='phase2b_shadow_enabled'), false) THEN
+    RAISE EXCEPTION 'phase2b_shadow_disabled';
+  END IF;
   -- Modular shadow config: freshness / location / affinity weights,
   -- quotas, seen policy and old-post cap are independent jsonb/int
   -- knobs per (surface, tab, variant); tuning one never rewrites
@@ -120,8 +130,9 @@ BEGIN
   SELECT country_code INTO v_active_country
   FROM public.user_sessions
   WHERE user_id = p_viewer AND country_code IS NOT NULL
+    AND last_seen_at > now() - interval '30 days'
   ORDER BY last_seen_at DESC NULLS LAST LIMIT 1;
-  v_active_country := COALESCE(v_active_country, v_home_country);
+  -- Active stays NULL when unknown: never conflated with home.
   SELECT campus_id INTO v_campus FROM public.campus_members
   WHERE user_id = p_viewer ORDER BY joined_at LIMIT 1;
 
@@ -149,16 +160,24 @@ BEGIN
       EXISTS (SELECT 1 FROM friends fr WHERE fr.friend_id = p.user_id) AS is_friend,
       GREATEST(0, extract(epoch FROM (now() - p.created_at)) / 86400.0)::numeric AS age_days,
       (v_campus IS NOT NULL AND pls.campus_id = v_campus) AS same_campus,
+      -- H1 source-aware: home tier ONLY for approved home source.
+      -- session_modal/active/display/none can never qualify as home.
       CASE
-        WHEN v_home_city IS NOT NULL AND pls.loc_city = v_home_city
+        WHEN pls.loc_source = 'home' AND v_home_city IS NOT NULL
+             AND pls.loc_city = v_home_city
              AND pls.loc_country = v_home_country THEN 0.9
-        WHEN v_home_region IS NOT NULL AND pls.loc_region = v_home_region
+        WHEN pls.loc_source = 'home' AND v_home_region IS NOT NULL
+             AND pls.loc_region = v_home_region
              AND pls.loc_country = v_home_country THEN 0.65
-        WHEN v_home_country IS NOT NULL AND pls.loc_country = v_home_country THEN 0.4
+        WHEN pls.loc_source = 'home' AND v_home_country IS NOT NULL
+             AND pls.loc_country = v_home_country THEN 0.4
         ELSE 0 END AS home_tier,
       CASE
-        WHEN v_active_country IS NOT NULL AND pls.loc_country = v_active_country THEN 0.4
-        WHEN v_active_country IS NOT NULL AND pls.loc_active_country = v_active_country THEN 0.28
+        WHEN v_active_country IS NOT NULL
+             AND pls.loc_source IN ('active','session_modal')
+             AND pls.loc_country = v_active_country THEN 0.4
+        WHEN v_active_country IS NOT NULL
+             AND pls.loc_active_country = v_active_country THEN 0.28
         ELSE 0 END AS active_tier,
       COALESCE((SELECT sum(vi.eff * pt.weight) FROM public.post_topics pt
                 JOIN viewer_interests vi ON vi.interest_key = pt.topic_key
@@ -328,15 +347,14 @@ CREATE TABLE IF NOT EXISTS public.rec_country_codes (
 CREATE UNIQUE INDEX IF NOT EXISTS rec_country_codes_name_idx
   ON public.rec_country_codes (lower(name));
 INSERT INTO public.rec_country_codes(code, name) VALUES
-  ('AC','Ascension Island'),
-  ('AD','Andorra'),
+    ('AD','Andorra'),
   ('AE','United Arab Emirates'),
   ('AF','Afghanistan'),
   ('AG','Antigua & Barbuda'),
   ('AI','Anguilla'),
   ('AL','Albania'),
   ('AM','Armenia'),
-  ('AN','Curaçao'),
+  ('CW','Curaçao'),
   ('AO','Angola'),
   ('AQ','Antarctica'),
   ('AR','Argentina'),
@@ -363,7 +381,7 @@ INSERT INTO public.rec_country_codes(code, name) VALUES
   ('BR','Brazil'),
   ('BS','Bahamas'),
   ('BT','Bhutan'),
-  ('BU','Myanmar (Burma)'),
+  ('MM','Myanmar'),
   ('BV','Bouvet Island'),
   ('BW','Botswana'),
   ('BY','Belarus'),
@@ -380,33 +398,27 @@ INSERT INTO public.rec_country_codes(code, name) VALUES
   ('CM','Cameroon'),
   ('CN','China'),
   ('CO','Colombia'),
-  ('CP','Clipperton Island'),
-  ('CQ','Sark'),
-  ('CR','Costa Rica'),
-  ('CS','Serbia'),
+      ('CR','Costa Rica'),
+  ('RS','Serbia'),
   ('CU','Cuba'),
   ('CV','Cape Verde'),
   ('CX','Christmas Island'),
   ('CY','Cyprus'),
   ('CZ','Czechia'),
-  ('DD','Germany'),
-  ('DG','Diego Garcia'),
-  ('DJ','Djibouti'),
+  ('DE','Germany'),
+    ('DJ','Djibouti'),
   ('DK','Denmark'),
   ('DM','Dominica'),
   ('DO','Dominican Republic'),
   ('DZ','Algeria'),
-  ('EA','Ceuta & Melilla'),
-  ('EC','Ecuador'),
+    ('EC','Ecuador'),
   ('EE','Estonia'),
   ('EG','Egypt'),
   ('EH','Western Sahara'),
   ('ER','Eritrea'),
   ('ES','Spain'),
   ('ET','Ethiopia'),
-  ('EU','European Union'),
-  ('EZ','Eurozone'),
-  ('FI','Finland'),
+      ('FI','Finland'),
   ('FJ','Fiji'),
   ('FK','Falkland Islands'),
   ('FM','Micronesia'),
@@ -437,8 +449,7 @@ INSERT INTO public.rec_country_codes(code, name) VALUES
   ('HR','Croatia'),
   ('HT','Haiti'),
   ('HU','Hungary'),
-  ('IC','Canary Islands'),
-  ('ID','Indonesia'),
+    ('ID','Indonesia'),
   ('IE','Ireland'),
   ('IL','Israel'),
   ('IM','Isle of Man'),
@@ -501,7 +512,7 @@ INSERT INTO public.rec_country_codes(code, name) VALUES
   ('NE','Niger'),
   ('NF','Norfolk Island'),
   ('NG','Nigeria'),
-  ('NH','Vanuatu'),
+  ('VU','Vanuatu'),
   ('NI','Nicaragua'),
   ('NL','Netherlands'),
   ('NO','Norway'),
@@ -525,9 +536,8 @@ INSERT INTO public.rec_country_codes(code, name) VALUES
   ('PW','Palau'),
   ('PY','Paraguay'),
   ('QA','Qatar'),
-  ('QO','Outlying Oceania'),
-  ('RE','Réunion'),
-  ('RH','Zimbabwe'),
+    ('RE','Réunion'),
+  ('ZW','Zimbabwe'),
   ('RO','Romania'),
   ('RU','Russia'),
   ('RW','Rwanda'),
@@ -552,8 +562,7 @@ INSERT INTO public.rec_country_codes(code, name) VALUES
   ('SX','Sint Maarten'),
   ('SY','Syria'),
   ('SZ','Eswatini'),
-  ('TA','Tristan da Cunha'),
-  ('TC','Turks & Caicos Islands'),
+    ('TC','Turks & Caicos Islands'),
   ('TD','Chad'),
   ('TF','French Southern Territories'),
   ('TG','Togo'),
@@ -572,26 +581,26 @@ INSERT INTO public.rec_country_codes(code, name) VALUES
   ('UA','Ukraine'),
   ('UG','Uganda'),
   ('UM','U.S. Outlying Islands'),
-  ('UN','United Nations'),
-  ('US','United States'),
+    ('US','United States'),
   ('UY','Uruguay'),
   ('UZ','Uzbekistan'),
   ('VA','Vatican City'),
   ('VC','St. Vincent & Grenadines'),
-  ('VD','Vietnam'),
+  ('VN','Vietnam'),
   ('VE','Venezuela'),
   ('VG','British Virgin Islands'),
   ('VI','U.S. Virgin Islands'),
   ('WF','Wallis & Futuna'),
   ('WS','Samoa'),
-  ('XA','Pseudo-Accents'),
-  ('XB','Pseudo-Bidi'),
-  ('XK','Kosovo'),
-  ('YD','Yemen'),
+        ('YE','Yemen'),
   ('YT','Mayotte'),
   ('ZA','South Africa'),
   ('ZM','Zambia')
-ON CONFLICT (code) DO NOTHING;
+ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name;
+-- Purge obsolete/non-ISO codes if an earlier draft seeded them.
+DELETE FROM public.rec_country_codes WHERE code IN
+  ('AC','AN','BU','CP','CQ','CS','DD','DG','EA','EU','EZ','IC','NH','QO',
+   'RH','TA','UN','VD','XA','XB','XK','YD');
 
 ALTER TABLE public.rec_country_codes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.rec_country_codes FROM PUBLIC, anon, authenticated;
@@ -604,102 +613,6 @@ $$;
 REVOKE ALL ON FUNCTION public.rec_country_code_for_name(text)
   FROM PUBLIC, anon, authenticated;
 
-UPDATE public.user_sessions s
-SET country_code = public.rec_country_code_for_name(s.country)
-WHERE s.country_code IS NULL AND s.country IS NOT NULL
-  AND public.rec_country_code_for_name(s.country) IS NOT NULL;
-
-CREATE OR REPLACE FUNCTION public.repair_session_country_code()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-BEGIN
-  IF NEW.country_code IS NULL AND NEW.country IS NOT NULL THEN
-    NEW.country_code := public.rec_country_code_for_name(NEW.country);
-  END IF;
-  IF NEW.country_code IS NOT NULL THEN
-    NEW.country_code := upper(NEW.country_code);
-  END IF;
-  RETURN NEW;
-END $$;
-DROP TRIGGER IF EXISTS user_sessions_repair_country_code ON public.user_sessions;
-CREATE TRIGGER user_sessions_repair_country_code
-  BEFORE INSERT OR UPDATE OF country, country_code ON public.user_sessions
-  FOR EACH ROW EXECUTE FUNCTION public.repair_session_country_code();
-REVOKE ALL ON FUNCTION public.repair_session_country_code()
-  FROM PUBLIC, anon, authenticated;
-
--- =====================================================================
--- B2. Session-modal legacy post mapping (separately reviewable).
--- Snapshots with no location: author modal session country
--- (>=3 sessions, >=60%) becomes loc_country with source
--- 'session_modal' -- explicitly NOT home, never editable profile
--- country. Home/active/listing signals stay distinguishable.
--- =====================================================================
-ALTER TABLE public.post_location_snapshots
-  DROP CONSTRAINT IF EXISTS post_location_snapshots_loc_source_check;
-ALTER TABLE public.post_location_snapshots
-  ADD CONSTRAINT post_location_snapshots_loc_source_check
-  CHECK (loc_source IS NULL OR loc_source IN
-    ('home','active','display','none','session_modal'));
-WITH modal AS (
-  SELECT user_id, country_code, count(*) AS n,
-         sum(count(*)) OVER (PARTITION BY user_id) AS total
-  FROM public.user_sessions WHERE country_code IS NOT NULL
-  GROUP BY user_id, country_code
-), winners AS (
-  SELECT DISTINCT ON (user_id) user_id, country_code FROM modal
-  WHERE total >= 3 AND n::numeric / total >= 0.6
-  ORDER BY user_id, n DESC
-)
-UPDATE public.post_location_snapshots pls
-SET loc_country = w.country_code, loc_source = 'session_modal',
-    distribution_level = 2
-FROM public.posts p JOIN winners w ON w.user_id = p.user_id
-WHERE pls.post_id = p.id AND pls.loc_country IS NULL;
-
--- =====================================================================
--- B3. Active-country stamping at post creation (separately
--- reviewable). Home primary; active country secondary (D11);
--- editable profile country is NEVER used. Active = latest coded
--- session (30d) else author session-modal country.
--- =====================================================================
-CREATE OR REPLACE FUNCTION public.stamp_post_location()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-DECLARE v_home record; v_active text;
-BEGIN
-  SELECT home_country_code, home_region, home_city INTO v_home
-  FROM public.profile_setup WHERE user_id = NEW.user_id;
-  SELECT country_code INTO v_active FROM public.user_sessions
-  WHERE user_id = NEW.user_id AND country_code IS NOT NULL
-    AND last_seen_at > now() - interval '30 days'
-  ORDER BY last_seen_at DESC NULLS LAST LIMIT 1;
-  IF v_active IS NULL THEN
-    SELECT country_code INTO v_active FROM (
-      SELECT country_code, count(*) AS n,
-             sum(count(*)) OVER () AS total
-      FROM public.user_sessions
-      WHERE user_id = NEW.user_id AND country_code IS NOT NULL
-      GROUP BY country_code) m
-    WHERE total >= 3 AND n::numeric / total >= 0.6
-    ORDER BY n DESC LIMIT 1;
-  END IF;
-  INSERT INTO public.post_location_snapshots
-    (post_id, loc_country, loc_region, loc_city, loc_active_country,
-     loc_source, campus_id, distribution_level, breakout_score)
-  VALUES (NEW.id,
-    COALESCE(v_home.home_country_code, v_active),
-    CASE WHEN v_home.home_country_code IS NOT NULL THEN v_home.home_region END,
-    v_home.home_city, v_active,
-    CASE WHEN v_home.home_country_code IS NOT NULL THEN 'home'
-         WHEN v_active IS NOT NULL THEN 'active' ELSE 'none' END,
-    (SELECT campus_id FROM public.campus_members
-     WHERE user_id = NEW.user_id ORDER BY joined_at LIMIT 1),
-    CASE WHEN COALESCE(v_home.home_country_code, v_active) IS NULL
-         THEN 3 ELSE 2 END, 0)
-  ON CONFLICT (post_id) DO NOTHING;
-  RETURN NEW;
-END $$;
-REVOKE ALL ON FUNCTION public.stamp_post_location() FROM PUBLIC, anon, authenticated;
-
 -- =====================================================================
 -- C. Video watch instrumentation: kinds watched/skipped, watch
 -- fields, delivery validation on video/campus surfaces, seen
@@ -709,7 +622,7 @@ ALTER TABLE public.post_impressions
   ADD COLUMN IF NOT EXISTS watch_ms int
     CHECK (watch_ms IS NULL OR (watch_ms >= 0 AND watch_ms <= 3600000)),
   ADD COLUMN IF NOT EXISTS completion_pct int
-    CHECK (completion_pct IS NULL OR (completion_pct >= 0 AND completion_pct <= 1000)),
+    CHECK (completion_pct IS NULL OR (completion_pct >= 0 AND completion_pct <= 100)),
   ADD COLUMN IF NOT EXISTS replay_count int
     CHECK (replay_count IS NULL OR (replay_count >= 0 AND replay_count <= 100));
 DO $$
@@ -717,7 +630,7 @@ DECLARE v_name text;
 BEGIN
   SELECT conname INTO v_name FROM pg_constraint
   WHERE conrelid = 'public.post_impressions'::regclass AND contype = 'c'
-    AND pg_get_constraintdef(oid) LIKE '%kind%';
+    AND pg_get_constraintdef(oid) LIKE '%kind%rendered%seen%opened%engaged%';
   IF v_name IS NOT NULL THEN
     EXECUTE format('ALTER TABLE public.post_impressions DROP CONSTRAINT %I', v_name);
   END IF;
@@ -750,6 +663,7 @@ DECLARE
   v_watch int;
   v_completion int;
   v_replays int;
+  v_video_enabled boolean := false;
 BEGIN
   IF v_user IS NULL THEN RAISE EXCEPTION 'not_signed_in'; END IF;
   IF p_events IS NULL OR jsonb_typeof(p_events) <> 'array' THEN
@@ -760,6 +674,8 @@ BEGIN
   -- Serialize this user's batches: count + insert below are atomic
   -- against concurrent calls, so the 600/hour cap cannot be bypassed
   -- by racing parallel requests.
+  SELECT COALESCE((value)::boolean,false) INTO v_video_enabled
+  FROM public.rec_config WHERE key='phase2b_video_signals_enabled';
   PERFORM pg_advisory_xact_lock(hashtext('record_impressions:' || v_user::text));
 
   SELECT count(*) INTO v_recent
@@ -785,6 +701,8 @@ BEGIN
     v_surface := v_event->>'surface';
     v_action := NULLIF(v_event->>'action', '');
     IF v_kind NOT IN ('rendered','seen','opened','engaged','watched','skipped') THEN CONTINUE; END IF;
+    -- H3 fail closed: watched/skipped rejected while flag disabled.
+    IF v_kind IN ('watched','skipped') AND NOT v_video_enabled THEN CONTINUE; END IF;
     IF v_surface NOT IN ('home','explore','gallery','trending','search','market','profile','shared','video_foryou','video_following','campus') THEN CONTINUE; END IF;
     IF v_action IS NOT NULL AND v_action NOT IN ('like','comment','share','bookmark','repost') THEN CONTINUE; END IF;
     v_dwell := CASE WHEN (v_event->>'dwell_ms') ~ '^[0-9]+$'
@@ -794,7 +712,7 @@ BEGIN
     v_watch := CASE WHEN (v_event->>'watch_ms') ~ '^[0-9]+$'
       THEN LEAST((v_event->>'watch_ms')::int, 3600000) ELSE v_dwell END;
     v_completion := CASE WHEN (v_event->>'completion_pct') ~ '^[0-9]+$'
-      THEN LEAST((v_event->>'completion_pct')::int, 1000) ELSE NULL END;
+      THEN LEAST((v_event->>'completion_pct')::int, 100) ELSE NULL END;
     v_replays := CASE WHEN (v_event->>'replay_count') ~ '^[0-9]+$'
       THEN LEAST((v_event->>'replay_count')::int, 100) ELSE NULL END;
 
@@ -919,6 +837,24 @@ BEGIN
       END IF;
     END IF;
 
+    IF v_watch IS NOT NULL THEN
+      SELECT LEAST(
+        (SELECT min(d.first_delivered_at) FROM public.rec_candidate_deliveries d
+          WHERE d.user_id = v_user AND d.post_id = v_post),
+        (SELECT min(i.created_at) FROM public.post_impressions i
+          WHERE i.user_id = v_user AND i.post_id = v_post AND i.kind = 'rendered'
+            AND i.created_at > now() - interval '7 days')
+      ) INTO v_anchor;
+      IF v_anchor IS NOT NULL THEN
+        v_watch := LEAST(v_watch, GREATEST(0,
+          (extract(epoch FROM (now() - v_anchor)) * 1000)::int + 120000), 3600000);
+      END IF;
+      -- Replays bounded by plausible watch time.
+      IF v_replays IS NOT NULL THEN
+        v_replays := LEAST(v_replays, v_watch / 1000 + 1, 100);
+      END IF;
+    END IF;
+
     INSERT INTO public.post_impressions
       (user_id, post_id, surface, kind, action, delivered, dwell_ms, position, session_id, client_event_id,
        watch_ms, completion_pct, replay_count)
@@ -938,7 +874,7 @@ BEGIN
         (v_user, v_post, now(), now(), 1, COALESCE(v_dwell, v_watch, 0), v_kind = 'engaged',
          CASE v_kind WHEN 'engaged' THEN 'engaged'
                      WHEN 'watched' THEN 'watched'
-                     WHEN 'opened' THEN 'watched' ELSE 'preview' END)
+                     ELSE 'preview' END) -- opened preserves Phase 1 preview semantics
       ON CONFLICT (user_id, post_id) DO UPDATE SET
         last_seen_at = now(),
         seen_count = public.user_seen_posts.seen_count
@@ -965,10 +901,23 @@ GRANT EXECUTE ON FUNCTION public.record_impressions(jsonb) TO authenticated;
 -- =====================================================================
 CREATE OR REPLACE FUNCTION public.suggest_post_topics(p_post_id uuid)
 RETURNS TABLE(topic_key text, weight numeric)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT pt.topic_key, pt.weight FROM public.post_topics pt
-  WHERE pt.post_id = p_post_id ORDER BY pt.weight DESC LIMIT 3
-$$;
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+#variable_conflict use_column
+DECLARE v_user uuid := auth.uid(); v_enabled boolean := false; v_author uuid;
+BEGIN
+  -- H2: flag-gated + owner-or-readable; unauthorized gets nothing.
+  IF v_user IS NULL THEN RETURN; END IF;
+  SELECT COALESCE((value)::boolean,false) INTO v_enabled
+  FROM public.rec_config WHERE key='phase2b_chips_enabled';
+  IF NOT v_enabled THEN RETURN; END IF;
+  SELECT user_id INTO v_author FROM public.posts WHERE id=p_post_id;
+  IF v_author IS NULL THEN RETURN; END IF;
+  IF v_author <> v_user AND NOT public.rec_post_readable(p_post_id, v_user) THEN
+    RETURN;
+  END IF;
+  RETURN QUERY SELECT pt.topic_key, pt.weight FROM public.post_topics pt
+  WHERE pt.post_id = p_post_id ORDER BY pt.weight DESC LIMIT 3;
+END $$;
 REVOKE ALL ON FUNCTION public.suggest_post_topics(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.suggest_post_topics(uuid) TO authenticated;
 

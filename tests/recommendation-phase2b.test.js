@@ -18,6 +18,9 @@ const shadowFix = await readFile(
 const phase2b = await readFile(
   new URL('../supabase/migrations/20261228120000_recommendation_phase2b_shadow.sql', import.meta.url),
   'utf8');
+const phase2bBackfill = await readFile(
+  new URL('../supabase/migrations/20261228121000_phase2b_location_backfills.sql', import.meta.url),
+  'utf8');
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
@@ -188,6 +191,10 @@ async function setup(preMigration='') {
   await db.exec(`GRANT EXECUTE ON FUNCTION
     public.rec_post_candidates(uuid,text,text,int,text) TO service_role`);
   await db.exec(phase2b);
+  await db.exec(phase2bBackfill);
+  // Shadow execution flag enforced in-path: enable in fixture only.
+  await db.exec(`UPDATE public.rec_config SET value='true'::jsonb
+    WHERE key='phase2b_shadow_enabled'`);
   return db;
 }
 const asViewer = db => db.exec(`SET request.jwt.claim.sub = '${viewer}'`);
@@ -220,7 +227,7 @@ test('flags disabled, candidate config modular, baseline reproduces 2a set', asy
     WHERE key LIKE 'phase2%' ORDER BY key`);
   const byKey = Object.fromEntries(cfg.rows.map(r => [r.key, r.value]));
   assert.equal(byKey.phase2_ranking_enabled, false);
-  assert.equal(byKey.phase2b_shadow_enabled, false);
+  assert.equal(byKey.phase2b_shadow_enabled, true); // fixture-enabled
   assert.equal(byKey.phase2b_chips_enabled, false);
   assert.equal(byKey.phase2b_video_signals_enabled, false);
   const prof = await db.query(`SELECT variant, weights->>'freshness' f, old_post_cap, enabled
@@ -382,6 +389,8 @@ test('location: coded pipeline repair, session-modal legacy, active stamp, no pr
 
 test('video instrumentation: delivery-validated watched/skipped, strength upgrades, skip never marks seen', async () => {
   const db = await setup(); await seedPeople(db);
+  await db.exec(`UPDATE public.rec_config SET value='true'::jsonb
+    WHERE key='phase2b_video_signals_enabled'`);
   await db.exec(`
     INSERT INTO public.posts(id,user_id,title,content,source) VALUES
       ('${post(61)}','${authorNg}','vid','music','studio'),
@@ -423,6 +432,10 @@ test('chips flag off, snapshot pagination consistent, fairness metrics, campus t
   await assert.rejects(
     db.query(`SELECT public.set_my_post_topics($1,ARRAY['music'])`, [post(1)]),
     /chips_disabled/);
+  const sugOff = await db.query(`SELECT topic_key FROM public.suggest_post_topics($1)`, [post(1)]);
+  assert.equal(sugOff.rows.length, 0, 'H2 suggest flag-gated');
+  await db.exec(`UPDATE public.rec_config SET value='true'::jsonb
+    WHERE key='phase2b_chips_enabled'`);
   const sug = await db.query(`SELECT topic_key FROM public.suggest_post_topics($1)`, [post(1)]);
   assert.ok(sug.rows.length >= 1 && sug.rows.length <= 3);
   // enable chips in fixture only: author max-3 enforced
@@ -506,4 +519,109 @@ test('video watch session accumulator: watched/skip/replay/completion, flag off 
   const mid = api.createWatchSession({ durationMs: 30000 });
   mid.play(0); mid.position(9000); mid.pause(2500);
   assert.equal(mid.finish(2500).kind, 'watched', '>=25% completion counts watched');
+});
+
+test('H1 source-aware ranking: session_modal/active never home pool', async () => {
+  const db = await setup(); await seedPeople(db);
+  await db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,tags) VALUES
+      ('${post(81)}','${authorNg}','modal post','daily',ARRAY[]::text[]),
+      ('${post(82)}','${authorNg}','home post','daily',ARRAY[]::text[]),
+      ('${post(83)}','${authorNg}','active post','daily',ARRAY[]::text[]);
+    UPDATE public.post_location_snapshots SET loc_country='NG',
+      loc_source='session_modal', loc_active_country=NULL WHERE post_id='${post(81)}';
+    UPDATE public.post_location_snapshots SET loc_country='NG',
+      loc_source='home', loc_active_country=NULL WHERE post_id='${post(82)}';
+    UPDATE public.post_location_snapshots SET loc_country='NG',
+      loc_source='active', loc_active_country=NULL WHERE post_id='${post(83)}';
+    INSERT INTO public.user_sessions(user_id,country,country_code,last_seen_at)
+      VALUES ('${viewer}','Nigeria','NG',now());`);
+  await db.exec(`SET ROLE service_role`);
+  const { rows } = await db.query(
+    `SELECT post_id, pool FROM public.rec_post_candidates_v2($1,'home','',100,'composer','candidate')`,
+    [viewer]);
+  await db.exec(`RESET ROLE`);
+  const pool = Object.fromEntries(rows.map(r => [r.post_id, r.pool]));
+  assert.notEqual(pool[post(81)], 'home', 'session_modal never home');
+  assert.notEqual(pool[post(83)], 'home', 'active never home');
+  // authorNg followed by viewer -> following pool wins for home post;
+  // use stranger-authored home post to prove home pool eligibility
+  await db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,tags) VALUES
+      ('${post(84)}','${stranger}','stranger home','daily',ARRAY[]::text[]);
+    UPDATE public.post_location_snapshots SET loc_country='NG',
+      loc_source='home', loc_active_country=NULL WHERE post_id='${post(84)}';`);
+  await db.exec(`SET ROLE service_role`);
+  const r2 = await db.query(
+    `SELECT pool FROM public.rec_post_candidates_v2($1,'home','',100,'composer','candidate')
+     WHERE post_id=$2`, [viewer, post(84)]);
+  await db.exec(`RESET ROLE`);
+  assert.equal(r2.rows[0].pool, 'home');
+});
+
+test('H2/H3/country/flags: private topics, video fail-closed, fabricated watch, opened semantics', async () => {
+  const db = await setup(); await seedPeople(db);
+  // country mapping current ISO, obsolete absent
+  const codes = await db.query(`SELECT code FROM public.rec_country_codes
+    WHERE code IN ('DE','ZW','VN','YE','MM','RS','VU','CW','DD','RH','VD','YD','AC','UN')`);
+  assert.deepEqual(codes.rows.map(r => r.code).sort(),
+    ['CW','DE','MM','RS','VN','VU','YE','ZW']);
+  const de = await db.query(
+    `SELECT public.rec_country_code_for_name('Germany') AS c`);
+  assert.equal(de.rows[0].c, 'DE');
+  const bad = await db.query(
+    `SELECT public.rec_country_code_for_name('Atlantis') AS c`);
+  assert.equal(bad.rows[0].c, null);
+  // H2 private post topics leak nothing even with chips enabled
+  await db.exec(`
+    UPDATE public.rec_config SET value='true'::jsonb WHERE key='phase2b_chips_enabled';
+    INSERT INTO public.posts(id,user_id,title,content,tags,visibility) VALUES
+      ('${post(91)}','${stranger}','secret','music',ARRAY['music'],'followers');`);
+  await asViewer(db);
+  let sug = await db.query(`SELECT topic_key FROM public.suggest_post_topics($1)`, [post(91)]);
+  assert.equal(sug.rows.length, 0, 'private topics never leak');
+  sug = await db.query(`SELECT topic_key FROM public.suggest_post_topics($1)`, [post(3)]);
+  assert.equal(sug.rows.length, 0, 'blocked author topics never leak');
+  // H3 fail closed while video flag disabled (default)
+  await db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,source) VALUES
+      ('${post(92)}','${authorNg}','vid','music','studio');
+    INSERT INTO public.rec_candidate_deliveries(user_id,post_id)
+      VALUES ('${viewer}','${post(92)}');`);
+  const ev = (id, kind, extra={}) => ({ post_id: id, surface: 'video_foryou',
+    kind, client_event_id: crypto.randomUUID(), ...extra });
+  let out = await db.query(`SELECT public.record_impressions($1::jsonb) AS r`,
+    [JSON.stringify([ev(post(92),'rendered'),
+      ev(post(92),'watched',{watch_ms:9000,completion_pct:90}),
+      ev(post(92),'skipped',{watch_ms:100})])]);
+  assert.equal(out.rows[0].r.accepted, 1, 'only rendered; watched/skipped fail closed');
+  // enable: fabricated watch clamped to anchor slack, completion<=100
+  await db.exec(`UPDATE public.rec_config SET value='true'::jsonb
+    WHERE key='phase2b_video_signals_enabled'`);
+  out = await db.query(`SELECT public.record_impressions($1::jsonb) AS r`,
+    [JSON.stringify([ev(post(92),'watched',
+      {watch_ms:3600000,completion_pct:1000,replay_count:100})])]);
+  assert.equal(out.rows[0].r.accepted, 1);
+  const imp = await db.query(`SELECT watch_ms, completion_pct, replay_count
+    FROM public.post_impressions WHERE post_id=$1 AND kind='watched'`, [post(92)]);
+  assert.ok(imp.rows[0].watch_ms <= 121000, `watch clamped ${imp.rows[0].watch_ms}`);
+  assert.equal(imp.rows[0].completion_pct, 100);
+  assert.ok(imp.rows[0].replay_count <= imp.rows[0].watch_ms/1000 + 1);
+  // opened preserves Phase 1 preview semantics (no watched upgrade)
+  await db.exec(`INSERT INTO public.posts(id,user_id,title,content) VALUES
+    ('${post(93)}','${authorNg}','open me','hello')`);
+  out = await db.query(`SELECT public.record_impressions($1::jsonb) AS r`,
+    [JSON.stringify([{ post_id: post(93), surface: 'shared', kind: 'opened',
+      client_event_id: crypto.randomUUID() }])]);
+  assert.equal(out.rows[0].r.accepted, 1);
+  const seen = await db.query(`SELECT seen_strength FROM public.user_seen_posts
+    WHERE user_id=$1 AND post_id=$2`, [viewer, post(93)]);
+  assert.equal(seen.rows[0].seen_strength, 'preview', 'opened unchanged');
+  // shadow flag enforced in execution path
+  await db.exec(`UPDATE public.rec_config SET value='false'::jsonb
+    WHERE key='phase2b_shadow_enabled'; SET ROLE service_role`);
+  await assert.rejects(db.query(
+    `SELECT * FROM public.rec_post_candidates_v2($1,'home','',10,'composer','candidate')`,
+    [viewer]), /phase2b_shadow_disabled/);
+  await db.exec(`RESET ROLE`);
 });
