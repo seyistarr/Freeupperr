@@ -4,18 +4,19 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.0';
-const CACHE_NAME = 'freeupper-pwa-v67-post-system-phase2-v1';
+const APP_VERSION = '2.5.1';
+const CACHE_NAME = 'freeupper-pwa-v68-post-system-phase3-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
   './posts.js?v=notes-gallery-v1',
-  './foryou.js?v=post-system-phase2-v1',
+  './foryou.js?v=post-system-phase3-v1',
   './gallery-viewer.html',
-  './post-media.js?v=post-system-phase2-v1',
-  './post-card.js?v=post-system-phase2-v1',
-  './post-card.css?v=post-system-phase2-v1',
-  './post-viewer.css?v=post-system-phase2-v1',
+  './post-media.js?v=post-system-phase3-v1',
+  './post-card.js?v=post-system-phase3-v1',
+  './post-viewer.js?v=post-system-phase3-v1',
+  './post-card.css?v=post-system-phase3-v1',
+  './post-viewer.css?v=post-system-phase3-v1',
   './profile-content.js?v=gallery-v1',
   './gallery-api.js?v=gallery-v1',
   './gallery-preview.js?v=gallery-v1',

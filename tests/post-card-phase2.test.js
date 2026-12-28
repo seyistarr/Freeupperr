@@ -181,14 +181,15 @@ test('fu-post-card element: registration, wrappers, shim parity, events, update,
   }
 });
 
-test('Home and Notes create elements; search/notifications/viewer untouched this phase', async () => {
+test('Home and Notes create elements; search/notifications untouched, viewer extracted Phase 3', async () => {
   const foryou = await readFile('foryou.js', 'utf8');
   assert.match(foryou, /FreeUpperPostCard\.create\(post, index/);
   assert.match(foryou, /replaceWithCards\(container, posts\)/);
   assert.match(foryou, /'fu:like':/);
   const index = await readFile('index.html', 'utf8');
   assert.match(index, /FreeUpperPostCard\.updateById\(row\.id, post/);
-  assert.match(index, /post-card\.js\?v=post-system-phase2-v1/);
+  assert.match(index, /post-card\.js\?v=post-system-phase3-v1/);
+  assert.match(index, /post-viewer\.js\?v=post-system-phase3-v1/);
   const search = await readFile('search.js', 'utf8');
   assert.doesNotMatch(search, /fu-post-card/);
 });
