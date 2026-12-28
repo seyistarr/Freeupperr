@@ -37,8 +37,8 @@
   var MAX_QUEUE = 200;
   var BATCH_SIZE = 20;
   var FLUSH_MS = 5000;
-  var SURFACES = { home: 1, explore: 1, gallery: 1, trending: 1, search: 1, market: 1, profile: 1, shared: 1 };
-  var KINDS = { rendered: 1, seen: 1, opened: 1, engaged: 1 };
+  var SURFACES = { home: 1, explore: 1, gallery: 1, trending: 1, search: 1, market: 1, profile: 1, shared: 1, video_foryou: 1, video_following: 1, campus: 1 };
+  var KINDS = { rendered: 1, seen: 1, opened: 1, engaged: 1, watched: 1, skipped: 1 };
   var ACTIONS = { like: 1, comment: 1, share: 1, bookmark: 1, repost: 1 };
 
   var boundUserId = null;   // account that owns `queue`
@@ -162,6 +162,9 @@
       action: kind === 'engaged' ? opts.action : null,
       dwell_ms: typeof opts.dwellMs === 'number' ? Math.max(0, Math.min(3600000, Math.round(opts.dwellMs))) : null,
       position: typeof opts.position === 'number' ? Math.max(0, Math.min(1000, Math.round(opts.position))) : null,
+      watch_ms: typeof opts.watchMs === 'number' ? Math.max(0, Math.min(3600000, Math.round(opts.watchMs))) : null,
+      completion_pct: typeof opts.completionPct === 'number' ? Math.max(0, Math.min(1000, Math.round(opts.completionPct))) : null,
+      replay_count: typeof opts.replayCount === 'number' ? Math.max(0, Math.min(100, Math.round(opts.replayCount))) : null,
       session_id: sessionId,
       client_event_id: makeId()
     };
@@ -270,6 +273,8 @@
     seen: function (postId, opts) { return report(postId, 'seen', opts); },
     opened: function (postId, opts) { return report(postId, 'opened', opts); },
     engaged: function (postId, opts) { return report(postId, 'engaged', opts); },
+    watched: function (postId, opts) { return report(postId, 'watched', opts); },
+    skipped: function (postId, opts) { return report(postId, 'skipped', opts); },
     hide: hide,
     flush: flush,
     setUser: setUser,
