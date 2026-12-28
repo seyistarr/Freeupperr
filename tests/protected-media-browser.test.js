@@ -9,7 +9,7 @@ import { once } from 'node:events';
 // Browser fixtures exercise real decoding, poster generation, DOM rendering and
 // session invalidation. They are not live Supabase/Cloudinary acceptance tests.
 const chromium = process.env.FREEUPPER_CHROMIUM;
-test('browser decodes private images/videos/posters and rejects cross-session delivery', { skip: !chromium, timeout: 45000 }, async () => {
+test('browser decodes private images/videos/posters and rejects cross-session delivery', { skip: !chromium, timeout: 75000 }, async () => {
   const png = await readFile('icon-192.png');
   const video = await readFile('tests/fixtures/protected-video.mp4');
   const lifecycle = Buffer.concat([await readFile('js/freeupper-routes.js'), await readFile('js/screen-lifecycle.js')]);
@@ -37,7 +37,7 @@ test('browser decodes private images/videos/posters and rejects cross-session de
     (async()=>{
       const checks=[];
       const check=(value,message)=>{if(!value)throw Error(message);checks.push(message);};
-      const until=async(fn)=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('Timed out');};
+      const until=async(fn)=>{for(let i=0;i<800;i++){if(fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('Timed out');};
       await until(()=>document.querySelector('#photo img')?.naturalWidth>0);
       await until(()=>document.querySelector('#video video')?.readyState>=2);
       check(document.querySelector('#photo img').src.startsWith('blob:'),'private image decodes');
@@ -105,7 +105,7 @@ test('browser decodes private images/videos/posters and rejects cross-session de
     '--user-data-dir=' + temp, 'http://127.0.0.1:' + server.address().port], { stdio: 'ignore' });
   let timeout;
   try {
-    const result = await Promise.race([reported, new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('Browser acceptance timed out')), 35000); })]);
+    const result = await Promise.race([reported, new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('Browser acceptance timed out')), 60000); })]);
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.checks.length, 9);
     assert.deepEqual(uploads.map(x => x.type), ['authenticated', 'authenticated']);

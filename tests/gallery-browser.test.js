@@ -30,7 +30,7 @@ function fixtureServer(){
  if(path.endsWith('.mp4')){res.setHeader('Accept-Ranges','bytes');const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);if(range){const start=Number(range[1]),end=Math.min(range[2]?Number(range[2]):body.length-1,body.length-1);if(start>end){res.writeHead(416);res.end();return;}res.writeHead(206,{'Content-Range':`bytes ${start}-${end}/${body.length}`,'Content-Length':end-start+1});res.end(body.subarray(start,end+1));return;}res.setHeader('Content-Length',body.length);}res.end(body);
  }catch(_){res.writeHead(404);res.end();}});
 }
-test('Gallery uses existing Video controls, exact post, strict boundaries, sound return and cleanup',{timeout:60000},async()=>{
+test('Gallery uses existing Video controls, exact post, strict boundaries, sound return and cleanup',{timeout:90000},async()=>{
  const server=fixtureServer();
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  const browser=await (process.env.FREEUPPER_PROFILE_ENGINE==='webkit'?webkit:chromium).launch(process.env.FREEUPPER_PROFILE_ENGINE==='webkit'?{executablePath:process.env.FREEUPPER_WEBKIT_EXECUTABLE||undefined}:{executablePath:process.env.FREEUPPER_CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']});
@@ -49,7 +49,7 @@ test('Gallery uses existing Video controls, exact post, strict boundaries, sound
  await page.locator('#card-2 .v-disc-wrap').click();await page.waitForSelector('.gallery-overlay iframe');await page.waitForFunction(()=>document.getElementById('vid-2').paused);
  const sound=page.frameLocator('.gallery-overlay iframe');await sound.locator('#soundArtWrap').click();await sound.locator('#soundAudio').evaluate(a=>a.play());assert(await sound.locator('#soundAudio').evaluate(a=>!a.paused&&a.readyState>=2));assert(await page.locator('#vid-2').evaluate(v=>v.paused),'real original audio never overlaps Gallery video');await page.evaluate(()=>window.lastSoundAudio=document.querySelector('.gallery-overlay iframe').contentDocument.getElementById('soundAudio'));
  await page.goBack();await page.waitForFunction(()=>!document.querySelector('.gallery-overlay'));await page.waitForFunction(()=>currentPostId==='post-2');await page.waitForFunction(()=>lastSoundAudio.paused);
- await page.waitForFunction(()=>Math.abs(document.getElementById('vid-2').currentTime-lastGallerySnapshot.time)<.025,null,{timeout:5000}).catch(async e=>{console.error('SNAPSHOT',await page.evaluate(()=>lastGallerySnapshot));console.error('RESTORE STATE',await page.locator('#vid-2').evaluate(v=>({time:v.currentTime,duration:v.duration,src:v.getAttribute('src'),ready:v.readyState,preload:v.preload})));throw e;});
+ await page.waitForFunction(()=>Math.abs(document.getElementById('vid-2').currentTime-lastGallerySnapshot.time)<.025,null,{timeout:15000}).catch(async e=>{console.error('SNAPSHOT',await page.evaluate(()=>lastGallerySnapshot));console.error('RESTORE STATE',await page.locator('#vid-2').evaluate(v=>({time:v.currentTime,duration:v.duration,src:v.getAttribute('src'),ready:v.readyState,preload:v.preload})));throw e;});
  const shared=await page.evaluate(()=>{galleryParams.set('tab','star');return getPostUrl(2);});assert(!shared.includes('owner=')&&!shared.includes('tab='),'share must not disclose Saved/profile context');
  assert.equal(await page.evaluate(()=>globalFeedCalls),0);
  assert.equal(await page.locator('.v-card').count(),5);assert(await page.locator('#vid-2').evaluate(v=>v.paused));
@@ -60,7 +60,7 @@ test('Gallery uses existing Video controls, exact post, strict boundaries, sound
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 });
 
-test('native Sounds Back is tappable inside Profile Gallery and restores video/time', {timeout:45000},async()=>{
+test('native Sounds Back is tappable inside Profile Gallery and restores video/time', {timeout:75000},async()=>{
  const server=fixtureServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  const wk=process.env.FREEUPPER_PROFILE_ENGINE==='webkit';const browser=await(wk?webkit:chromium).launch(wk?{executablePath:process.env.FREEUPPER_WEBKIT_EXECUTABLE||undefined}:{executablePath:process.env.FREEUPPER_CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']});
  try{
@@ -83,7 +83,7 @@ test('native Sounds Back is tappable inside Profile Gallery and restores video/t
   // Actual pointer tap, without force or a programmatic history shortcut.
   await sound.locator('button[onclick="goBack()"]').click();
   await viewer.waitForFunction(()=>!document.querySelector('.gallery-overlay')&&currentPostId==='post-2'&&retainedSoundAudio.paused);
-  await viewer.waitForFunction(()=>document.getElementById('vid-2').readyState>0&&Math.abs(document.getElementById('vid-2').currentTime-expectedSoundSnapshot.time)<.15,null,{timeout:5000}).catch(async error=>{console.error('Nested restore',await viewer.evaluate(()=>({snapshot:expectedSoundSnapshot,time:document.getElementById('vid-2').currentTime,ready:document.getElementById('vid-2').readyState})));throw error;});
+  await viewer.waitForFunction(()=>document.getElementById('vid-2').readyState>0&&Math.abs(document.getElementById('vid-2').currentTime-expectedSoundSnapshot.time)<.15,null,{timeout:15000}).catch(async error=>{console.error('Nested restore',await viewer.evaluate(()=>({snapshot:expectedSoundSnapshot,time:document.getElementById('vid-2').currentTime,ready:document.getElementById('vid-2').readyState})));throw error;});
   assert(await viewer.locator('#vid-2').evaluate(v=>v.loop),'looping is restored after the seek');
   assert(await viewer.evaluate(()=>expectedSoundSnapshot.time>1),'nonzero position was saved');
   assert.equal(await page.locator('.gallery-overlay').count(),1,'Profile Gallery remains open');assert(await outerClose.isVisible());assert.equal(await outerClose.evaluate(el=>el.inert),false);

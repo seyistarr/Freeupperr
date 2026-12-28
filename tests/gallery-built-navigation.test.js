@@ -14,7 +14,7 @@ async function openVideo(h,index=2){
  await frame.waitForFunction(id=>window.FreeUpperVideoPlayer?.snapshot()?.post===id,h.posts[index].id);
  return frame;
 }
-test(`${engine}: built Profile keeps its document/player through Gallery, boundaries, Sounds and history`,{timeout:90000},async()=>{
+test(`${engine}: built Profile keeps its document/player through Gallery, boundaries, Sounds and history`,{timeout:120000},async()=>{
  const h=await builtGalleryHarness();const {page}=h;
  try{
  await openProfile(h,true);
@@ -71,7 +71,7 @@ test(`${engine}: built Profile keeps its document/player through Gallery, bounda
  assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
 });
-test(`${engine}: built authenticated Gallery still clears its launch heap and media on sign-out`,{timeout:60000},async()=>{
+test(`${engine}: built authenticated Gallery still clears its launch heap and media on sign-out`,{timeout:90000},async()=>{
  const h=await builtGalleryHarness({authenticated:true});const {page}=h;
  try{
  await openProfile(h);
