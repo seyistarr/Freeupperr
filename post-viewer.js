@@ -160,6 +160,7 @@
         S._galleryState = { items: mediaItems || [], index: startIndex || 0, postId: postId || null, resumeState: resumeState || null };
         renderGalleryTrack();
         document.getElementById('lightbox').classList.add('show');
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
         if (!S._lightboxScrollLocked) {
             lockBodyScroll();
             S._lightboxScrollLocked = true;
@@ -511,6 +512,7 @@
         if (!track || !modal) { closeLightboxCommentsSheet(); return; }
         releaseGalleryVideos(track);
         modal.classList.remove('show');
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
         modal.classList.remove('ui-hidden');
         modal.classList.remove('lb-split');
         unlockBodyScroll();

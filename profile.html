@@ -552,9 +552,9 @@
             border-bottom: 1px solid var(--brd);
             margin-top: 18px;
             position: sticky;
-            top: 0;
+            top: env(safe-area-inset-top, 0px);
             background: var(--bg);
-            z-index: 20;
+            z-index: 30;
             transition: background .3s, border-color .3s;
             overflow-x: auto;
             scrollbar-width: none;
@@ -602,7 +602,7 @@
         .tab.active i { color: var(--p); }
         .tab:disabled { opacity: .35; cursor: default; }
 
-        .panel { display: none; animation: fadeUp .3s ease both; }
+        .panel { display: none; animation: fadeUp .3s ease backwards; } /* no retained transform: it would trap fixed overlays (Notes viewer) inside the panel */
         .panel.active { display: block; }
 
         /* ─── GRID ─── */
@@ -2092,7 +2092,7 @@
 <script>window.fuT = window.fuT || function(key, values) { return window.FreeUpperI18n ? window.FreeUpperI18n.t(key, values) : key; };</script>
 <script type="module" src="/js/freeupper-i18n.js"></script>
 <!-- Public /u/:id and trailing-slash profile routes must use the same assets as /profile. -->
-<link rel="stylesheet" href="/gallery.css?v=gallery-v1">
+<link rel="stylesheet" href="/gallery.css?v=profile-notes-viewer-v1">
 <script src="/inline-video.js"></script>
 </head>
 <body>
@@ -2592,7 +2592,7 @@
     <script src="/posts.js?v=notes-gallery-v1" data-fu-quotes></script>
     <script src="/protected-media-client.js?v=clean-urls-v1"></script>
     <script src="/listings.js"></script>
-    <script src="/gallery-api.js?v=gallery-v1"></script><script src="/gallery-preview.js?v=gallery-v1"></script><script src="/profile-content.js?v=gallery-v1"></script>
+    <script src="/gallery-api.js?v=gallery-v1"></script><script src="/gallery-preview.js?v=gallery-v1"></script><script src="/profile-content.js?v=profile-notes-viewer-v1"></script>
 <script src="/profile-detail.js?v=clean-urls-v1"></script>
     <script src="/profile-cache.js?v=3"></script>
     <script src="/settings.js?v=profile-setup-v1"></script>

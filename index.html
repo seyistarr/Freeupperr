@@ -58,8 +58,8 @@
     <link rel="stylesheet" href="global.css?v=theme-v1" />
     <link rel="stylesheet" href="bottom-nav.css?v=clean-urls-v1" />
     <link rel="stylesheet" href="side-nav.css?v=sidebar-v1" />
-    <link rel="stylesheet" href="post-card.css?v=post-system-phase3-v1" />
-    <link rel="stylesheet" href="post-viewer.css?v=post-system-phase3-v1" />
+    <link rel="stylesheet" href="post-card.css?v=profile-notes-viewer-v1" />
+    <link rel="stylesheet" href="post-viewer.css?v=profile-notes-viewer-v1" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
@@ -4829,14 +4829,22 @@
                     pauseAllVideos(); allPosts = structuredClone(posts); appData.posts=allPosts;
                     let root=document.getElementById('profile-notes-root');
                     if(!root){root=document.createElement('main');root.id='profile-notes-root';document.body.append(root);
-                        const style=document.createElement('style');style.textContent='body{padding:0!important;min-height:0!important}body>header,body>side-nav,body>bottom-nav,#pull-indicator,#category-chips,#user-content,#fu-site-footer,#global-comment-bar,#refresh-spinner{display:none!important}#profile-notes-root{display:block;width:100%}';document.head.append(style);
+                        const style=document.createElement('style');style.textContent='body{padding:0!important;min-height:0!important}body>header,body>side-nav,body>bottom-nav,#pull-indicator,#category-chips,#user-content,#fu-site-footer,#global-comment-bar,#refresh-spinner{display:none!important}#profile-notes-root{display:block;width:100%}#profile-notes-root .feed-post{content-visibility:auto;contain-intrinsic-size:auto 640px}';document.head.append(style);
                         let previousOverlay=false;
+                        const sendOverlay=(visible)=>{visible=!!visible;if(visible!==previousOverlay){previousOverlay=visible;parent.postMessage({type:'fu-notes-overlay',visible},location.origin);}};
+                        // Explicit viewer signal: class/opacity transitions must not gate the parent overlay.
+                        window.addEventListener('fu:viewer-overlay',e=>sendOverlay(e.detail?.visible));
+                        let overlayCheckQueued=false;
                         new MutationObserver(()=>{
-                            const ids=['share-modal','homeRepostOverlay','repostQuoteOverlay','lightbox','lightboxCommentsOverlay','commentImageViewer','tagsModal','repostersModalOverlay','inapp-webview-overlay'];
-                            const visible=ids.some(id=>{const el=document.getElementById(id);if(!el)return false;const css=getComputedStyle(el);return css.display!=='none'&&css.visibility!=='hidden'&&Number(css.opacity)>0&&el.getBoundingClientRect().height>0;});
-                            if(visible!==previousOverlay){previousOverlay=visible;parent.postMessage({type:'fu-notes-overlay',visible},location.origin);}
-                        }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class','style','hidden']});
-                        new ResizeObserver(()=>parent.postMessage({type:'fu-notes-height',height:root.scrollHeight},location.origin)).observe(root);
+                            if(overlayCheckQueued)return;overlayCheckQueued=true;
+                            requestAnimationFrame(()=>{overlayCheckQueued=false;
+                                const ids=['share-modal','homeRepostOverlay','repostQuoteOverlay','lightbox','lightboxCommentsOverlay','commentImageViewer','tagsModal','repostersModalOverlay','inapp-webview-overlay'];
+                                sendOverlay(ids.some(id=>{const el=document.getElementById(id);return !!el&&(el.classList.contains('show')||el.classList.contains('open')||el.style.display==='flex'||el.style.display==='block');}));
+                            });
+                        }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden']});
+                        let lastNotesHeight=0,heightQueued=false;
+                        const sendHeight=()=>{if(heightQueued)return;heightQueued=true;requestAnimationFrame(()=>{heightQueued=false;const h=root.scrollHeight;if(Math.abs(h-lastNotesHeight)>1){lastNotesHeight=h;parent.postMessage({type:'fu-notes-height',height:h},location.origin);}});};
+                        new ResizeObserver(sendHeight).observe(root);
                     }
                     window.renderProfileNotes(root,allPosts);
                     window.openExplorePost=(id)=>parent.postMessage({type:'fu-notes-open',id},location.origin);
@@ -4858,10 +4866,10 @@
     <!-- Page modules (depend on functions defined in the main module) -->
     <script src="market.js?v=interaction-sounds-v4" defer></script>
     <script src="explore.js" defer></script>
-    <script src="post-media.js?v=post-system-phase3-v1" defer></script>
-    <script src="post-card.js?v=post-system-phase3-v1" defer></script>
-    <script src="post-viewer.js?v=post-system-phase3-v1" defer></script>
-    <script src="foryou.js?v=post-system-phase3-v1" defer></script>
+    <script src="post-media.js?v=profile-notes-viewer-v1" defer></script>
+    <script src="post-card.js?v=profile-notes-viewer-v1" defer></script>
+    <script src="post-viewer.js?v=profile-notes-viewer-v1" defer></script>
+    <script src="foryou.js?v=profile-notes-viewer-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->
     <div class="tags-modal" id="tagsModal">

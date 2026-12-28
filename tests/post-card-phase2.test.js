@@ -188,8 +188,8 @@ test('Home and Notes create elements; search/notifications untouched, viewer ext
   assert.match(foryou, /'fu:like':/);
   const index = await readFile('index.html', 'utf8');
   assert.match(index, /FreeUpperPostCard\.updateById\(row\.id, post/);
-  assert.match(index, /post-card\.js\?v=post-system-phase3-v1/);
-  assert.match(index, /post-viewer\.js\?v=post-system-phase3-v1/);
+  assert.match(index, /post-card\.js\?v=profile-notes-viewer-v1/);
+  assert.match(index, /post-viewer\.js\?v=profile-notes-viewer-v1/);
   const search = await readFile('search.js', 'utf8');
   assert.doesNotMatch(search, /fu-post-card/);
 });
