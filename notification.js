@@ -31,14 +31,44 @@
 
     let currentUser = null;
     let activeTab = 'activity';
+    let activeFilter = 'all';
+    const FILTERS = {
+        all: () => true,
+        likes: r => r.type === 'like',
+        comments: r => r.type === 'comment' || r.type === 'reply' || (r.type === 'mention' && r.comment_id),
+        follows: r => r.type === 'follow'
+    };
     let rawNotifications = [];
     let realtimeChannel = null;
+    let loadFailed = false;
+    let authRequired = false;
+    let closeActiveMenu = null;
 
     // ─── HELPERS ──────────────────────────────────────────────
     function escapeHtml(s) {
         const d = document.createElement('div');
         d.textContent = s || '';
         return d.innerHTML;
+    }
+
+    const attr = value => escapeHtml(value == null ? '' : String(value))
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    function safeMediaUrl(value, allowDataImage = false) {
+        if (!value) return '';
+        try {
+            const url = new URL(String(value), window.location.href);
+            if (['http:', 'https:', 'blob:'].includes(url.protocol)) return url.href;
+            if (allowDataImage && url.protocol === 'data:' && /^data:image\//i.test(String(value))) return String(value);
+        } catch (error) { /* fall through to the safe empty value */ }
+        return '';
+    }
+
+    function notificationTypeClass(type) {
+        return ['like', 'comment', 'reply', 'follow', 'mention', 'repost', 'system', 'verified'].includes(type)
+            ? 't-' + type
+            : 't-system';
     }
 
     function getCurrentUser() {
@@ -107,9 +137,11 @@
 
         if (error) {
             console.error('fetchNotifications error:', error);
+            loadFailed = true;
             showToast(window.fuT('Could not load notifications'));
-            return [];
+            return null;
         }
+        loadFailed = false;
         return data || [];
     }
 
@@ -130,6 +162,9 @@
                 : Promise.resolve({ data: [] })
         ]);
 
+        [actorsRes, postsRes, commentsRes].forEach(result => {
+            if (result && result.error) console.error('notification hydration error:', result.error);
+        });
         const actorMap = new Map((actorsRes.data || []).map(a => [a.id, a]));
         const postMap = new Map((postsRes.data || []).map(p => [p.id, p]));
         const commentMap = new Map((commentsRes.data || []).map(c => [c.id, c]));
@@ -197,7 +232,7 @@
                 return `Your account has been verified`;
             case 'system':
             default:
-                return g.text || 'FreeUpper notification';
+                return escapeHtml(g.text || 'FreeUpper notification');
         }
     }
 
@@ -219,73 +254,118 @@
                 </div>
             </div>`;
         }
-        document.getElementById('listRoot').innerHTML = html;
+        const root = document.getElementById('listRoot');
+        if (!root) return;
+        root.setAttribute('aria-busy', 'true');
+        root.innerHTML = html;
     }
 
     function buildRow(g) {
-        const primaryActor = g.actors.find(Boolean) || {};
-        const avatar = primaryActor.avatar_url || DEFAULT_AVATAR;
-        const unread = !g.read;
-        const badgeClass = 't-' + g.type;
+        const actor = g.actors.find(Boolean) || {};
+        const post = g.post;
+        let preview = '';
+        if (g.post_id && !post) {
+            preview = '<div class="notif-unavailable" data-i18n="This post is no longer available">This post is no longer available</div>';
+        } else if (['comment', 'reply', 'mention'].includes(g.type) && previewText(g)) {
+            const quote = g.type === 'comment';
+            const text = escapeHtml(previewText(g));
+            preview = `<div><div class="notif-preview ${quote ? 'quote' : ''}">${quote ? '“' + text + '”' : text}</div></div>`;
+        }
+
+        const parsed = window.FreeUpperTime.parseTimestamp(g.created_at);
+        const date = parsed ? parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+        const relative = formatRelativeTime(g.created_at);
+        const time = !relative || relative === date ? date : (date ? `${relative} • ${date}` : relative);
         const text = notifText(g);
-        const preview = previewText(g);
+        const plainText = text.replace(/<[^>]*>/g, '');
 
-        let thumbHtml = '';
-        const media = g.post && g.post.media_url;
-        if (media) {
-            thumbHtml = `<img class="notif-thumb" src="${escapeHtml(media)}" onerror="this.style.display='none'">`;
+        let side = '';
+        const mediaUrl = post ? safeMediaUrl(post.media_url) : '';
+        if (mediaUrl) {
+            const src = attr(mediaUrl);
+            side = String(post.media_type || '').startsWith('video')
+                ? `<video class="notif-thumb" src="${src}#t=0.1" muted playsinline preload="metadata" aria-hidden="true" tabindex="-1"></video>`
+                : `<img class="notif-thumb" src="${src}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'">`;
         }
+        side += g.type === 'follow' && actor.id
+            ? '<button type="button" class="view-btn" data-action="view-profile" data-i18n="View profile">View profile</button>'
+            : '<button type="button" class="more-btn" aria-label="Options" data-i18n="Options" data-i18n-attr="aria-label" aria-haspopup="menu" aria-expanded="false">•••</button>';
 
-        let bodyExtra = '';
-        if (g.post_id && !g.post) {
-            bodyExtra = `<div class="notif-unavailable" data-i18n=&#84;&#104;&#105;&#115;&#32;&#112;&#111;&#115;&#116;&#32;&#105;&#115;&#32;&#110;&#111;&#32;&#108;&#111;&#110;&#103;&#101;&#114;&#32;&#97;&#118;&#97;&#105;&#108;&#97;&#98;&#108;&#101;>This post is no longer available</div>`;
-        } else if (preview) {
-            bodyExtra = `<div class="notif-preview">${escapeHtml(preview)}</div>`;
-        }
-
-        let followBtn = '';
-        if (g.type === 'follow' && primaryActor.id) {
-            followBtn = `<div class="follow-back-btn" onclick="event.stopPropagation(); window.Router.openProfile('${primaryActor.id}')">View profile</div>`;
-        }
-
-        return `
-            <div class="notif-row ${unread ? 'unread' : ''}" data-ids="${g.ids.join(',')}" data-type="${g.type}" data-post-id="${g.post_id || ''}" data-actor-id="${primaryActor.id || ''}">
-                ${unread ? '<span class="unread-dot"></span>' : ''}
-                <div class="avatar-stack">
-                    <img src="${avatar}" onerror="this.src='${DEFAULT_AVATAR}'">
-                    <span class="type-badge ${badgeClass}">${typeIcon(g.type)}</span>
-                </div>
-                <div class="notif-body">
-                    <div class="notif-text">${text}</div>
-                    ${bodyExtra}
-                    <div class="notif-time">${formatRelativeTime(g.created_at)}</div>
-                    ${followBtn}
-                </div>
-                ${thumbHtml}
+        const avatar = safeMediaUrl(actor.avatar_url, true) || DEFAULT_AVATAR;
+        return `<div class="notif-row ${g.read ? '' : 'unread'}" role="article" tabindex="0" aria-label="${attr(plainText + (time ? '. ' + time : ''))}" data-ids="${attr(g.ids.join(','))}" data-type="${attr(g.type)}" data-post-id="${attr(g.post_id || '')}" data-actor-id="${attr(actor.id || '')}">
+            ${g.read ? '' : '<span class="unread-dot" aria-hidden="true"></span>'}
+            <div class="avatar">
+                <img src="${attr(avatar)}" alt="" onerror="this.onerror=null;this.src=this.dataset.f" data-f="${attr(DEFAULT_AVATAR)}">
+                <span class="type-badge ${notificationTypeClass(g.type)}" aria-hidden="true">${typeIcon(g.type)}</span>
             </div>
-        `;
+            <div class="notif-body">
+                <div class="notif-text">${text}</div>
+                ${preview}
+                <div class="notif-time">${escapeHtml(time)}</div>
+            </div>
+            ${side}
+        </div>`;
+    }
+
+    function emptyStateHtml() {
+        if (authRequired) {
+            return `<div class="empty-state">
+                <div class="icon">${ICONS.system}</div>
+                <h3 data-i18n="Sign in to view notifications">Sign in to view notifications</h3>
+                <p data-i18n="Your notifications are private and secure">Your notifications are private and secure</p>
+                <button type="button" class="empty-action" data-empty-action="sign-in" data-i18n="Sign In">Sign In</button>
+            </div>`;
+        }
+        if (loadFailed) {
+            return `<div class="empty-state">
+                <div class="icon">${ICONS.system}</div>
+                <h3 data-i18n="Could not load notifications">Could not load notifications</h3>
+                <p data-i18n="Check your connection and try again.">Check your connection and try again.</p>
+                <button type="button" class="empty-action" data-empty-action="retry" data-i18n="Try again">Try again</button>
+            </div>`;
+        }
+        if (activeTab === 'system') {
+            return `<div class="empty-state">
+                <div class="icon">${ICONS.system}</div>
+                <h3 data-i18n="No system notifications">No system notifications</h3>
+                <p data-i18n="Announcements, security alerts and account updates will show up here.">Announcements, security alerts and account updates will show up here.</p>
+            </div>`;
+        }
+        if (activeFilter !== 'all') {
+            return `<div class="empty-state">
+                <div class="icon">${ICONS.like}</div>
+                <h3 data-i18n="Nothing here yet">Nothing here yet</h3>
+                <p data-i18n="New notifications will show up here.">New notifications will show up here.</p>
+            </div>`;
+        }
+        return `<div class="empty-state">
+            <div class="icon">${ICONS.like}</div>
+            <h3 data-i18n="Nothing yet">Nothing yet</h3>
+            <p data-i18n="Likes, comments, follows and mentions will show up here as they happen.">Likes, comments, follows and mentions will show up here as they happen.</p>
+        </div>`;
     }
 
     function renderList() {
-        const filtered = activeTab === 'system'
-            ? rawNotifications.filter(r => SYSTEM_TYPES.has(r.type))
-            : rawNotifications.filter(r => !SYSTEM_TYPES.has(r.type));
-
-        const groups = groupNotifications(filtered);
+        const system = activeTab === 'system';
+        const filters = document.getElementById('filters');
+        if (filters) filters.hidden = system;
+        const rows = rawNotifications.filter(r =>
+            system ? SYSTEM_TYPES.has(r.type) : !SYSTEM_TYPES.has(r.type) && FILTERS[activeFilter](r));
+        const groups = groupNotifications(rows);
         const root = document.getElementById('listRoot');
+        if (!root) return;
+        root.setAttribute('aria-busy', 'false');
 
-        if (groups.length === 0) {
-            root.innerHTML = activeTab === 'system'
-                ? `<div class="empty-state">
-                    <div class="icon">${ICONS.system}</div>
-                    <h3>No system notifications</h3>
-                    <p>Announcements, security alerts and account updates will show up here.</p>
-                   </div>`
-                : `<div class="empty-state">
-                    <div class="icon">${ICONS.like}</div>
-                    <h3>Nothing yet</h3>
-                    <p>Likes, comments, follows and mentions will show up here as they happen.</p>
-                   </div>`;
+        if (!groups.length) {
+            root.innerHTML = emptyStateHtml();
+            const action = root.querySelector('[data-empty-action]');
+            if (action) action.addEventListener('click', () => {
+                if (action.dataset.emptyAction === 'sign-in') {
+                    if (window.AuthUser && window.AuthUser.openModal) window.AuthUser.openModal('signin');
+                } else {
+                    init();
+                }
+            });
             updateUnreadSub();
             return;
         }
@@ -295,30 +375,139 @@
         groups.forEach(g => {
             const bucket = dateBucket(g.created_at);
             if (bucket !== lastBucket) {
-                html += `<div class="date-heading">${bucket}</div>`;
+                html += `<div class="date-heading" data-i18n="${attr(bucket)}">${escapeHtml(bucket)}</div>`;
                 lastBucket = bucket;
             }
             html += buildRow(g);
         });
-        html += `<div class="caught-up">You're all caught up 🎉</div>`;
+        html += `<div class="caught-up"><span data-i18n="You're all caught up">You're all caught up</span> 🎉</div>`;
         root.innerHTML = html;
 
         root.querySelectorAll('.notif-row').forEach(el => {
-            el.addEventListener('click', () => handleRowClick(el));
+            el.addEventListener('click', e => {
+                const viewProfile = e.target.closest('[data-action="view-profile"]');
+                if (viewProfile) {
+                    handleRowClick(el);
+                    return;
+                }
+                const more = e.target.closest('.more-btn');
+                if (more) {
+                    openMenu(more, window.fuT('Mark as read'), !el.classList.contains('unread'), async () => {
+                        await markRead(el.dataset.ids.split(',').filter(Boolean));
+                        renderList();
+                    });
+                    return;
+                }
+                handleRowClick(el);
+            });
+            el.addEventListener('keydown', e => {
+                if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;
+                e.preventDefault();
+                handleRowClick(el);
+            });
         });
-
         updateUnreadSub();
     }
 
     function updateUnreadSub() {
-        const unreadCount = rawNotifications.filter(r => !r.read).length;
-        const sub = document.getElementById('unreadSub');
-        const markAllBtn = document.getElementById('markAllBtn');
-        if (sub) sub.textContent = unreadCount > 0 ? `${unreadCount} unread` : 'You\u2019re all caught up';
-        if (markAllBtn) markAllBtn.disabled = unreadCount === 0;
+        const unread = rawNotifications.filter(r => !r.read);
+        const activity = unread.filter(r => !SYSTEM_TYPES.has(r.type)).length;
+        [['bellBadge', unread.length], ['tabBadge', activity]].forEach(([id, count]) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.textContent = count > 99 ? '99+' : String(count);
+            el.hidden = !count;
+        });
     }
 
+    function openMenu(anchor, label, disabled, action) {
+        if (closeActiveMenu) closeActiveMenu(false);
+        const menu = document.createElement('div');
+        menu.className = 'menu notif-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', label);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.setAttribute('role', 'menuitem');
+        button.textContent = label;
+        button.disabled = disabled;
+        menu.appendChild(button);
+        document.body.appendChild(menu);
+
+        let closed = false;
+        const onDocumentClick = e => {
+            if (!menu.contains(e.target) && e.target !== anchor) close(false);
+        };
+        const onKeyDown = e => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            close(true);
+        };
+        const onViewportChange = () => close(false);
+        function close(returnFocus) {
+            if (closed) return;
+            closed = true;
+            document.removeEventListener('click', onDocumentClick);
+            document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('resize', onViewportChange);
+            window.removeEventListener('scroll', onViewportChange, true);
+            anchor.setAttribute('aria-expanded', 'false');
+            menu.remove();
+            if (closeActiveMenu === close) closeActiveMenu = null;
+            if (returnFocus && anchor.isConnected) anchor.focus();
+        }
+        closeActiveMenu = close;
+        button.addEventListener('click', async () => {
+            close(false);
+            await action();
+        });
+
+        const rect = anchor.getBoundingClientRect();
+        const width = menu.offsetWidth;
+        const height = menu.offsetHeight;
+        menu.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)) + 'px';
+        menu.style.right = Math.max(8, Math.min(window.innerWidth - rect.right, window.innerWidth - width - 8)) + 'px';
+        anchor.setAttribute('aria-expanded', 'true');
+        document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('resize', onViewportChange);
+        setTimeout(() => {
+            if (closed) return;
+            document.addEventListener('click', onDocumentClick);
+            window.addEventListener('scroll', onViewportChange, true);
+        }, 0);
+        if (disabled) {
+            menu.tabIndex = -1;
+            menu.focus();
+        } else {
+            button.focus();
+        }
+    }
+
+    window.openHeaderMenu = e =>
+        openMenu(e.currentTarget, window.fuT('Mark all read'), !rawNotifications.some(r => !r.read), markAllRead);
+
+    window.setFilter = (el, filter) => {
+        if (!Object.prototype.hasOwnProperty.call(FILTERS, filter)) return;
+        activeFilter = filter;
+        document.querySelectorAll('.chip').forEach(chip => {
+            const selected = chip === el;
+            chip.classList.toggle('active', selected);
+            chip.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        });
+        renderList();
+    };
+
     // ─── INTERACTIONS ─────────────────────────────────────────
+    function openProfile(actorId) {
+        if (window.Router && window.Router.openProfile) {
+            window.Router.openProfile(actorId);
+        } else if (window.ProfileNavigation && window.ProfileNavigation.open) {
+            window.ProfileNavigation.open(actorId);
+        } else {
+            window.location.href = '/profile?uid=' + encodeURIComponent(actorId);
+        }
+    }
+
     async function handleRowClick(el) {
         const ids = (el.dataset.ids || '').split(',').filter(Boolean);
         const type = el.dataset.type;
@@ -328,16 +517,14 @@
         if (ids.length) markRead(ids);
 
         if (type === 'follow' && actorId) {
-            window.Router.openProfile(actorId);
+            openProfile(actorId);
             return;
         }
         if (postId) {
-            window.location.href = '/home?post=' + postId;
+            window.location.href = '/home?post=' + encodeURIComponent(postId);
             return;
         }
-        if (actorId) {
-            window.Router.openProfile(actorId);
-        }
+        if (actorId) openProfile(actorId);
     }
 
     async function markRead(ids) {
@@ -345,7 +532,7 @@
             const row = rawNotifications.find(r => r.id === id);
             return row && !row.read;
         });
-        if (!unreadIds.length) return;
+        if (!unreadIds.length) return true;
 
         unreadIds.forEach(id => {
             const row = rawNotifications.find(r => r.id === id);
@@ -353,13 +540,22 @@
         });
         updateUnreadSub();
 
-        const { error } = await window.sb
-            .from('notifications')
-            .update({ read: true })
-            .in('id', unreadIds);
-
-        if (error) {
+        try {
+            const { error } = await window.sb
+                .from('notifications')
+                .update({ read: true })
+                .in('id', unreadIds);
+            if (error) throw error;
+            return true;
+        } catch (error) {
             console.error('markRead error:', error);
+            unreadIds.forEach(id => {
+                const row = rawNotifications.find(r => r.id === id);
+                if (row) row.read = false;
+            });
+            updateUnreadSub();
+            showToast(window.fuT('Could not mark as read'));
+            return false;
         }
     }
 
@@ -370,31 +566,37 @@
         unread.forEach(r => { r.read = true; });
         renderList();
 
-        const { error } = await window.sb
-            .from('notifications')
-            .update({ read: true })
-            .eq('read', false);
-
-        if (error) {
-            console.error('markAllRead error:', error);
-            showToast(window.fuT('Could not mark all as read'));
-        } else {
+        try {
+            const { error } = await window.sb
+                .from('notifications')
+                .update({ read: true })
+                .eq('read', false);
+            if (error) throw error;
             showToast(window.fuT('All caught up'));
+        } catch (error) {
+            console.error('markAllRead error:', error);
+            unread.forEach(r => { r.read = false; });
+            renderList();
+            showToast(window.fuT('Could not mark all as read'));
         }
     }
     window.markAllRead = markAllRead;
 
     // ─── TABS ─────────────────────────────────────────────────
     window.switchTab = function (el, tab) {
+        if (closeActiveMenu) closeActiveMenu(false);
         activeTab = tab;
-        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-        el.classList.add('active');
+        document.querySelectorAll('.tab').forEach(t => {
+            const selected = t === el;
+            t.classList.toggle('active', selected);
+            t.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        });
         renderList();
     };
 
     // ─── REALTIME ─────────────────────────────────────────────
     function setupRealtime() {
-        if (!currentUser) return;
+        if (!currentUser || realtimeChannel) return;
         const recipient = currentUser.id;
         realtimeChannel = window.sb
             .channel('notifications-' + currentUser.id)
@@ -404,32 +606,58 @@
                 table: 'notifications',
                 filter: `receiver_id=eq.${currentUser.id}`
             }, async (payload) => {
+                if (!payload.new || rawNotifications.some(r => r.id === payload.new.id)) return;
                 window.FreeUpperSounds?.notification(payload.new, recipient, 'notification-center');
-                const [hydrated] = await hydrate([payload.new]);
-                rawNotifications.unshift(hydrated);
-                renderList();
-                showToast(window.fuT('New notification'));
+                try {
+                    const [hydrated] = await hydrate([payload.new]);
+                    if (!hydrated || rawNotifications.some(r => r.id === hydrated.id)) return;
+                    rawNotifications.unshift(hydrated);
+                    renderList();
+                    showToast(window.fuT('New notification'));
+                } catch (error) {
+                    console.error('realtime notification error:', error);
+                }
             })
             .subscribe(status => window.FreeUpperSounds?.channel('notification-center', status));
     }
 
     // ─── INIT ─────────────────────────────────────────────────
     async function init() {
+        renderSkeleton();
+        updateUnreadSub();
         if (!window.AuthUser) await new Promise(r => setTimeout(r, 300));
         currentUser = getCurrentUser();
 
         if (!currentUser || !currentUser.isLoggedIn) {
+            authRequired = true;
+            loadFailed = false;
+            rawNotifications = [];
+            renderList();
             showToast(window.fuT('Please sign in to view notifications'));
             if (window.AuthUser && window.AuthUser.openModal) window.AuthUser.openModal('signin');
             return;
         }
 
+        authRequired = false;
         renderSkeleton();
-
-        const rows = await fetchNotifications();
-        rawNotifications = await hydrate(rows);
-        renderList();
-        setupRealtime();
+        try {
+            const rows = await fetchNotifications();
+            if (rows === null) {
+                rawNotifications = [];
+                renderList();
+                return;
+            }
+            rawNotifications = await hydrate(rows);
+            loadFailed = false;
+            renderList();
+            setupRealtime();
+        } catch (error) {
+            console.error('notification init error:', error);
+            loadFailed = true;
+            rawNotifications = [];
+            renderList();
+            showToast(window.fuT('Could not load notifications'));
+        }
     }
 
     window.addEventListener('beforeunload', () => {
