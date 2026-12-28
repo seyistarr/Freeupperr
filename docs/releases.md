@@ -2,6 +2,14 @@
 
 Post-card/media/actions/lightbox CSS and pure render builders extracted from index.html into post-card.css, post-viewer.css, post-media.js and post-card.js. No design, behaviour, data or backend change; renderer output verified byte-identical against pre-extraction fixtures.
 
+## 2.4.8 — Notifications duplicate actor fix
+
+Grouped like/repost notifications now name each person once per post/comment, counting unique people in the “others” total while retaining every underlying notification for mark-read.
+
+## 2.4.7 — Seen-recycling + own-post cap
+
+Home candidate ranking recycles preview-seen posts only when unseen inventory is thin (engaged-seen never recycles) and caps own posts in the top window. Requires the seen-recycling migration; cohort/flags unchanged.
+
 ## 2.4.6 — Notifications redesign
 
 Bell header with unread badges, pill Activity/System tabs, Likes/Comments/Follows filters, rounded notification cards, mark-read menus, and the privacy banner in dark and light themes.

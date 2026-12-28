@@ -178,26 +178,51 @@
     }
 
     // ─── GROUPING (client-side stopgap — see file header) ─────
+    function actorIdentity(row) {
+        return row.actor_id || (row.actor && row.actor.id) || null;
+    }
+
+    function groupActor(row, identity) {
+        if (row.actor) {
+            return identity && !row.actor.id ? { ...row.actor, id: identity } : row.actor;
+        }
+        // Keep a placeholder per distinct actor ID so a missing/deleted
+        // profile still counts as one person in the grouped label. Rows with
+        // no actor ID cannot be proven to be the same person, so each keeps
+        // its own placeholder instead of being collapsed into another actor.
+        return identity ? { id: identity } : {};
+    }
+
     function groupNotifications(rows) {
         const groups = [];
         const indexByKey = new Map();
+        const actorIdsByGroup = new Map();
 
         rows.forEach(row => {
+            const identity = actorIdentity(row);
             if (GROUPABLE_TYPES.has(row.type)) {
                 const key = row.type + ':' + (row.post_id || '') + ':' + (row.comment_id || '');
                 if (indexByKey.has(key)) {
                     const g = groups[indexByKey.get(key)];
-                    g.actors.push(row.actor);
+                    const seenActorIds = actorIdsByGroup.get(key);
+                    // Deduplicate people by actor ID, never by display name:
+                    // distinct accounts may legitimately share a name. Every
+                    // notification ID is retained below for mark-read.
+                    if (!identity || !seenActorIds.has(identity)) {
+                        g.actors.push(groupActor(row, identity));
+                        if (identity) seenActorIds.add(identity);
+                    }
                     g.ids.push(row.id);
                     g.read = g.read && row.read;
                     if (new Date(row.created_at) > new Date(g.created_at)) g.created_at = row.created_at;
                     return;
                 }
                 indexByKey.set(key, groups.length);
-                groups.push({ ...row, actors: [row.actor], ids: [row.id] });
+                actorIdsByGroup.set(key, new Set(identity ? [identity] : []));
+                groups.push({ ...row, actors: [groupActor(row, identity)], ids: [row.id] });
                 return;
             }
-            groups.push({ ...row, actors: [row.actor], ids: [row.id] });
+            groups.push({ ...row, actors: [groupActor(row, identity)], ids: [row.id] });
         });
 
         groups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -205,7 +230,14 @@
     }
 
     function actorsLabel(actors) {
-        const names = actors.filter(Boolean).map(a => truncateName(a.display_name || a.username || 'Someone', 18));
+        const seenActorIds = new Set();
+        const uniqueActors = actors.filter(Boolean).filter(actor => {
+            if (!actor.id) return true;
+            if (seenActorIds.has(actor.id)) return false;
+            seenActorIds.add(actor.id);
+            return true;
+        });
+        const names = uniqueActors.map(a => truncateName(a.display_name || a.username || 'Someone', 18));
         if (names.length === 0) return 'Someone';
         if (names.length === 1) return names[0];
         if (names.length === 2) return `${names[0]} and ${names[1]}`;

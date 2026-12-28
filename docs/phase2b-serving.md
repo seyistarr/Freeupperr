@@ -99,3 +99,32 @@ it skips extraction when the core already exists with the expected
 contract (a mismatched core raises), and every other statement is
 create-or-replace / on-conflict-do-nothing, so an uncertain apply
 outcome can be safely retried. Double-apply is regression-tested.
+
+## Seen-recycling + own-post cap (v2.4.7, migration 20261228160000)
+
+Allowlist evidence (2026-12-28) showed strict seen-exclusion starves
+active viewers on a thin corpus (9 candidates: 8 own + 1 other) and
+the own-post seen exemption backfills with the viewer's own posts.
+The fix migration transforms `rec_post_candidates_core` in place
+(idempotent, drift-guarded, Home candidate variant only; baseline,
+video and Phase 1 untouched):
+
+- When unseen other-author candidates fall below 20, preview-seen
+  non-engaged posts seen within 90 days recycle demoted below every
+  unseen post, oldest-seen first, with the existing 0.5 seen score
+  penalty. Engaged-seen posts never recycle; watched-seen do not
+  recycle either. At >= 20 unseen, preview-seen stays excluded
+  exactly as before (older non-engaged seen already recycled under
+  the pre-existing 90-day rule).
+- At most 3 own posts rank in the top window; further own posts
+  demote below all non-excess fill (including recycled posts),
+  never excluded, so deep pagination still reaches them.
+- Recycled/own posts do not consume unseen quota slots or the
+  soft >90d cap window. Studio-source Home eligibility is a
+  separate product decision and is unchanged.
+- Rollback: kill-switch flip restores exact Phase 1 immediately.
+  Full rollback restores the core by re-applying the extraction in
+  `20261228150000` from `20261228120000` (drop core + wrapper first,
+  same transaction), or fix-forward. No config/cohort/flag changes
+  in the migration; rollout stays at its approved percent/allowlist
+  until separately approved expansion after fresh evidence.
