@@ -14,8 +14,10 @@ test('Profile Notes renders the real Home cards in the retained host and preserv
  await frame.evaluate(()=>ProfileNotesRenderer.show([{id:'note-1',user_id:'creator',title:'A FreeUpper Note',content:'Text and media belong in Notes.',profile:{id:'creator',display_name:'Original Creator',username:'original_creator',verified_status:'verified',avatar_url:'/freeupper.png'},created_at:'2026-11-01T12:00:00Z',media:[],reactions:{like:7},likes:7,commentsHidden:true}], 'guest'));
  assert.equal(await frame.locator('.feed-post').count(),1);assert.equal(await frame.locator('.grid-card').count(),0);assert.equal(await frame.locator('[data-author-name]').textContent(),await frame.evaluate(()=>truncateName('Original Creator',15)));assert.equal(await frame.locator('[data-author-handle]').textContent(),await frame.evaluate(()=> '@'+truncateName('original_creator',5)));assert.match(await frame.locator('.feed-post').textContent(),/Verified/);
  assert.equal(await frame.evaluate(()=>feedCalls),0);assert.equal(await frame.locator('.feed-post').getAttribute('data-author-id'),'creator');
- // The existing typography and complete feed-card DOM are the same template as Home.
- assert.equal(await frame.evaluate(()=>document.querySelector('.feed-post').outerHTML),await frame.evaluate(()=>{const t=document.createElement('template');t.innerHTML=FreeUpperPostCard.render(getAllPosts()[0],0);return t.content.firstElementChild.outerHTML;}));
+ // Phase 2: Notes renders a <fu-post-card> element; unwrapping the
+ // media/engagements component wrappers reproduces the exact Home shim DOM.
+ assert.equal(await frame.locator('fu-post-card').count(),1);
+ assert.equal(await frame.evaluate(()=>{const a=document.querySelector('.feed-post').cloneNode(true);a.querySelectorAll('fu-post-media,fu-post-engagements').forEach(w=>w.replaceWith(...w.childNodes));a.querySelectorAll('.tag-badge,.follow-plus-btn').forEach(el=>el.removeAttribute('onclick'));return a.outerHTML;}),await frame.evaluate(()=>{const t=document.createElement('template');t.innerHTML=FreeUpperPostCard.render(getAllPosts()[0],0);const a=t.content.firstElementChild;a.querySelectorAll('.tag-badge,.follow-plus-btn').forEach(el=>el.removeAttribute('onclick'));return a.outerHTML;}));
  await mkdir('/tmp/freeupper-gallery',{recursive:true});await page.screenshot({path:'/tmp/freeupper-gallery/notes.png'});assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 });

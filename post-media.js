@@ -238,3 +238,44 @@
     for (const [name, fn] of Object.entries({ toggleYtControls, initYtListener, seekYoutube,
         isYouTubeUrl, extractYouTubeId, getMediaItems, buildMediaHTML })) if (typeof window[name] !== 'function') window[name] = fn;
 })();
+
+// ─── fu-post-media element (post system Phase 2) ─────────────────────────
+// Light-DOM wrapper around the existing media markup. It owns no viewer
+// (Phase 3) and never derives public URLs for protected media; hydration
+// stays with the authorized /api/post-media flow. Its job in Phase 2 is
+// lifecycle: disconnect/destroy pauses and releases video, Plyr and
+// YouTube players so feed recycling cannot leak players or double audio.
+(function(){
+    function releasePostMedia(root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('video').forEach(vid => {
+            try { vid.pause(); } catch (_) {}
+            if (vid.plyr) {
+                try { vid.plyr.destroy(); } catch (_) {}
+                vid.plyr = null;
+            }
+            delete vid.dataset.plyrInit;
+            vid.dataset.shouldPlay = '0';
+        });
+        const builders = window.FreeUpperPostBuilders || {};
+        root.querySelectorAll('iframe[id^="yt-"]').forEach(frame => {
+            const idx = frame.id.replace('yt-', '');
+            if (builders.ytPostMessage) {
+                try { builders.ytPostMessage(idx, 'pauseVideo'); } catch (_) {}
+            }
+            if (builders.ytState) delete builders.ytState[idx];
+            if (builders.ytInfo) delete builders.ytInfo[idx];
+            if (builders.ytWindows) delete builders.ytWindows[idx];
+        });
+        root.querySelectorAll('.media-scroll-row').forEach(row => { row._inited = false; });
+    }
+    window.FreeUpperPostBuilders = Object.assign(window.FreeUpperPostBuilders || {}, { releasePostMedia });
+
+    if (typeof HTMLElement === 'undefined' || !window.customElements) return;
+    if (!customElements.get('fu-post-media')) {
+        customElements.define('fu-post-media', class extends HTMLElement {
+            disconnectedCallback() { releasePostMedia(this); }
+            destroy() { releasePostMedia(this); }
+        });
+    }
+})();

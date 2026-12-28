@@ -238,8 +238,24 @@
         observer.observe(getSentinel());
     }
 
-    // ─── POST HTML ───────────────────────────────────────────────────
+    // ─── POST CARDS (post system Phase 2) ────────────────────────────
+    // Home + Profile Notes create <fu-post-card> elements; the render
+    // shim remains for compatibility and as a fallback if an older
+    // cached post-card.js has not registered the element yet.
     const buildPostHTML = (...args) => window.FreeUpperPostCard.render(...args);
+    function createPostCard(post, index) {
+        const card = window.FreeUpperPostCard.create
+            ? window.FreeUpperPostCard.create(post, index, { mode: 'full' })
+            : null;
+        if (card) return card;
+        const t = document.createElement('template');
+        t.innerHTML = buildPostHTML(post, index).trim();
+        return t.content.firstElementChild;
+    }
+    function replaceWithCards(container, posts, startIndex = 0) {
+        container.innerHTML = '';
+        posts.forEach((post, i) => container.appendChild(createPostCard(post, startIndex + i)));
+    }
 
     // ─── FEED LOAD / PAGINATE ────────────────────────────────────────
     function loadInitialFeed() {
@@ -257,9 +273,20 @@
                 return;
             }
             const fb = ps.slice(0, PAGE_SIZE);
-            const postsHtml = fb.map((p, i) => buildPostHTML(p, i));
-            postsHtml.splice(2, 0, '<div id="suggested-people-slot"></div>');
-            co.innerHTML = postsHtml.join('');
+            co.innerHTML = '';
+            fb.forEach((p, i) => {
+                if (i === 2) {
+                    const slot = document.createElement('div');
+                    slot.id = 'suggested-people-slot';
+                    co.appendChild(slot);
+                }
+                co.appendChild(createPostCard(p, i));
+            });
+            if (fb.length <= 2) {
+                const slot = document.createElement('div');
+                slot.id = 'suggested-people-slot';
+                co.appendChild(slot);
+            }
             requestAnimationFrame(() => {
                 window.initPlayers(co);
                 setupSentinel();
@@ -278,9 +305,7 @@
         if (nb.length === 0) { if (observer && sentinel) observer.unobserve(sentinel); return; }
         isLoadingMore = true;
         const co = document.getElementById('feed-container'), s = getSentinel();
-        const t = document.createElement('div');
-        t.innerHTML = nb.map((p, i) => buildPostHTML(p, start + i)).join('');
-        while (t.firstChild) co.insertBefore(t.firstChild, s);
+        nb.forEach((p, i) => co.insertBefore(createPostCard(p, start + i), s));
         requestAnimationFrame(() => {
             window.initPlayers(co);
             feedPage++;
@@ -290,9 +315,49 @@
     }
 
     // ─── EVENT DELEGATION (single listener on #feed-container) ──────
+    // Phase 2: <fu-post-card> emits fu:* intent events; they are wired
+    // here to the same existing handlers, so optimistic UI, animations
+    // and PostsAPI calls are unchanged. The click handler below keeps
+    // ripple, double-tap-to-like and tap-to-open behaviour.
+    const FU_EVENT_HANDLERS = {
+        'fu:like': d => window.toggleReaction(d.postId),
+        'fu:bookmark': d => window.toggleBookmarkUI(d.article),
+        'fu:share': d => {
+            d.source.classList.add('share-bounce');
+            setTimeout(() => d.source.classList.remove('share-bounce'), 450);
+            window.haptic(6);
+            window.openShareModal(d.postId);
+        },
+        'fu:repost': d => window.triggerRepostFromFeed(d.source, d.postId),
+        'fu:comment-open': d => {
+            d.source.classList.add('comment-pop');
+            setTimeout(() => d.source.classList.remove('comment-pop'), 260);
+            window.haptic(6);
+            const p = window.getAllPosts().find(x => x.id === d.postId);
+            window.openExplorePost(d.postId, 'home', !(p && p.commentsHidden));
+        },
+        'fu:follow': d => window.toggleFollowPlusHandler(
+            { stopPropagation() {}, currentTarget: d.source }, d.authorId),
+        'fu:author-open': d => { if (d.authorId) window.Router.openProfile(d.authorId); },
+        'fu:repost-open': d => window.openRepostersSheet(d.postId),
+        'fu:media-open': d => {
+            const post = window.getAllPosts().find(x => x.id === d.postId);
+            if (post) window.openGalleryLightbox(window.getMediaItems(post), d.mediaIndex, post.id);
+        },
+        'fu:link-open': d => window.openInAppWebView(d.url),
+        'fu:hashtag-open': d => { if (d.hashtag) window.Router.openHashtag(d.hashtag); },
+        'fu:content-toggle': d => toggleReadMore(d.article),
+    };
+    const fuListeners = Object.entries(FU_EVENT_HANDLERS).map(([type, handler]) => [
+        type, event => handler(event.detail || {}),
+    ]);
     function setupPostEventDelegation(container) {
         container.removeEventListener('click', handlePostClick);
         container.addEventListener('click', handlePostClick);
+        fuListeners.forEach(([type, listener]) => {
+            container.removeEventListener(type, listener);
+            container.addEventListener(type, listener);
+        });
     }
 
     function handlePostClick(e) {
@@ -308,6 +373,11 @@
 
         const actionEl = t.closest('.post-actions-row > *');
         if (actionEl) window.spawnRipple(actionEl, e);
+
+        // Component cards already emitted a fu:* intent for this tap and
+        // the wired handler above ran; do not handle it twice. The
+        // branches below remain for fallback (non-component) cards.
+        if (e._fuHandled) return;
 
         if (t.classList.contains('read-more-btn')) { e.stopPropagation(); toggleReadMore(article); return; }
         if (t.closest('.reaction-btn')) { e.stopPropagation(); window.toggleReaction(pid); return; }
@@ -502,7 +572,7 @@
     }
 
     window.renderProfileNotes = function(container, posts) {
-        container.innerHTML = posts.map((post,index)=>buildPostHTML(post,index)).join('');
+        replaceWithCards(container, posts);
         setupPostEventDelegation(container);
         window.initPlayers(container);
     };
