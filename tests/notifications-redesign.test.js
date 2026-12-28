@@ -13,7 +13,7 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   ]);
   assert.match(html, /<body class="notifications-page">/);
   assert.match(html, /href="\/notifications\.css\?v=2"/);
-  assert.match(html, /src="notification\.js\?v=redesign-v1"/);
+  assert.match(html, /src="notification\.js\?v=actor-dedupe-v1"/);
   assert.doesNotMatch(html, /<style>/);
   for (const id of ['bellBadge', 'tabBadge', 'filters', 'listRoot']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /bottom-nav\.css/);
@@ -40,12 +40,12 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   assert.match(js, /e\.key !== 'Escape'/);
   assert.match(js, /Could not mark as read/);
 
-  assert.match(sw, /APP_VERSION = '2\.4\.7'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v64-seen-recycling-v1'/);
-  for (const asset of ['./notification.html', './notifications.css?v=2', './notification.js?v=redesign-v1']) {
+  assert.match(sw, /APP_VERSION = '2\.4\.8'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v65-notifications-actor-dedupe-v1'/);
+  for (const asset of ['./notification.html', './notifications.css?v=2', './notification.js?v=actor-dedupe-v1']) {
     assert.ok(sw.includes(`'${asset}'`), asset);
   }
-  assert.match(settings, /id="fuAppVersionBadge">v2\.4\.7</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.4\.8</);
   const locale = JSON.parse(en);
   for (const key of [
     'Stay connected with what matters on FreeUpper 💜', 'Notification filters', 'All', 'Follows',
@@ -70,6 +70,15 @@ const iso = ms => new Date(now - ms).toISOString();
 const rows = [
   {id:'n-like-1',actor_id:'actor-a',type:'like',post_id:'post-1',comment_id:null,read:false,created_at:iso(60_000)},
   {id:'n-like-2',actor_id:'actor-b',type:'like',post_id:'post-1',comment_id:null,read:true,created_at:iso(120_000)},
+  {id:'n-like-1-duplicate',actor_id:'actor-a',type:'like',post_id:'post-1',comment_id:null,read:false,created_at:iso(150_000)},
+  {id:'n-like-3',actor_id:'actor-c',type:'like',post_id:'post-1',comment_id:null,read:true,created_at:iso(160_000)},
+  {id:'n-like-4',actor_id:'actor-d',type:'like',post_id:'post-1',comment_id:null,read:true,created_at:iso(170_000)},
+  {id:'n-like-same-name-1',actor_id:'actor-a',type:'like',post_id:'post-4',comment_id:null,read:true,created_at:iso(200_000)},
+  {id:'n-like-same-name-2',actor_id:'actor-a2',type:'like',post_id:'post-4',comment_id:null,read:true,created_at:iso(210_000)},
+  {id:'n-like-same-name-duplicate',actor_id:'actor-a',type:'like',post_id:'post-4',comment_id:null,read:true,created_at:iso(220_000)},
+  {id:'n-like-missing-1',actor_id:'actor-missing-1',type:'like',post_id:'post-5',comment_id:null,read:true,created_at:iso(230_000)},
+  {id:'n-like-missing-2',actor_id:'actor-missing-2',type:'like',post_id:'post-5',comment_id:null,read:true,created_at:iso(240_000)},
+  {id:'n-like-missing-duplicate',actor_id:'actor-missing-1',type:'like',post_id:'post-5',comment_id:null,read:true,created_at:iso(250_000)},
   {id:'n-comment',actor_id:'actor-c',type:'comment',post_id:'post-2',comment_id:'comment-1',read:false,created_at:iso(180_000)},
   {id:'n-reply',actor_id:'actor-d',type:'reply',post_id:'post-2',comment_id:'comment-2',read:true,created_at:iso(86_400_000)},
   {id:'n-mention-comment',actor_id:'actor-e',type:'mention',post_id:'post-2',comment_id:'comment-3',read:false,created_at:iso(90_000_000)},
@@ -84,11 +93,14 @@ const actors = [
   ['actor-a','Amina'],['actor-b','Bola'],['actor-c','Chidi'],['actor-d','Dara'],
   ['actor-e','Efe'],['actor-f','Funmi'],['actor-g','Grace'],['actor-h','Hassan']
 ].map(([id,name]) => ({id,username:id,display_name:name,avatar_url:'/freeupper.png',verified_status:null}));
+actors.push({id:'actor-a2',username:'actor-a2',display_name:'Amina',avatar_url:'/freeupper.png',verified_status:null});
 actors.push({id:'actor-x',username:'x',display_name:'<img src=x onerror=alert(1)>',avatar_url:'javascript:alert(1)',verified_status:null});
 const posts = [
   {id:'post-1',title:'First post',content:'',media_url:'/freeupper.png',media_type:'image',user_id:'me'},
   {id:'post-2',title:'Video post',content:'',media_url:'/missing.mp4',media_type:'video/mp4',user_id:'me'},
-  {id:'post-3',title:'Mention post',content:'',media_url:'javascript:alert(1)',media_type:'image',user_id:'me'}
+  {id:'post-3',title:'Mention post',content:'',media_url:'javascript:alert(1)',media_type:'image',user_id:'me'},
+  {id:'post-4',title:'Same-name post',content:'',media_url:null,media_type:'image',user_id:'me'},
+  {id:'post-5',title:'Missing-profile post',content:'',media_url:null,media_type:'image',user_id:'me'}
 ];
 const comments = [
   {id:'comment-1',message:'Beautiful work!',post_id:'post-2',user_id:'actor-c'},
@@ -125,7 +137,7 @@ window.sb = {
   auth:{getSession:async () => ({data:{session:null}})},
   from:table => new Query(table),
   channel:() => {
-    const channel = {on:() => channel,subscribe:callback => { callback('SUBSCRIBED'); return channel; }};
+    const channel = {on:(event,filter,callback) => { window.__realtimeCallback = callback; return channel; },subscribe:callback => { callback('SUBSCRIBED'); return channel; }};
     return channel;
   },
   removeChannel:() => {}
@@ -142,8 +154,8 @@ test('notifications redesign filters, badges, menus, escaping and themes', { tim
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
             /src=["']\/?(?:js\/freeupper-routes|theme|js\/freeupper-time|bottom-nav|side-nav|notification)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
-          .replace('<script src="notification.js?v=redesign-v1" defer></script>',
-            `<script>${mockScript}</script><script src="notification.js?v=redesign-v1" defer></script>`);
+          .replace('<script src="notification.js?v=actor-dedupe-v1" defer></script>',
+            `<script>${mockScript}</script><script src="notification.js?v=actor-dedupe-v1" defer></script>`);
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html');
       res.end(body);
@@ -169,10 +181,27 @@ test('notifications redesign filters, badges, menus, escaping and themes', { tim
     await page.waitForSelector('.notif-row');
     await page.waitForSelector('.bottom-nav');
 
-    assert.equal(await page.locator('.notif-row').count(), 8, 'grouped likes plus other activity rows');
-    assert.equal(await page.locator('#bellBadge').textContent(), '5');
-    assert.equal(await page.locator('#tabBadge').textContent(), '4');
-    assert.match(await page.locator('#listRoot').textContent(), /Amina and Bola liked your post/);
+    assert.equal(await page.locator('.notif-row').count(), 10, 'grouped likes plus other activity rows');
+    assert.equal(await page.locator('#bellBadge').textContent(), '6');
+    assert.equal(await page.locator('#tabBadge').textContent(), '5');
+    const postOne = page.locator('.notif-row[data-post-id="post-1"]');
+    assert.match(await postOne.textContent(), /Amina, Bola and 2 others liked your post/,
+      'same actor twice in one group is named/counted once');
+    assert.equal(await postOne.getAttribute('data-ids'),
+      'n-like-1,n-like-2,n-like-1-duplicate,n-like-3,n-like-4',
+      'duplicate rows retain every notification ID for mark-read');
+    const sameName = page.locator('.notif-row[data-post-id="post-4"]');
+    assert.match(await sameName.textContent(), /Amina and Amina liked your post/,
+      'distinct actor IDs with the same display name both remain');
+    assert.equal(await sameName.getAttribute('data-ids'),
+      'n-like-same-name-1,n-like-same-name-2,n-like-same-name-duplicate');
+    assert.equal(await page.locator('.notif-row[data-actor-id="actor-a"]').count(), 2,
+      'same actor liking different posts remains on separate cards');
+    const missingProfiles = page.locator('.notif-row[data-post-id="post-5"]');
+    assert.match(await missingProfiles.textContent(), /Someone and Someone liked your post/,
+      'distinct missing profiles are not collapsed; duplicate missing actor is');
+    assert.equal(await missingProfiles.getAttribute('data-ids'),
+      'n-like-missing-1,n-like-missing-2,n-like-missing-duplicate');
     assert.match(await page.locator('#listRoot').textContent(), /“Beautiful work!”/);
     assert.match(await page.locator('#listRoot').textContent(), /This post is no longer available/);
     assert.equal(await page.locator('.notif-thumb').count(), 4, 'image and video thumbnails; unsafe media omitted');
@@ -188,7 +217,7 @@ test('notifications redesign filters, badges, menus, escaping and themes', { tim
     await mkdir('/tmp/freeupper-notifications', { recursive: true });
     await page.screenshot({ path: '/tmp/freeupper-notifications/dark-390.png', fullPage: false });
 
-    for (const [filter, expected] of [['likes', 1], ['comments', 3], ['follows', 1], ['all', 8]]) {
+    for (const [filter, expected] of [['likes', 3], ['comments', 3], ['follows', 1], ['all', 10]]) {
       await page.locator(`.chip[onclick*="'${filter}'"]`).click();
       assert.equal(await page.locator('.notif-row').count(), expected, filter);
       assert.equal(await page.locator(`.chip[onclick*="'${filter}'"]`).getAttribute('aria-pressed'), 'true');
@@ -202,19 +231,21 @@ test('notifications redesign filters, badges, menus, escaping and themes', { tim
 
     // A failed mark-read rolls the optimistic state back.
     await page.evaluate(() => { window.__markError = true; });
-    await page.locator('.notif-row[data-ids="n-like-1,n-like-2"] .more-btn').click();
+    await page.locator('.notif-row[data-ids="n-like-1,n-like-2,n-like-1-duplicate,n-like-3,n-like-4"] .more-btn').click();
     assert.equal(await page.locator('.notif-menu button').textContent(), 'Mark as read');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Mark as read');
     await page.locator('.notif-menu button').click();
     await page.waitForSelector('.toast');
-    assert.equal(await page.locator('.notif-row[data-ids="n-like-1,n-like-2"].unread').count(), 1);
-    assert.equal(await page.locator('#bellBadge').textContent(), '5');
+    assert.equal(await page.locator('.notif-row[data-ids="n-like-1,n-like-2,n-like-1-duplicate,n-like-3,n-like-4"].unread').count(), 1);
+    assert.equal(await page.locator('#bellBadge').textContent(), '6');
 
     await page.evaluate(() => { window.__markError = false; });
-    await page.locator('.notif-row[data-ids="n-like-1,n-like-2"] .more-btn').click();
+    await page.locator('.notif-row[data-ids="n-like-1,n-like-2,n-like-1-duplicate,n-like-3,n-like-4"] .more-btn').click();
     await page.locator('.notif-menu button').click();
     await page.waitForFunction(() => document.getElementById('bellBadge').textContent === '4');
-    assert.equal(await page.locator('.notif-row[data-ids="n-like-1,n-like-2"].unread').count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.__updates.at(-1).ids), ['n-like-1', 'n-like-1-duplicate'],
+      'mark-read sends both duplicate unread notification IDs');
+    assert.equal(await page.locator('.notif-row[data-ids="n-like-1,n-like-2,n-like-1-duplicate,n-like-3,n-like-4"].unread').count(), 0);
 
     await page.locator('.header .icon-btn[aria-haspopup="menu"]').click();
     await page.keyboard.press('Escape');
@@ -228,6 +259,16 @@ test('notifications redesign filters, badges, menus, escaping and themes', { tim
 
     await page.locator('.view-btn').click();
     assert.deepEqual(await page.evaluate(() => window.__profileOpens), ['actor-g']);
+
+    await page.evaluate(() => window.__realtimeCallback({ new: {
+      id:'n-like-realtime-duplicate',actor_id:'actor-a',type:'like',post_id:'post-4',
+      comment_id:null,read:false,created_at:new Date().toISOString()
+    } }));
+    await page.waitForFunction(() =>
+      document.querySelector('.notif-row[data-post-id="post-4"]')?.dataset.ids.includes('n-like-realtime-duplicate'));
+    assert.match(await page.locator('.notif-row[data-post-id="post-4"]').textContent(),
+      /Amina and Amina liked your post/, 'realtime duplicate actor does not add a third Amina');
+    assert.equal(await page.locator('#bellBadge').textContent(), '1');
 
     await page.evaluate(() => window.applyTheme('light'));
     await page.setViewportSize({ width: 360, height: 800 });

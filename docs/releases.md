@@ -1,3 +1,7 @@
+## 2.4.8 — Notifications duplicate actor fix
+
+Grouped like/repost notifications now name each person once per post/comment, counting unique people in the “others” total while retaining every underlying notification for mark-read.
+
 ## 2.4.7 — Seen-recycling + own-post cap
 
 Home candidate ranking recycles preview-seen posts only when unseen inventory is thin (engaged-seen never recycles) and caps own posts in the top window. Requires the seen-recycling migration; cohort/flags unchanged.
