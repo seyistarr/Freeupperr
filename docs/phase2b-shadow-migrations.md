@@ -8,17 +8,28 @@ no surface activation; live v2.4.4 / Phase 1 serving unchanged.
 Creates rec_shadow_profiles (4 disabled rows) + rec_country_codes
 (current ISO 3166-1 alpha-2 only; obsolete DD/RH/VD/YD etc purged),
 rec_post_candidates_v2 + shadow/snapshot/fairness RPCs (service-role
-only; execution raises unless phase2b_shadow_enabled=true),
+only; execution raises unless phase2b_shadow_enabled=true AND the
+requested rec_shadow_profiles row is enabled — no fallback profile),
+legacy rec_post_candidates replaced source-aware (home tier only
+loc_source='home'; session_modal/active feed active tier only;
+viewer active recency-bounded, never conflated with home) so
+get_home_candidates_shadow evidence continuity cannot rank inferred
+location as home,
 video watch columns + kind constraint, record_impressions
 replacement (watched/skipped fail closed while
-phase2b_video_signals_enabled=false; opened keeps Phase 1 preview
-semantics), chips RPCs (flag-gated, readability-checked).
+phase2b_video_signals_enabled=false, video surfaces only, validated
+AFTER anchor-elapsed clamp +1s slack: completion-only earns nothing,
+completion credit needs >=2s clamped watch, replays bounded by
+clamped watch, watch metrics stripped on non-video kinds; opened
+keeps Phase 1 preview semantics), chips RPCs (flag-gated,
+readability-checked).
 Live-data mutation: none except rec_config flag rows (all false) and
 config/reference rows above. record_impressions replacement is a
 live behavior surface: with video flag off it must be behaviorally
 identical to Phase 1 for rendered/seen/opened/engaged.
 Rollback: drop new tables/functions/columns, restore prior
-record_impressions from 20261228060000/Phase 1 definition, delete
+record_impressions and legacy rec_post_candidates from
+20261228070000 definition, delete
 flag rows. Watch columns droppable (no data while flag off).
 
 ## 20261228121000 location backfills + triggers (live-data mutation)

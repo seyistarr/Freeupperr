@@ -90,6 +90,7 @@ DECLARE
   v_active_country text;
   v_campus uuid;
   v_old_cap int := 0;
+  v_profile_enabled boolean := false;
   v_following boolean := (p_surface='video' AND COALESCE(p_tab,'')='following');
 BEGIN
   -- Flag enforced in execution path, not just config assertion.
@@ -101,16 +102,16 @@ BEGIN
   -- quotas, seen policy and old-post cap are independent jsonb/int
   -- knobs per (surface, tab, variant); tuning one never rewrites
   -- the engine. Falls back to the 2a surface profile.
-  SELECT quotas, weights, seen_policy, old_post_cap
-    INTO v_quotas, v_weights, v_seen_policy, v_old_cap
+  SELECT quotas, weights, seen_policy, old_post_cap, enabled
+    INTO v_quotas, v_weights, v_seen_policy, v_old_cap, v_profile_enabled
   FROM public.rec_shadow_profiles
   WHERE surface = p_surface AND tab = COALESCE(p_tab, '')
     AND variant = COALESCE(p_variant, 'candidate');
-  IF v_quotas IS NULL THEN
-    SELECT quotas, weights, seen_policy INTO v_quotas, v_weights, v_seen_policy
-    FROM public.rec_surface_profiles
-    WHERE surface = p_surface AND tab = COALESCE(p_tab, '');
-    v_old_cap := 0;
+  -- Per-profile enabled is enforced in the execution path, not just
+  -- config assertion: a disabled (or missing) profile never runs,
+  -- even when the global shadow flag is on. No fallback profile.
+  IF NOT COALESCE(v_profile_enabled, false) THEN
+    RAISE EXCEPTION 'phase2b_shadow_profile_disabled';
   END IF;
   v_quotas := COALESCE(v_quotas, '{}'::jsonb);
   v_weights := COALESCE(v_weights,
@@ -332,6 +333,206 @@ REVOKE ALL ON FUNCTION public.get_candidates_shadow_v2(uuid, text, text, int, te
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_candidates_shadow_v2(uuid, text, text, int, text, text)
   TO service_role;
+
+
+-- A2. Legacy 2a shadow core source-gating (H1 throughout ranking).
+-- get_home_candidates_shadow remains callable (service-role) for
+-- shadow evidence continuity, so its core is replaced with a
+-- source-aware version: home tier only when loc_source='home';
+-- session_modal/active feed active tier only; viewer active country
+-- is recency-bounded and never conflated with home. Live
+-- get_home_candidates serving is untouched.
+CREATE OR REPLACE FUNCTION public.rec_post_candidates(
+  p_viewer uuid,
+  p_surface text DEFAULT 'home',
+  p_tab text DEFAULT '',
+  p_limit int DEFAULT 100,
+  p_source text DEFAULT 'composer'
+)
+RETURNS TABLE(post_id uuid, pool text, score numeric, created_at timestamptz)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+#variable_conflict use_column
+DECLARE
+  v_limit int := LEAST(GREATEST(COALESCE(p_limit, 100), 1), 300);
+  v_quotas jsonb;
+  v_weights jsonb;
+  v_seen_policy text;
+  v_age_enforced boolean := false;
+  v_band text := 'unknown';
+  v_home_country text;
+  v_home_region text;
+  v_home_city text;
+  v_active_country text;
+  v_campus uuid;
+BEGIN
+  SELECT quotas, weights, seen_policy INTO v_quotas, v_weights, v_seen_policy
+  FROM public.rec_surface_profiles
+  WHERE surface = p_surface AND tab = COALESCE(p_tab, '');
+  v_quotas := COALESCE(v_quotas, '{}'::jsonb);
+  v_weights := COALESCE(v_weights,
+    '{"affinity":25,"satisfaction":25,"freshness":15,"location":15,"social":10,"quality":5,"exploration":5}'::jsonb);
+  v_seen_policy := COALESCE(v_seen_policy, 'exclude');
+
+  SELECT COALESCE((value)::boolean, false) INTO v_age_enforced
+  FROM public.rec_config WHERE key = 'age_gate_enforced';
+  IF v_age_enforced THEN v_band := public.rec_age_band_for(p_viewer); END IF;
+
+  SELECT home_country_code, home_region, home_city
+    INTO v_home_country, v_home_region, v_home_city
+  FROM public.profile_setup WHERE user_id = p_viewer;
+  -- Active = latest coded session country (edge-derived, D3). Selected
+  -- profile location is display, not active; IP-derived is fallback
+  -- only and never stored raw.
+  SELECT country_code INTO v_active_country
+  FROM public.user_sessions
+  WHERE user_id = p_viewer AND country_code IS NOT NULL
+    AND last_seen_at > now() - interval '30 days'
+  ORDER BY last_seen_at DESC NULLS LAST LIMIT 1;
+  -- Active stays NULL when unknown: never conflated with home.
+  SELECT campus_id INTO v_campus FROM public.campus_members
+  WHERE user_id = p_viewer ORDER BY joined_at LIMIT 1;
+
+  RETURN QUERY
+  WITH viewer_interests AS (
+    SELECT interest_key,
+           LEAST(1, GREATEST(CASE WHEN signup_strength > 0 THEN 0.4 ELSE 0 END, behaviour_strength)) AS eff
+    FROM public.user_interests
+    WHERE user_id = p_viewer AND dismissed_at IS NULL
+  ),
+  followed AS (
+    SELECT following_id FROM public.follows
+    WHERE follower_id = p_viewer AND status = 'active'
+  ),
+  cand AS (
+    SELECT p.id AS cid, p.user_id AS author_id, p.created_at AS ccreated,
+      (p.user_id = p_viewer) AS own,
+      EXISTS (SELECT 1 FROM followed f WHERE f.following_id = p.user_id) AS is_followed,
+      (v_campus IS NOT NULL AND pls.campus_id = v_campus) AS same_campus,
+      -- H1 source-aware: home tier ONLY for approved home source.
+      -- session_modal/active/display/none can never qualify as home,
+      -- in the legacy 2a shadow path exactly as in v2.
+      CASE
+        WHEN pls.loc_source = 'home' AND v_home_city IS NOT NULL
+             AND pls.loc_city = v_home_city
+             AND pls.loc_country = v_home_country THEN 0.9
+        WHEN pls.loc_source = 'home' AND v_home_region IS NOT NULL
+             AND pls.loc_region = v_home_region
+             AND pls.loc_country = v_home_country THEN 0.65
+        WHEN pls.loc_source = 'home' AND v_home_country IS NOT NULL
+             AND pls.loc_country = v_home_country THEN 0.4
+        ELSE 0 END AS home_tier,
+      CASE
+        WHEN v_active_country IS NOT NULL
+             AND pls.loc_source IN ('active','session_modal')
+             AND pls.loc_country = v_active_country THEN 0.4
+        WHEN v_active_country IS NOT NULL
+             AND pls.loc_active_country = v_active_country THEN 0.28
+        ELSE 0 END AS active_tier,
+      COALESCE((SELECT sum(vi.eff * pt.weight) FROM public.post_topics pt
+                JOIN viewer_interests vi ON vi.interest_key = pt.topic_key
+                WHERE pt.post_id = p.id), 0) AS affinity_raw,
+      (1.0 / (1.0 + GREATEST(0, extract(epoch FROM (now() - p.created_at)) / 86400.0)))::numeric AS freshness,
+      LEAST(1::numeric, (ln((1 + COALESCE(p.like_count,0) + 2*COALESCE(p.comment_count,0)
+                   + 3*COALESCE(p.share_count,0))::double precision) / ln(101::double precision))::numeric) AS quality,
+      CASE WHEN COALESCE(p.views,0) >= 20
+           THEN LEAST(1, (COALESCE(p.like_count,0) + COALESCE(p.comment_count,0))::numeric
+                         / GREATEST(p.views,1) * 5)
+           ELSE 0.5::numeric END AS satisfaction,
+      (s.post_id IS NOT NULL) AS is_seen,
+      COALESCE(s.seen_strength, 'preview') AS seen_strength,
+      s.last_seen_at AS last_seen
+    FROM public.posts p
+    JOIN public.profiles author ON author.id = p.user_id
+    LEFT JOIN public.user_seen_posts s
+      ON s.user_id = p_viewer AND s.post_id = p.id
+    LEFT JOIN public.post_location_snapshots pls ON pls.post_id = p.id
+    WHERE (p_source IS NULL OR p.source = p_source)
+      AND p.publishing_state = 'published'
+      AND p.is_deleted IS FALSE
+      AND p.is_hidden IS FALSE
+      AND author.suspended IS FALSE
+      AND COALESCE(author.hide_all_posts, false) = false
+      AND public.rec_permanent_post_readable_for(p.id, p.user_id, p_viewer)
+      AND public.rec_verification_post_readable_for(p.id, p.user_id, p_viewer)
+      AND (
+        p.user_id = p_viewer
+        OR (p.visibility = 'public'
+              AND (author.is_private IS FALSE
+                   OR public.privacy_v2_approved_edge(p_viewer, p.user_id)))
+        OR (p.visibility = 'followers'
+              AND public.privacy_v2_approved_edge(p_viewer, p.user_id))
+        OR (p.visibility = 'friends'
+              AND public.privacy_v2_approved_edge(p_viewer, p.user_id)
+              AND public.privacy_v2_approved_edge(p.user_id, p_viewer))
+      )
+      AND NOT EXISTS (SELECT 1 FROM public.user_hidden_posts h
+                      WHERE h.user_id = p_viewer AND h.post_id = p.id)
+      AND NOT public.rec_blocked_between(p_viewer, p.user_id)
+      AND (
+        p.user_id = p_viewer
+        OR s.post_id IS NULL
+        OR (v_seen_policy = 'deprioritize_preview' AND s.seen_strength = 'preview'
+              AND s.engaged = false)
+        OR (s.engaged = false AND s.last_seen_at < now() - interval '90 days')
+      )
+      AND (NOT v_age_enforced OR v_band <> 'teen'
+           OR p.age_rating IN ('general','teen'))
+  ),
+  scored AS (
+    SELECT cid, ccreated,
+      CASE
+        WHEN same_campus THEN 'campus'
+        WHEN is_followed THEN 'following'
+        WHEN home_tier > 0 THEN 'home'
+        WHEN active_tier > 0 THEN 'active'
+        WHEN affinity_raw > 0 THEN 'interest'
+        WHEN ccreated > now() - interval '48 hours' THEN 'exploration'
+        ELSE 'global' END AS pool_name,
+      (
+        COALESCE((v_weights->>'affinity')::numeric, 25) * LEAST(1, affinity_raw)
+        + COALESCE((v_weights->>'satisfaction')::numeric, 25) * satisfaction
+        + COALESCE((v_weights->>'freshness')::numeric, 15) * freshness
+        + COALESCE((v_weights->>'location')::numeric, 15)
+            * GREATEST(home_tier, active_tier, CASE WHEN same_campus THEN 1 ELSE 0 END)
+        + COALESCE((v_weights->>'social')::numeric, 10)
+            * CASE WHEN is_followed THEN 1 ELSE 0 END
+        + COALESCE((v_weights->>'quality')::numeric, 5) * quality
+        + COALESCE((v_weights->>'exploration')::numeric, 5)
+            * CASE WHEN ccreated > now() - interval '48 hours' THEN 1 ELSE 0 END
+      ) / 100.0
+      -- Seen demotion: preview in deprioritize surfaces and recycled
+      -- seen never outrank unseen equivalents.
+      * CASE WHEN is_seen AND NOT own THEN 0.5 ELSE 1 END AS total_score,
+      row_number() OVER (
+        PARTITION BY CASE
+          WHEN same_campus THEN 'campus'
+          WHEN is_followed THEN 'following'
+          WHEN home_tier > 0 THEN 'home'
+          WHEN active_tier > 0 THEN 'active'
+          WHEN affinity_raw > 0 THEN 'interest'
+          WHEN ccreated > now() - interval '48 hours' THEN 'exploration'
+          ELSE 'global' END
+        ORDER BY affinity_raw DESC, ccreated DESC) AS pool_rank
+    FROM cand
+  ),
+  quota_pick AS (
+    SELECT * FROM scored
+    WHERE pool_rank <= GREATEST(1, round(v_limit
+      * COALESCE((v_quotas->>pool_name)::numeric, 0) / 100.0))
+  ),
+  picked AS (
+    SELECT cid, pool_name, total_score, ccreated, 0 AS fill FROM quota_pick
+    UNION ALL
+    SELECT cid, pool_name, total_score, ccreated, 1 AS fill FROM scored
+    WHERE cid NOT IN (SELECT cid FROM quota_pick)
+  )
+  SELECT cid, pool_name, round(total_score, 4), ccreated
+  FROM picked
+  ORDER BY fill, total_score DESC, ccreated DESC
+  LIMIT v_limit;
+END $$;
+REVOKE ALL ON FUNCTION public.rec_post_candidates(uuid, text, text, int, text)
+  FROM PUBLIC, anon, authenticated;
 
 -- =====================================================================
 -- B1. Coded-session pipeline repair.
@@ -704,6 +905,9 @@ BEGIN
     -- H3 fail closed: watched/skipped rejected while flag disabled.
     IF v_kind IN ('watched','skipped') AND NOT v_video_enabled THEN CONTINUE; END IF;
     IF v_surface NOT IN ('home','explore','gallery','trending','search','market','profile','shared','video_foryou','video_following','campus') THEN CONTINUE; END IF;
+    -- Watched/skipped are video-surface kinds only.
+    IF v_kind IN ('watched','skipped')
+       AND v_surface NOT IN ('video_foryou','video_following') THEN CONTINUE; END IF;
     IF v_action IS NOT NULL AND v_action NOT IN ('like','comment','share','bookmark','repost') THEN CONTINUE; END IF;
     v_dwell := CASE WHEN (v_event->>'dwell_ms') ~ '^[0-9]+$'
       THEN LEAST((v_event->>'dwell_ms')::int, 3600000) ELSE NULL END;
@@ -746,6 +950,43 @@ BEGIN
       IF NOT public.rec_post_readable(v_post, v_user) THEN CONTINUE; END IF;
     END IF;
 
+    -- H3 validate AFTER clamp: watch metrics are bounded by anchor
+    -- elapsed plausibility (earliest delivery/rendered + 1s slack)
+    -- BEFORE any threshold check, so fabricated instant-max events
+    -- cannot pass watched or inflate seen strength. Completion
+    -- credit requires plausible watch time; completion-only events
+    -- (no watch) earn nothing. Replays bounded by clamped watch.
+    IF v_kind IN ('watched','skipped') THEN
+      SELECT LEAST(
+        (SELECT min(d.first_delivered_at) FROM public.rec_candidate_deliveries d
+          WHERE d.user_id = v_user AND d.post_id = v_post),
+        (SELECT min(i.created_at) FROM public.post_impressions i
+          WHERE i.user_id = v_user AND i.post_id = v_post AND i.kind = 'rendered'
+            AND i.created_at > now() - interval '7 days')
+      ) INTO v_anchor;
+      IF v_anchor IS NULL THEN CONTINUE; END IF;
+      v_max_dwell := GREATEST(0,
+        (extract(epoch FROM (now() - v_anchor)) * 1000)::int + 1000);
+      IF v_watch IS NOT NULL THEN
+        v_watch := LEAST(v_watch, v_max_dwell, 3600000);
+      END IF;
+      IF v_completion IS NOT NULL AND COALESCE(v_watch, 0) < 1000 THEN
+        v_completion := NULL;
+      END IF;
+      IF v_kind = 'skipped' THEN
+        v_completion := NULL;
+        v_replays := NULL;
+      ELSIF v_replays IS NOT NULL THEN
+        v_replays := LEAST(v_replays, COALESCE(v_watch, 0) / 1000, 100);
+      END IF;
+    ELSE
+      -- Watch metrics are meaningless on non-video kinds: strip
+      -- them so they can never be stored or inflate anything.
+      v_watch := NULL;
+      v_completion := NULL;
+      v_replays := NULL;
+    END IF;
+
     IF v_kind = 'rendered' THEN
       -- Denominator integrity: at most one rendered per post+surface
       -- per hour, however many client_event_ids are fabricated.
@@ -768,12 +1009,15 @@ BEGIN
           AND i.created_at > now() - interval '1 hour') THEN CONTINUE; END IF;
     ELSIF v_kind = 'watched' THEN
       -- Video watched (D12): prior rendered same surface + meaningful
-      -- watch (>=3s or >=25% completion); one per post+surface/hour.
+      -- watch (>=3s clamped, or >=25% completion with >=2s
+      -- clamped watch); one per post+surface/hour.
       IF NOT EXISTS (SELECT 1 FROM public.post_impressions i
         WHERE i.user_id = v_user AND i.post_id = v_post
           AND i.kind = 'rendered' AND i.surface = v_surface
           AND i.created_at > now() - interval '7 days') THEN CONTINUE; END IF;
-      IF COALESCE(v_watch,0) < 3000 AND COALESCE(v_completion,0) < 25 THEN CONTINUE; END IF;
+      IF NOT (COALESCE(v_watch,0) >= 3000
+              OR (COALESCE(v_watch,0) >= 2000
+                  AND COALESCE(v_completion,0) >= 25)) THEN CONTINUE; END IF;
       IF EXISTS (SELECT 1 FROM public.post_impressions i
         WHERE i.user_id = v_user AND i.post_id = v_post
           AND i.kind = 'watched' AND i.surface = v_surface
@@ -784,7 +1028,7 @@ BEGIN
         WHERE i.user_id = v_user AND i.post_id = v_post
           AND i.kind = 'rendered' AND i.surface = v_surface
           AND i.created_at > now() - interval '7 days') THEN CONTINUE; END IF;
-      IF COALESCE(v_watch, v_dwell, 999999) >= 2000 THEN CONTINUE; END IF;
+      IF v_watch IS NULL OR v_watch >= 2000 THEN CONTINUE; END IF;
       IF EXISTS (SELECT 1 FROM public.post_impressions i
         WHERE i.user_id = v_user AND i.post_id = v_post
           AND i.kind = 'skipped' AND i.surface = v_surface
@@ -834,24 +1078,6 @@ BEGIN
         v_max_dwell := GREATEST(0,
           (extract(epoch FROM (now() - v_anchor)) * 1000)::int + 120000);
         v_dwell := LEAST(v_dwell, v_max_dwell, 3600000);
-      END IF;
-    END IF;
-
-    IF v_watch IS NOT NULL THEN
-      SELECT LEAST(
-        (SELECT min(d.first_delivered_at) FROM public.rec_candidate_deliveries d
-          WHERE d.user_id = v_user AND d.post_id = v_post),
-        (SELECT min(i.created_at) FROM public.post_impressions i
-          WHERE i.user_id = v_user AND i.post_id = v_post AND i.kind = 'rendered'
-            AND i.created_at > now() - interval '7 days')
-      ) INTO v_anchor;
-      IF v_anchor IS NOT NULL THEN
-        v_watch := LEAST(v_watch, GREATEST(0,
-          (extract(epoch FROM (now() - v_anchor)) * 1000)::int + 120000), 3600000);
-      END IF;
-      -- Replays bounded by plausible watch time.
-      IF v_replays IS NOT NULL THEN
-        v_replays := LEAST(v_replays, v_watch / 1000 + 1, 100);
       END IF;
     END IF;
 

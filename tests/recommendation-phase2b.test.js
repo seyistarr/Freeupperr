@@ -212,7 +212,10 @@ async function seedPeople(db) {
       ('${viewer}','${friend}','active'),
       ('${friend}','${viewer}','active');`);
 }
+const enableShadowProfiles = db => db.exec(
+  `UPDATE public.rec_shadow_profiles SET enabled=true`);
 const shadowIds = async (db, surface, tab, source, variant='candidate', limit=100) => {
+  await enableShadowProfiles(db); // fixture-only explicit enablement
   await db.exec(`SET ROLE service_role`);
   const { rows } = await db.query(
     `SELECT post_id FROM public.rec_post_candidates_v2($1,$2,$3,$4,$5,$6)`,
@@ -237,6 +240,14 @@ test('flags disabled, candidate config modular, baseline reproduces 2a set', asy
   const surfaces = await db.query(
     `SELECT count(*)::int c FROM public.rec_surface_profiles WHERE enabled`);
   assert.equal(surfaces.rows[0].c, 0);
+  // per-profile enabled enforced in execution path: global flag is
+  // fixture-on, profiles disabled -> execution raises, no fallback
+  await db.exec(`SET ROLE service_role`);
+  await assert.rejects(db.query(
+    `SELECT post_id FROM public.rec_post_candidates_v2($1,'home','',100,'composer','baseline')`,
+    [viewer]), /phase2b_shadow_profile_disabled/);
+  await db.exec(`RESET ROLE`);
+  await enableShadowProfiles(db);
   // candidate-set equivalence: v2 baseline == 2a core set (home)
   await db.exec(`SET ROLE service_role`);
   const v2 = (await db.query(
@@ -396,8 +407,9 @@ test('video instrumentation: delivery-validated watched/skipped, strength upgrad
       ('${post(61)}','${authorNg}','vid','music','studio'),
       ('${post(62)}','${authorNg}','vid2','music','studio'),
       ('${post(63)}','${authorNg}','undelivered','music','studio');
-    INSERT INTO public.rec_candidate_deliveries(user_id,post_id) VALUES
-      ('${viewer}','${post(61)}'),('${viewer}','${post(62)}');`);
+    INSERT INTO public.rec_candidate_deliveries(user_id,post_id,first_delivered_at) VALUES
+      ('${viewer}','${post(61)}',now()-interval '15 seconds'),
+      ('${viewer}','${post(62)}',now()-interval '15 seconds');`);
   await asViewer(db);
   const ev = (id, kind, extra={}) => ({
     post_id: id, surface: 'video_foryou', kind,
@@ -450,6 +462,7 @@ test('chips flag off, snapshot pagination consistent, fairness metrics, campus t
     `SELECT public.set_my_post_topics($1,ARRAY['football','music']) AS r`, [post(71)]);
   assert.equal(saved.rows[0].r.saved, 2, 'aliases canonicalized, max-3');
   // snapshot pagination: pages disjoint, union = snapshot, TTL set
+  await enableShadowProfiles(db);
   await db.exec(`SET ROLE service_role`);
   const snap = (await db.query(
     `SELECT public.rec_shadow_snapshot($1,'home','',100,'composer','candidate') AS id`,
@@ -536,6 +549,7 @@ test('H1 source-aware ranking: session_modal/active never home pool', async () =
       loc_source='active', loc_active_country=NULL WHERE post_id='${post(83)}';
     INSERT INTO public.user_sessions(user_id,country,country_code,last_seen_at)
       VALUES ('${viewer}','Nigeria','NG',now());`);
+  await enableShadowProfiles(db);
   await db.exec(`SET ROLE service_role`);
   const { rows } = await db.query(
     `SELECT post_id, pool FROM public.rec_post_candidates_v2($1,'home','',100,'composer','candidate')`,
@@ -557,6 +571,29 @@ test('H1 source-aware ranking: session_modal/active never home pool', async () =
      WHERE post_id=$2`, [viewer, post(84)]);
   await db.exec(`RESET ROLE`);
   assert.equal(r2.rows[0].pool, 'home');
+  // Legacy 2a shadow path is source-gated too (H1 throughout
+  // ranking): stranger modal/active posts never home pool there,
+  // stranger home-source post does.
+  await db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,tags) VALUES
+      ('${post(85)}','${stranger}','legacy modal','daily',ARRAY[]::text[]),
+      ('${post(86)}','${stranger}','legacy active','daily',ARRAY[]::text[]),
+      ('${post(87)}','${stranger}','legacy home','daily',ARRAY[]::text[]);
+    UPDATE public.post_location_snapshots SET loc_country='NG',
+      loc_source='session_modal', loc_active_country=NULL WHERE post_id='${post(85)}';
+    UPDATE public.post_location_snapshots SET loc_country='NG',
+      loc_source='active', loc_active_country=NULL WHERE post_id='${post(86)}';
+    UPDATE public.post_location_snapshots SET loc_country='NG',
+      loc_source='home', loc_active_country=NULL WHERE post_id='${post(87)}';`);
+  await db.exec(`SET ROLE service_role`);
+  const legacy = await db.query(
+    `SELECT post_id, pool FROM public.rec_post_candidates($1,'home','',100,'composer')`,
+    [viewer]);
+  await db.exec(`RESET ROLE`);
+  const lpool = Object.fromEntries(legacy.rows.map(r => [r.post_id, r.pool]));
+  assert.notEqual(lpool[post(85)], 'home', 'legacy session_modal never home');
+  assert.notEqual(lpool[post(86)], 'home', 'legacy active never home');
+  assert.equal(lpool[post(87)], 'home', 'legacy home source eligible');
 });
 
 test('H2/H3/country/flags: private topics, video fail-closed, fabricated watch, opened semantics', async () => {
@@ -595,18 +632,44 @@ test('H2/H3/country/flags: private topics, video fail-closed, fabricated watch, 
       ev(post(92),'watched',{watch_ms:9000,completion_pct:90}),
       ev(post(92),'skipped',{watch_ms:100})])]);
   assert.equal(out.rows[0].r.accepted, 1, 'only rendered; watched/skipped fail closed');
-  // enable: fabricated watch clamped to anchor slack, completion<=100
+  // enable: instant fabricated max is bounded by anchor elapsed
+  // (~0 + 1s slack) and cannot pass watched / upgrade seen
   await db.exec(`UPDATE public.rec_config SET value='true'::jsonb
     WHERE key='phase2b_video_signals_enabled'`);
+  out = await db.query(`SELECT public.record_impressions($1::jsonb) AS r`,
+    [JSON.stringify([ev(post(92),'watched',
+      {watch_ms:3600000,completion_pct:1000,replay_count:100})])]);
+  assert.equal(out.rows[0].r.accepted, 0, 'instant-max fabricated watched rejected');
+  let seen92 = await db.query(`SELECT count(*)::int c FROM public.user_seen_posts
+    WHERE user_id=$1 AND post_id=$2 AND seen_strength='watched'`, [viewer, post(92)]);
+  assert.equal(seen92.rows[0].c, 0, 'no seen upgrade from fabrication');
+  // completion-only (no watch) cannot pass watched either
+  out = await db.query(`SELECT public.record_impressions($1::jsonb) AS r`,
+    [JSON.stringify([ev(post(92),'watched',{completion_pct:100})])]);
+  assert.equal(out.rows[0].r.accepted, 0, 'completion-only rejected');
+  // watched on a non-video surface rejected even when delivered
+  out = await db.query(`SELECT public.record_impressions($1::jsonb) AS r`,
+    [JSON.stringify([{ post_id: post(92), surface: 'home', kind: 'watched',
+      client_event_id: crypto.randomUUID(), watch_ms: 9000, completion_pct: 90 }])]);
+  assert.equal(out.rows[0].r.accepted, 0, 'non-video watched rejected');
+  // with plausible elapsed anchor, fabricated values clamp to bound
+  await db.exec(`
+    UPDATE public.rec_candidate_deliveries
+      SET first_delivered_at = now() - interval '15 seconds'
+      WHERE user_id='${viewer}' AND post_id='${post(92)}';
+    UPDATE public.post_impressions
+      SET created_at = now() - interval '15 seconds'
+      WHERE user_id='${viewer}' AND post_id='${post(92)}' AND kind='rendered';`);
   out = await db.query(`SELECT public.record_impressions($1::jsonb) AS r`,
     [JSON.stringify([ev(post(92),'watched',
       {watch_ms:3600000,completion_pct:1000,replay_count:100})])]);
   assert.equal(out.rows[0].r.accepted, 1);
   const imp = await db.query(`SELECT watch_ms, completion_pct, replay_count
     FROM public.post_impressions WHERE post_id=$1 AND kind='watched'`, [post(92)]);
-  assert.ok(imp.rows[0].watch_ms <= 121000, `watch clamped ${imp.rows[0].watch_ms}`);
+  assert.ok(imp.rows[0].watch_ms <= 17000, `watch anchor-clamped ${imp.rows[0].watch_ms}`);
   assert.equal(imp.rows[0].completion_pct, 100);
-  assert.ok(imp.rows[0].replay_count <= imp.rows[0].watch_ms/1000 + 1);
+  assert.ok(imp.rows[0].replay_count <= imp.rows[0].watch_ms/1000,
+    'replays bounded by clamped watch');
   // opened preserves Phase 1 preview semantics (no watched upgrade)
   await db.exec(`INSERT INTO public.posts(id,user_id,title,content) VALUES
     ('${post(93)}','${authorNg}','open me','hello')`);
