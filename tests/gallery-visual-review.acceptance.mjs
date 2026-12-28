@@ -26,7 +26,7 @@ const server=createServer(async(req,res)=>{try{
   let feed=latest?mainFile('foryou.js'):await readFile('foryou.js','utf8');
   if(latest)feed=feed.replace('    function loadInitialFeed()', '    window.LatestMainCard=buildPostHTML;\n    function loadInitialFeed()');
   let body=strip(html).replace('</head>','<script src="/tailwind.js"></script></head>');
-  body=body.replace('</body>',`<script src="/js/freeupper-time.js"></script><script>${notesBootstrap}</script><script type="module">${inline}</script><script src="/inline-video.js"></script><script src="/post-card.js"></script><script>${feed}</script></body>`);
+  body=body.replace('</body>',`<script src="/js/freeupper-time.js"></script><script>${notesBootstrap}</script><script type="module">${inline}</script><script src="/inline-video.js"></script><script src="/post-media.js"></script><script src="/post-card.js"></script><script>${feed}</script></body>`);
   res.setHeader('Content-Type','text/html');res.end(body);return;
  }
  if(path==='/video.html'||path==='/gallery-viewer.html'){
