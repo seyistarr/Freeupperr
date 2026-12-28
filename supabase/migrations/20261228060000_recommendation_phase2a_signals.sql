@@ -12,8 +12,10 @@
 --     strength has a permanent 0.4 floor in effective strength.
 --   * Location snapshots: home/active/IP-derived/listing stay distinct.
 --     profile_setup gains home_city/home_source; posts gain a
---     server-stamped location snapshot (home primary, active-country
---     secondary, never client-claimed, never returned to clients).
+--     server-stamped location snapshot in an RPC-only side table
+--     (home primary, active-country secondary, never client-claimed;
+--     posts has table-level client grants + select('*') clients, so
+--     snapshot columns on posts would be PostgREST-readable).
 --     Legacy home backfill only from modal session evidence (D16
 --     default, flagged for Mia's review).
 --   * post_topics from tags/hashtags (aliases, 0.9) + keyword taxonomy
@@ -195,18 +197,54 @@ WHERE canonical_key IS NOT NULL
 GROUP BY user_id, canonical_key
 ON CONFLICT (user_id, interest_key) DO NOTHING;
 
--- In-transaction verification: every nonempty profile keeps at least
--- one normalized or quarantined row; abort the migration otherwise.
+-- In-transaction verification (strengthened after review): EVERY raw
+-- entry must reconcile — canonical row exists with signup/behaviour
+-- strength at least the raw expected max and alias provenance kept,
+-- unknown keys quarantined. Any partial loss/mismatch aborts.
 DO $$
-DECLARE v_missing int;
+DECLARE v_bad int;
 BEGIN
-  SELECT count(*) INTO v_missing
-  FROM public.profiles p
-  WHERE p.interests IS NOT NULL AND p.interests <> '{}'::jsonb
-    AND NOT EXISTS (SELECT 1 FROM public.user_interests ui WHERE ui.user_id = p.id)
-    AND NOT EXISTS (SELECT 1 FROM public.interest_quarantine q WHERE q.user_id = p.id);
-  IF v_missing > 0 THEN
-    RAISE EXCEPTION 'interest backfill verification failed: % profiles lost', v_missing;
+  WITH raw AS (
+    SELECT p.id AS user_id, e.key AS raw_key,
+      public.rec_canonical_interest(e.key) AS canonical_key,
+      CASE
+        WHEN jsonb_typeof(e.value) = 'number' THEN LEAST(GREATEST((e.value)::numeric, 0), 1)
+        WHEN jsonb_typeof(e.value) = 'boolean' THEN CASE WHEN (e.value)::boolean THEN 1 ELSE 0 END
+        WHEN jsonb_typeof(e.value) = 'object' THEN
+          LEAST(GREATEST(COALESCE((e.value->>'strength')::numeric,
+                                 (e.value->>'weight')::numeric,
+                                 (e.value->>'score')::numeric, 1), 0), 1)
+        ELSE 1 END AS strength,
+      CASE WHEN jsonb_typeof(e.value) = 'object'
+                AND jsonb_typeof(e.value->'sources') = 'array'
+           THEN ARRAY(SELECT jsonb_array_elements_text(e.value->'sources'))
+           ELSE ARRAY['legacy'] END AS sources
+    FROM public.profiles p, jsonb_each(COALESCE(p.interests, '{}'::jsonb)) e
+  ),
+  expected AS (
+    SELECT user_id, canonical_key,
+      COALESCE(max(strength) FILTER (WHERE sources && ARRAY['onboarding','legacy','signup']),0) AS exp_signup,
+      COALESCE(max(strength) FILTER (WHERE sources && ARRAY['behavior','behaviour']),0) AS exp_behaviour,
+      ARRAY(SELECT DISTINCT 'legacy_alias:' || raw_key FROM raw r2
+            WHERE r2.user_id=raw.user_id AND r2.canonical_key=raw.canonical_key
+              AND r2.raw_key <> r2.canonical_key) AS exp_provenance
+    FROM raw WHERE canonical_key IS NOT NULL
+    GROUP BY user_id, canonical_key
+  )
+  SELECT
+    (SELECT count(*) FROM expected e
+     LEFT JOIN public.user_interests ui
+       ON ui.user_id=e.user_id AND ui.interest_key=e.canonical_key
+     WHERE ui.user_id IS NULL
+        OR ui.signup_strength < e.exp_signup
+        OR ui.behaviour_strength < e.exp_behaviour
+        OR NOT (ui.provenance @> e.exp_provenance))
+    + (SELECT count(*) FROM raw r WHERE r.canonical_key IS NULL
+       AND NOT EXISTS (SELECT 1 FROM public.interest_quarantine q
+                       WHERE q.user_id=r.user_id AND q.raw_key=r.raw_key))
+  INTO v_bad;
+  IF v_bad > 0 THEN
+    RAISE EXCEPTION 'interest backfill verification failed: % mismatches', v_bad;
   END IF;
 END $$;
 
@@ -266,99 +304,79 @@ CREATE TABLE IF NOT EXISTS public.campus_members (
   PRIMARY KEY (user_id, campus_id)
 );
 
--- Post location snapshot: server-stamped, never client-claimed, never
--- returned. Primary = author home; secondary = active country only
--- (country-tier eligibility at 0.7x in scoring, D11 default).
-ALTER TABLE public.posts
-  ADD COLUMN IF NOT EXISTS loc_country text,
-  ADD COLUMN IF NOT EXISTS loc_region text,
-  ADD COLUMN IF NOT EXISTS loc_city text,
-  ADD COLUMN IF NOT EXISTS loc_active_country text,
-  ADD COLUMN IF NOT EXISTS loc_source text
-    CHECK (loc_source IS NULL OR loc_source IN ('home','active','display','none')),
-  ADD COLUMN IF NOT EXISTS campus_id uuid REFERENCES public.campuses(id),
-  ADD COLUMN IF NOT EXISTS distribution_level int NOT NULL DEFAULT 2
-    CHECK (distribution_level BETWEEN 0 AND 3),
-  ADD COLUMN IF NOT EXISTS breakout_score numeric NOT NULL DEFAULT 0;
-CREATE INDEX IF NOT EXISTS posts_loc_country_idx
-  ON public.posts(loc_country, created_at DESC) WHERE loc_country IS NOT NULL;
+-- Post location snapshot: RPC-only side table, NEVER columns on
+-- posts. Production posts carries table-level SELECT/INSERT/UPDATE/
+-- DELETE for anon+authenticated and shipped clients select('*'), so
+-- snapshot columns there would be readable via PostgREST
+-- (?select=loc_city) regardless of frontend. Side table has RLS on,
+-- zero client grants; only SECURITY DEFINER core/stamp touch it.
+CREATE TABLE IF NOT EXISTS public.post_location_snapshots (
+  post_id uuid PRIMARY KEY REFERENCES public.posts(id) ON DELETE CASCADE,
+  loc_country text,
+  loc_region text,
+  loc_city text,
+  loc_active_country text,
+  loc_source text CHECK (loc_source IS NULL OR loc_source IN ('home','active','display','none')),
+  campus_id uuid REFERENCES public.campuses(id),
+  distribution_level int NOT NULL DEFAULT 2 CHECK (distribution_level BETWEEN 0 AND 3),
+  breakout_score numeric NOT NULL DEFAULT 0,
+  stamped_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS post_loc_snap_country_idx
+  ON public.post_location_snapshots(loc_country, post_id) WHERE loc_country IS NOT NULL;
 CREATE INDEX IF NOT EXISTS posts_source_state_created_idx
   ON public.posts(source, publishing_state, created_at DESC);
 
--- Legacy post snapshot backfill: author home, else display country,
--- else 'none' (interest/following/global pools only). Unlocated posts
--- default distribution_level 3 (global); located level 2 (country).
--- Location is ranking preference, never an eligibility wall.
-UPDATE public.posts p
-SET loc_country = COALESCE(ps.home_country_code, pr.profile_country_code),
-    loc_region = CASE WHEN ps.home_country_code IS NOT NULL THEN ps.home_region
-                      ELSE pr.profile_region END,
-    loc_city = ps.home_city,
-    loc_source = CASE WHEN ps.home_country_code IS NOT NULL THEN 'home'
-                      WHEN pr.profile_country_code IS NOT NULL THEN 'display'
-                      ELSE 'none' END,
-    distribution_level = CASE WHEN COALESCE(ps.home_country_code, pr.profile_country_code) IS NULL
-                              THEN 3 ELSE 2 END
-FROM public.profiles pr
+-- Legacy snapshot backfill: author home, else display country, else
+-- 'none'. Unlocated distribution 3 (global); located 2 (country).
+INSERT INTO public.post_location_snapshots
+  (post_id, loc_country, loc_region, loc_city, loc_source, distribution_level)
+SELECT p.id,
+  COALESCE(ps.home_country_code, pr.profile_country_code),
+  CASE WHEN ps.home_country_code IS NOT NULL THEN ps.home_region ELSE pr.profile_region END,
+  ps.home_city,
+  CASE WHEN ps.home_country_code IS NOT NULL THEN 'home'
+       WHEN pr.profile_country_code IS NOT NULL THEN 'display' ELSE 'none' END,
+  CASE WHEN COALESCE(ps.home_country_code, pr.profile_country_code) IS NULL THEN 3 ELSE 2 END
+FROM public.posts p
+JOIN public.profiles pr ON pr.id = p.user_id
 LEFT JOIN public.profile_setup ps ON ps.user_id = pr.id
-WHERE pr.id = p.user_id AND p.loc_source IS NULL;
+ON CONFLICT (post_id) DO NOTHING;
 
--- Stamp + guard: client roles cannot set location snapshot fields;
--- on insert the server stamps from home/active/display. Active
--- country = latest coded session country (derived at the edge in D3;
--- raw IP is never stored or read here).
+-- Stamp on insert (AFTER, so FK target exists): server derives from
+-- home/active/display; client values impossible (no columns/grants).
 CREATE OR REPLACE FUNCTION public.stamp_post_location()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-DECLARE
-  v_home record;
-  v_display record;
-  v_active text;
-  v_role text := COALESCE(
-  NULLIF(current_setting('request.jwt.claims', true), '')::jsonb->>'role',
-  session_user);
+DECLARE v_home record; v_display record; v_active text;
 BEGIN
-  -- SECURITY DEFINER masks current_user; the JWT claim role is the
-  -- client role PostgREST authenticated as.
-  IF TG_OP = 'UPDATE' AND v_role IN ('anon','authenticated') THEN
-    IF NEW.loc_country IS DISTINCT FROM OLD.loc_country
-       OR NEW.loc_region IS DISTINCT FROM OLD.loc_region
-       OR NEW.loc_city IS DISTINCT FROM OLD.loc_city
-       OR NEW.loc_active_country IS DISTINCT FROM OLD.loc_active_country
-       OR NEW.loc_source IS DISTINCT FROM OLD.loc_source
-       OR NEW.campus_id IS DISTINCT FROM OLD.campus_id
-       OR NEW.distribution_level IS DISTINCT FROM OLD.distribution_level
-       OR NEW.breakout_score IS DISTINCT FROM OLD.breakout_score THEN
-      RAISE EXCEPTION 'post_location_read_only';
-    END IF;
-    RETURN NEW;
-  END IF;
-  IF TG_OP = 'INSERT' THEN
-    SELECT home_country_code, home_region, home_city INTO v_home
-    FROM public.profile_setup WHERE user_id = NEW.user_id;
-    SELECT profile_country_code, profile_region INTO v_display
-    FROM public.profiles WHERE id = NEW.user_id;
-    SELECT country_code INTO v_active
-    FROM public.user_sessions
-    WHERE user_id = NEW.user_id AND country_code IS NOT NULL
-    ORDER BY last_seen_at DESC NULLS LAST LIMIT 1;
-    NEW.loc_country := COALESCE(v_home.home_country_code, v_display.profile_country_code);
-    NEW.loc_region := CASE WHEN v_home.home_country_code IS NOT NULL
-                           THEN v_home.home_region ELSE v_display.profile_region END;
-    NEW.loc_city := v_home.home_city;
-    NEW.loc_active_country := v_active;
-    NEW.loc_source := CASE WHEN v_home.home_country_code IS NOT NULL THEN 'home'
-                           WHEN v_display.profile_country_code IS NOT NULL THEN 'display'
-                           ELSE 'none' END;
-    NEW.campus_id := (SELECT campus_id FROM public.campus_members
-                      WHERE user_id = NEW.user_id ORDER BY joined_at LIMIT 1);
-    NEW.distribution_level := CASE WHEN NEW.loc_country IS NULL THEN 3 ELSE 2 END;
-    NEW.breakout_score := 0;
-  END IF;
+  SELECT home_country_code, home_region, home_city INTO v_home
+  FROM public.profile_setup WHERE user_id = NEW.user_id;
+  SELECT profile_country_code, profile_region INTO v_display
+  FROM public.profiles WHERE id = NEW.user_id;
+  SELECT country_code INTO v_active FROM public.user_sessions
+  WHERE user_id = NEW.user_id AND country_code IS NOT NULL
+  ORDER BY last_seen_at DESC NULLS LAST LIMIT 1;
+  INSERT INTO public.post_location_snapshots
+    (post_id, loc_country, loc_region, loc_city, loc_active_country,
+     loc_source, campus_id, distribution_level, breakout_score)
+  VALUES (NEW.id,
+    COALESCE(v_home.home_country_code, v_display.profile_country_code),
+    CASE WHEN v_home.home_country_code IS NOT NULL THEN v_home.home_region
+         ELSE v_display.profile_region END,
+    v_home.home_city, v_active,
+    CASE WHEN v_home.home_country_code IS NOT NULL THEN 'home'
+         WHEN v_display.profile_country_code IS NOT NULL THEN 'display'
+         ELSE 'none' END,
+    (SELECT campus_id FROM public.campus_members
+     WHERE user_id = NEW.user_id ORDER BY joined_at LIMIT 1),
+    CASE WHEN COALESCE(v_home.home_country_code, v_display.profile_country_code) IS NULL
+         THEN 3 ELSE 2 END, 0)
+  ON CONFLICT (post_id) DO NOTHING;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS posts_stamp_location ON public.posts;
 CREATE TRIGGER posts_stamp_location
-  BEFORE INSERT OR UPDATE ON public.posts
+  AFTER INSERT ON public.posts
   FOR EACH ROW EXECUTE FUNCTION public.stamp_post_location();
 REVOKE ALL ON FUNCTION public.stamp_post_location() FROM PUBLIC, anon, authenticated;
 
@@ -858,6 +876,16 @@ CREATE TABLE IF NOT EXISTS public.rec_shadow_runs (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Behaviour-delta daily ledger: server-enforced anti-inflation bound.
+CREATE TABLE IF NOT EXISTS public.interest_delta_log (
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  interest_key text NOT NULL REFERENCES public.interest_catalog(key),
+  day date NOT NULL DEFAULT CURRENT_DATE,
+  positive_total numeric NOT NULL DEFAULT 0,
+  calls int NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, interest_key, day)
+);
+
 INSERT INTO public.rec_config(key, value) VALUES
   ('phase2a_shadow_enabled', 'true'::jsonb),
   ('phase2_ranking_enabled', 'false'::jsonb)
@@ -877,6 +905,8 @@ ALTER TABLE public.rec_topic_keywords ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rec_surface_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.feed_snapshots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rec_shadow_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.post_location_snapshots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.interest_delta_log ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.interest_catalog FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON public.interest_aliases FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON public.user_interests FROM PUBLIC, anon, authenticated;
@@ -889,6 +919,8 @@ REVOKE ALL ON public.rec_topic_keywords FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON public.rec_surface_profiles FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON public.feed_snapshots FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON public.rec_shadow_runs FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.post_location_snapshots FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.interest_delta_log FROM PUBLIC, anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- Interest writers: per-row merge, never wholesale replace. The JSONB
@@ -901,7 +933,7 @@ RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
   SET interests = COALESCE((
     SELECT jsonb_object_agg(ui.interest_key, jsonb_build_object(
       'sources', to_jsonb(ui.sources),
-      'strength', LEAST(1, 0.4 * ui.signup_strength + ui.behaviour_strength)))
+      'strength', LEAST(1, GREATEST(CASE WHEN ui.signup_strength > 0 THEN 0.4 ELSE 0 END, ui.behaviour_strength))))
     FROM public.user_interests ui
     WHERE ui.user_id = p_user AND ui.dismissed_at IS NULL
   ), '{}'::jsonb)
@@ -910,7 +942,8 @@ $$;
 REVOKE ALL ON FUNCTION public.rec_sync_interests_cache(uuid) FROM PUBLIC, anon, authenticated;
 
 -- Signup/settings selection: merge-never-replace. Selecting a key sets
--- signup_strength (permanent 0.4 floor in effective strength); keys not
+-- signup_strength (genuine permanent 0.4 floor: effective =
+-- max(0.4 if signup-selected, behaviour_strength)); keys not
 -- mentioned are untouched, so skip/re-onboarding can never wipe
 -- learned interests. Unknown keys quarantine.
 CREATE OR REPLACE FUNCTION public.set_my_interests(p_keys text[])
@@ -923,7 +956,7 @@ DECLARE
   v_quarantined int := 0;
 BEGIN
   IF v_user IS NULL THEN RAISE EXCEPTION 'not_signed_in'; END IF;
-  IF p_keys IS NULL OR array_length(p_keys, 1) > 64 THEN
+  IF p_keys IS NULL OR cardinality(p_keys) > 64 THEN
     RAISE EXCEPTION 'invalid_keys';
   END IF;
   FOREACH v_key IN ARRAY p_keys LOOP
@@ -949,37 +982,50 @@ BEGIN
   RETURN jsonb_build_object('saved', v_saved, 'quarantined', v_quarantined);
 END $$;
 
--- Behaviour learning delta (server-side aggregates in 2b call this;
--- client-callable now so the existing behaviour writer can migrate
--- without a wholesale object). Delta clamped, daily abuse bounded by
--- the +-0.25 clamp per call and dismissed topics stay dismissed.
+-- Behaviour learning delta: SERVER-CONTROLLED ONLY (service_role).
+-- Authenticated clients cannot call this; behaviour_strength is never
+-- client-settable. Per-call clamp +-0.25 AND server-enforced daily
+-- positive bound 0.25 per (user, interest) via interest_delta_log.
 CREATE OR REPLACE FUNCTION public.apply_interest_delta(
-  p_key text, p_delta numeric)
+  p_user uuid, p_key text, p_delta numeric)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
-  v_user uuid := auth.uid();
   v_canonical text := public.rec_canonical_interest(p_key);
+  v_want numeric := LEAST(0.25, GREATEST(-0.25, COALESCE(p_delta, 0)));
+  v_used numeric := 0;
+  v_apply numeric;
 BEGIN
-  IF v_user IS NULL THEN RAISE EXCEPTION 'not_signed_in'; END IF;
+  IF p_user IS NULL THEN RAISE EXCEPTION 'user_required'; END IF;
   IF v_canonical IS NULL THEN
     INSERT INTO public.interest_quarantine (user_id, raw_key, raw_value)
-    VALUES (v_user, lower(trim(p_key)), jsonb_build_object('delta', p_delta))
+    VALUES (p_user, lower(trim(p_key)), jsonb_build_object('delta', p_delta))
     ON CONFLICT (user_id, raw_key) DO NOTHING;
     RETURN jsonb_build_object('status', 'quarantined');
   END IF;
+  INSERT INTO public.interest_delta_log (user_id, interest_key)
+  VALUES (p_user, v_canonical)
+  ON CONFLICT (user_id, interest_key, day) DO NOTHING;
+  SELECT positive_total INTO v_used FROM public.interest_delta_log
+  WHERE user_id = p_user AND interest_key = v_canonical AND day = CURRENT_DATE
+  FOR UPDATE;
+  v_apply := CASE WHEN v_want > 0
+                  THEN LEAST(v_want, GREATEST(0, 0.25 - v_used))
+                  ELSE v_want END;
+  UPDATE public.interest_delta_log
+  SET positive_total = positive_total + GREATEST(v_apply, 0), calls = calls + 1
+  WHERE user_id = p_user AND interest_key = v_canonical AND day = CURRENT_DATE;
   INSERT INTO public.user_interests
     (user_id, interest_key, behaviour_strength, sources)
-  VALUES (v_user, v_canonical,
-          LEAST(1, GREATEST(0, COALESCE(p_delta, 0))), ARRAY['behavior'])
+  VALUES (p_user, v_canonical, LEAST(1, GREATEST(0, v_apply)), ARRAY['behavior'])
   ON CONFLICT (user_id, interest_key) DO UPDATE SET
     behaviour_strength = LEAST(1, GREATEST(0,
-      public.user_interests.behaviour_strength
-      + LEAST(0.25, GREATEST(-0.25, COALESCE(p_delta, 0))))),
+      public.user_interests.behaviour_strength + v_apply)),
     sources = ARRAY(SELECT DISTINCT unnest(public.user_interests.sources || ARRAY['behavior'])),
     last_signal_at = now()
   WHERE public.user_interests.dismissed_at IS NULL;
-  PERFORM public.rec_sync_interests_cache(v_user);
-  RETURN jsonb_build_object('status', 'applied', 'interest_key', v_canonical);
+  PERFORM public.rec_sync_interests_cache(p_user);
+  RETURN jsonb_build_object('status', 'applied', 'interest_key', v_canonical,
+                            'applied_delta', v_apply);
 END $$;
 
 -- D10 owner-only RPCs rewired onto normalized rows. Signatures and
@@ -993,7 +1039,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT COALESCE((
            SELECT jsonb_object_agg(ui.interest_key, jsonb_build_object(
              'sources', to_jsonb(ui.sources),
-             'strength', LEAST(1, 0.4 * ui.signup_strength + ui.behaviour_strength)))
+             'strength', LEAST(1, GREATEST(CASE WHEN ui.signup_strength > 0 THEN 0.4 ELSE 0 END, ui.behaviour_strength))))
            FROM public.user_interests ui
            WHERE ui.user_id = auth.uid() AND ui.dismissed_at IS NULL
          ), '{}'::jsonb),
@@ -1030,21 +1076,25 @@ BEGIN
       WHEN jsonb_typeof(v_entry.value) = 'object'
         THEN LEAST(GREATEST(COALESCE((v_entry.value->>'strength')::numeric, 0.5), 0), 1)
       ELSE 0.5 END;
+    -- Behaviour server-controlled: strip client behavior sources.
     v_sources := CASE WHEN jsonb_typeof(v_entry.value) = 'object'
                            AND jsonb_typeof(v_entry.value->'sources') = 'array'
-                      THEN ARRAY(SELECT jsonb_array_elements_text(v_entry.value->'sources'))
+                      THEN ARRAY(SELECT x FROM jsonb_array_elements_text(v_entry.value->'sources') x
+                                 WHERE x NOT IN ('behavior','behaviour'))
                       ELSE ARRAY['legacy'] END;
+    IF cardinality(v_sources) = 0 THEN v_sources := ARRAY['legacy']; END IF;
+    v_strength := LEAST(v_strength, 0.5); -- client signup cap
     INSERT INTO public.user_interests
       (user_id, interest_key, signup_strength, behaviour_strength, sources, provenance)
     VALUES (v_user, v_canonical,
       CASE WHEN v_sources && ARRAY['onboarding','legacy','signup'] THEN v_strength ELSE 0 END,
-      CASE WHEN v_sources && ARRAY['behavior','behaviour'] THEN v_strength ELSE 0 END,
+      0,
       v_sources,
       CASE WHEN v_entry.key <> v_canonical
            THEN ARRAY['legacy_alias:' || v_entry.key] ELSE '{}' END)
     ON CONFLICT (user_id, interest_key) DO UPDATE SET
       signup_strength = GREATEST(public.user_interests.signup_strength, EXCLUDED.signup_strength),
-      behaviour_strength = GREATEST(public.user_interests.behaviour_strength, EXCLUDED.behaviour_strength),
+      dismissed_at = NULL,
       sources = ARRAY(SELECT DISTINCT unnest(public.user_interests.sources || EXCLUDED.sources)),
       provenance = ARRAY(SELECT DISTINCT unnest(public.user_interests.provenance || EXCLUDED.provenance)),
       last_signal_at = now();
@@ -1057,9 +1107,9 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION public.set_my_interests(text[]) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.apply_interest_delta(text, numeric) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.apply_interest_delta(uuid, text, numeric) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.set_my_interests(text[]) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.apply_interest_delta(text, numeric) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.apply_interest_delta(uuid, text, numeric) TO service_role;
 -- get/save_my_interests grants from D10 persist across CREATE OR REPLACE.
 
 -- ---------------------------------------------------------------------
@@ -1125,7 +1175,7 @@ BEGIN
   RETURN QUERY
   WITH viewer_interests AS (
     SELECT interest_key,
-           LEAST(1, 0.4 * signup_strength + behaviour_strength) AS eff
+           LEAST(1, GREATEST(CASE WHEN signup_strength > 0 THEN 0.4 ELSE 0 END, behaviour_strength)) AS eff
     FROM public.user_interests
     WHERE user_id = p_viewer AND dismissed_at IS NULL
   ),
@@ -1137,17 +1187,17 @@ BEGIN
     SELECT p.id AS cid, p.user_id AS author_id, p.created_at AS ccreated,
       (p.user_id = p_viewer) AS own,
       EXISTS (SELECT 1 FROM followed f WHERE f.following_id = p.user_id) AS is_followed,
-      (v_campus IS NOT NULL AND p.campus_id = v_campus) AS same_campus,
+      (v_campus IS NOT NULL AND pls.campus_id = v_campus) AS same_campus,
       CASE
-        WHEN v_home_city IS NOT NULL AND p.loc_city = v_home_city
-             AND p.loc_country = v_home_country THEN 0.9
-        WHEN v_home_region IS NOT NULL AND p.loc_region = v_home_region
-             AND p.loc_country = v_home_country THEN 0.65
-        WHEN v_home_country IS NOT NULL AND p.loc_country = v_home_country THEN 0.4
+        WHEN v_home_city IS NOT NULL AND pls.loc_city = v_home_city
+             AND pls.loc_country = v_home_country THEN 0.9
+        WHEN v_home_region IS NOT NULL AND pls.loc_region = v_home_region
+             AND pls.loc_country = v_home_country THEN 0.65
+        WHEN v_home_country IS NOT NULL AND pls.loc_country = v_home_country THEN 0.4
         ELSE 0 END AS home_tier,
       CASE
-        WHEN v_active_country IS NOT NULL AND p.loc_country = v_active_country THEN 0.4
-        WHEN v_active_country IS NOT NULL AND p.loc_active_country = v_active_country THEN 0.28
+        WHEN v_active_country IS NOT NULL AND pls.loc_country = v_active_country THEN 0.4
+        WHEN v_active_country IS NOT NULL AND pls.loc_active_country = v_active_country THEN 0.28
         ELSE 0 END AS active_tier,
       COALESCE((SELECT sum(vi.eff * pt.weight) FROM public.post_topics pt
                 JOIN viewer_interests vi ON vi.interest_key = pt.topic_key
@@ -1166,6 +1216,7 @@ BEGIN
     JOIN public.profiles author ON author.id = p.user_id
     LEFT JOIN public.user_seen_posts s
       ON s.user_id = p_viewer AND s.post_id = p.id
+    LEFT JOIN public.post_location_snapshots pls ON pls.post_id = p.id
     WHERE (p_source IS NULL OR p.source = p_source)
       AND p.publishing_state = 'published'
       AND p.is_deleted IS FALSE
@@ -1254,22 +1305,20 @@ END $$;
 REVOKE ALL ON FUNCTION public.rec_post_candidates(uuid, text, text, int, text)
   FROM PUBLIC, anon, authenticated;
 
--- Shadow wrapper: auth-scoped, logs divergence vs Phase 1 order
--- (unseen-first chronological), returns the shadow list to the caller
--- for inspection only. Nothing in the shipped client calls this;
--- v6/Phase 1 remain live until Mia approves 2b.
-CREATE OR REPLACE FUNCTION public.get_home_candidates_shadow(p_limit int DEFAULT 100)
+-- Shadow wrapper: SERVICE-ROLE ONLY (authenticated users must not
+-- execute it, generate shadow logs, or infer signals). Logs
+-- divergence vs Phase 1 order; v6/Phase 1 live until Mia approves 2b.
+CREATE OR REPLACE FUNCTION public.get_home_candidates_shadow(p_viewer_id uuid, p_limit int DEFAULT 100)
 RETURNS TABLE(post_id uuid, pool text, score numeric, created_at timestamptz)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-#variable_conflict use_column
 DECLARE
-  v_user uuid := auth.uid();
+  v_user uuid := p_viewer_id;
   v_enabled boolean := false;
   v_shadow uuid[];
   v_phase1 uuid[];
   v_overlap int;
 BEGIN
-  IF v_user IS NULL THEN RAISE EXCEPTION 'not_signed_in'; END IF;
+  IF v_user IS NULL THEN RAISE EXCEPTION 'user_required'; END IF;
   SELECT COALESCE((value)::boolean, false) INTO v_enabled
   FROM public.rec_config WHERE key = 'phase2a_shadow_enabled';
   IF NOT v_enabled THEN RAISE EXCEPTION 'shadow_disabled'; END IF;
@@ -1280,10 +1329,27 @@ BEGIN
   -- would record deliveries; shadow must not pollute authenticity).
   SELECT array_agg(id) INTO v_phase1 FROM (
     SELECT p.id FROM public.posts p
+    JOIN public.profiles author ON author.id = p.user_id
     LEFT JOIN public.user_seen_posts s
       ON s.user_id = v_user AND s.post_id = p.id
     WHERE p.source = 'composer' AND p.publishing_state = 'published'
       AND p.is_deleted IS FALSE AND p.is_hidden IS FALSE
+      AND author.suspended IS FALSE
+      AND COALESCE(author.hide_all_posts, false) = false
+      AND public.permanent_post_readable(p.id, p.user_id)
+      AND public.verification_post_readable(p.id, p.user_id)
+      AND (p.user_id = v_user
+        OR (p.visibility = 'public'
+              AND (author.is_private IS FALSE
+                   OR public.privacy_v2_approved_edge(v_user, p.user_id)))
+        OR (p.visibility = 'followers'
+              AND public.privacy_v2_approved_edge(v_user, p.user_id))
+        OR (p.visibility = 'friends'
+              AND public.privacy_v2_approved_edge(v_user, p.user_id)
+              AND public.privacy_v2_approved_edge(p.user_id, v_user)))
+      AND NOT EXISTS (SELECT 1 FROM public.user_hidden_posts h
+                      WHERE h.user_id = v_user AND h.post_id = p.id)
+      AND NOT public.rec_blocked_between(v_user, p.user_id)
       AND (p.user_id = v_user OR s.post_id IS NULL
            OR (s.engaged = false AND s.last_seen_at < now() - interval '90 days'))
     ORDER BY CASE WHEN s.post_id IS NULL OR p.user_id = v_user THEN 0 ELSE 1 END,
@@ -1306,7 +1372,7 @@ BEGIN
   SELECT c.post_id, c.pool, c.score, c.created_at
   FROM public.rec_post_candidates(v_user, 'home', '', p_limit, 'composer') c;
 END $$;
-REVOKE ALL ON FUNCTION public.get_home_candidates_shadow(int) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.get_home_candidates_shadow(int) TO authenticated;
+REVOKE ALL ON FUNCTION public.get_home_candidates_shadow(uuid, int) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_home_candidates_shadow(uuid, int) TO service_role;
 
 COMMIT;

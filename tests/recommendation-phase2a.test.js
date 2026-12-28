@@ -19,7 +19,7 @@ const blocked = '00000000-0000-4000-8000-000000000004';
 const post = n => `00000000-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`;
 const CATALOG = ['comedy','music','dance','movies_tv','gaming','esports','sports','politics','news_current_events','fashion_beauty','food_drink','food_culture','travel','lifestyle','relationships','family_parenting','health_fitness','education','science_technology','business_finance','careers_jobs','art_creativity','diy_crafts','automotive','pets_animals','religion_spirituality','self_improvement','culture_language','history','books_writing','photography','nature_outdoors','home_garden','shopping_products','celebrity_pop_culture','podcasts'];
 
-async function setup() {
+async function setup(preMigration='') {
   const db = new PGlite();
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
@@ -88,7 +88,7 @@ async function setup() {
       $$ SELECT true $$;
     GRANT EXECUTE ON FUNCTION public.get_my_interests() TO authenticated;
     GRANT EXECUTE ON FUNCTION public.save_my_interests(jsonb,boolean) TO authenticated;
-    GRANT SELECT, UPDATE ON public.posts TO authenticated; -- production table grants
+    GRANT SELECT, INSERT, UPDATE, DELETE ON public.posts TO anon, authenticated; -- production table grants
   `);
   await db.exec(`
     INSERT INTO auth.users VALUES ('${viewer}'),('${authorNg}'),('${authorUs}'),('${blocked}');
@@ -112,6 +112,7 @@ async function setup() {
     INSERT INTO public.blocks VALUES ('${viewer}','${blocked}');
     INSERT INTO public.user_seen_posts(user_id,post_id,engaged) VALUES ('${viewer}','${post(2)}',true);
   `);
+  if (preMigration) await db.exec(preMigration);
   await db.exec(migration);
   return db;
 }
@@ -149,16 +150,44 @@ test('writers merge per-row, canonicalize, never wipe on empty save', async () =
   const mine = await db.query(`SELECT interests FROM public.get_my_interests()`);
   assert.ok(mine.rows[0].interests.music, 'canonical cache readable owner-only');
   assert.ok(!mine.rows[0].interests.art, 'drift key canonicalized away');
-  await db.query(`SELECT public.apply_interest_delta('ai', 0.1)`);
+  // genuine 0.4 floor: music signup 0.5, behaviour 0 -> effective 0.4
+  assert.equal(mine.rows[0].interests.music.strength, 0.4);
+  // empty set_my_interests is a no-op, not an error/wipe
+  const empty = await db.query(`SELECT public.set_my_interests(ARRAY[]::text[]) AS r`);
+  assert.equal(empty.rows[0].r.saved, 0);
+  // client cannot set behaviour via save (stripped + signup capped)
+  await db.query(`SELECT public.save_my_interests(
+    '{"gaming":{"sources":["behavior"],"strength":1}}'::jsonb, true)`);
+  r = await db.query(`SELECT behaviour_strength::float b, signup_strength::float s
+    FROM public.user_interests WHERE user_id=$1 AND interest_key='gaming'`, [viewer]);
+  assert.equal(r.rows[0].b, 0, 'client behaviour stripped');
+  assert.ok(r.rows[0].s <= 0.5, 'client signup capped');
+  // dismissed re-selection clears dismissed_at via save
+  await db.query(`UPDATE public.user_interests SET dismissed_at=now()
+    WHERE user_id=$1 AND interest_key='music'`, [viewer]);
+  await db.query(`SELECT public.save_my_interests(
+    '{"music":{"sources":["onboarding"],"strength":0.5}}'::jsonb, true)`);
+  r = await db.query(`SELECT dismissed_at FROM public.user_interests
+    WHERE user_id=$1 AND interest_key='music'`, [viewer]);
+  assert.equal(r.rows[0].dismissed_at, null);
+  // delta is service-role only; authenticated execution denied
+  await db.exec(`SET ROLE authenticated`);
+  await assert.rejects(
+    db.query(`SELECT public.apply_interest_delta($1,'ai',0.1)`, [viewer]),
+    /permission denied/);
+  await db.exec(`RESET ROLE; SET ROLE service_role`);
+  for (let i=0;i<10;i++)
+    await db.query(`SELECT public.apply_interest_delta($1,'ai',0.25)`, [viewer]);
+  await db.exec(`RESET ROLE`);
   r = await db.query(`SELECT behaviour_strength::float b FROM public.user_interests
     WHERE user_id=$1 AND interest_key='science_technology'`, [viewer]);
-  assert.equal(r.rows[0].b, 0.1);
+  assert.equal(r.rows[0].b, 0.25, 'daily anti-inflation bound: 10 calls cap at 0.25');
 });
 
 test('post snapshot stamped server-side, topics backfilled, client cannot forge location', async () => {
   const db = await setup();
   const { rows } = await db.query(
-    `SELECT loc_country, loc_source, distribution_level FROM public.posts WHERE id=$1`, [post(1)]);
+    `SELECT loc_country, loc_source, distribution_level FROM public.post_location_snapshots WHERE post_id=$1`, [post(1)]);
   assert.deepEqual(rows[0], { loc_country: 'NG', loc_source: 'home', distribution_level: 2 });
   const topics = await db.query(
     `SELECT topic_key, weight::float w, source FROM public.post_topics WHERE post_id=$1 ORDER BY weight DESC`, [post(1)]);
@@ -166,16 +195,38 @@ test('post snapshot stamped server-side, topics backfilled, client cannot forge 
   const kw = await db.query(
     `SELECT topic_key FROM public.post_topics WHERE post_id=$1`, [post(2)]);
   assert.ok(kw.rows.some(r => r.topic_key === 'sports'), 'football tag/keyword -> sports');
-  await db.exec(`SET ROLE authenticated; SET request.jwt.claims = '{"role":"authenticated"}'`);
-  await assert.rejects(
-    db.query(`UPDATE public.posts SET loc_country='US' WHERE id=$1`, [post(1)]),
-    /post_location_read_only/);
-  await db.exec(`RESET ROLE`);
+  // CRITICAL: no snapshot columns on posts (table grants + select('*')
+  // would expose them via PostgREST); side table denied to clients.
+  const cols = await db.query(`SELECT count(*)::int c FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='posts'
+      AND column_name IN ('loc_country','loc_region','loc_city',
+        'loc_active_country','loc_source','campus_id','distribution_level','breakout_score')`);
+  assert.equal(cols.rows[0].c, 0);
+  for (const role of ['anon','authenticated']) {
+    await db.exec(`SET ROLE ${role}`);
+    const pub = await db.query(`SELECT id FROM public.posts WHERE id=$1`, [post(1)]);
+    assert.equal(pub.rows.length, 1, role + ' still reads posts');
+    await assert.rejects(
+      db.query(`SELECT loc_city FROM public.post_location_snapshots WHERE post_id=$1`, [post(1)]),
+      /permission denied/);
+    await db.exec(`RESET ROLE`);
+  }
+  // new post stamped into side table server-side
+  await db.query(`INSERT INTO public.posts(id,user_id,title,content)
+    VALUES ($1,$2,'hello','music')`, [post(9), authorNg]);
+  const snap = await db.query(`SELECT loc_country FROM public.post_location_snapshots WHERE post_id=$1`, [post(9)]);
+  assert.equal(snap.rows[0].loc_country, 'NG');
 });
 
 test('shadow core: gates hold, pools attributed, divergence logged, nothing served live', async () => {
   const db = await setup(); await asViewer(db);
-  const { rows } = await db.query(`SELECT * FROM public.get_home_candidates_shadow(100)`);
+  await db.exec(`SET ROLE authenticated`);
+  await assert.rejects(
+    db.query(`SELECT * FROM public.get_home_candidates_shadow($1,100)`, [viewer]),
+    /permission denied/, 'authenticated cannot run shadow / generate logs');
+  await db.exec(`RESET ROLE; SET ROLE service_role`);
+  const { rows } = await db.query(`SELECT * FROM public.get_home_candidates_shadow($1,100)`, [viewer]);
+  await db.exec(`RESET ROLE`);
   const ids = rows.map(r => r.post_id);
   assert.ok(ids.includes(post(1)), 'local interest post in shadow pool');
   assert.ok(!ids.includes(post(3)), 'blocked author excluded');
@@ -185,6 +236,9 @@ test('shadow core: gates hold, pools attributed, divergence logged, nothing serv
   const runs = await db.query(`SELECT metrics FROM public.rec_shadow_runs WHERE user_id=$1`, [viewer]);
   assert.equal(runs.rows.length, 1);
   assert.ok(runs.rows[0].metrics.shadow_count >= 1);
+  // divergence replica applies block/hidden gates: blocked post in neither list
+  assert.ok(!runs.rows[0].metrics.phase1_top10.includes(post(3)));
+  assert.ok(!runs.rows[0].metrics.shadow_top10.includes(post(3)));
   const cfg = await db.query(`SELECT value FROM public.rec_config WHERE key='phase2_ranking_enabled'`);
   assert.equal(cfg.rows[0].value, false);
   const seen = await db.query(`SELECT seen_strength FROM public.user_seen_posts WHERE post_id=$1`, [post(2)]);
@@ -198,7 +252,8 @@ test('privacy: new tables RPC-only, core not client-callable, surfaces extended'
     WHERE table_schema='public' AND grantee IN ('anon','authenticated')
       AND table_name IN ('user_interests','interest_catalog','interest_aliases',
         'interest_quarantine','post_topics','rec_surface_profiles','feed_snapshots',
-        'rec_shadow_runs','campuses','campus_members','profiles_interests_backup_2a')`);
+        'rec_shadow_runs','campuses','campus_members','profiles_interests_backup_2a',
+        'post_location_snapshots','interest_delta_log')`);
   assert.equal(grants.rows[0].c, 0);
   await db.exec(`SET ROLE authenticated`);
   await assert.rejects(
@@ -207,4 +262,24 @@ test('privacy: new tables RPC-only, core not client-callable, surfaces extended'
   await db.exec(`RESET ROLE`);
   await db.query(`INSERT INTO public.post_impressions(user_id,post_id,surface,kind,client_event_id)
     VALUES ($1,$2,'video_foryou','rendered',gen_random_uuid())`, [viewer, post(1)]);
+});
+
+test('backfill verification aborts on partial strength loss', async () => {
+  // Pre-existing conflicting row (lower strength) makes backfill
+  // ON CONFLICT DO NOTHING keep 0.1 while raw expects 0.5 for music:
+  // strengthened reconciliation must abort the whole migration.
+  await assert.rejects(setup(`
+    CREATE TABLE public.user_interests (
+      user_id uuid NOT NULL, interest_key text NOT NULL,
+      signup_strength numeric NOT NULL DEFAULT 0,
+      behaviour_strength numeric NOT NULL DEFAULT 0,
+      sources text[] NOT NULL DEFAULT '{}',
+      provenance text[] NOT NULL DEFAULT '{}',
+      first_selected_at timestamptz NOT NULL DEFAULT now(),
+      last_signal_at timestamptz NOT NULL DEFAULT now(),
+      dismissed_at timestamptz,
+      PRIMARY KEY (user_id, interest_key));
+    INSERT INTO public.user_interests(user_id,interest_key,signup_strength)
+    VALUES ('${viewer}','music',0.1);`),
+    /interest backfill verification failed/);
 });
