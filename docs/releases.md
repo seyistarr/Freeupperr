@@ -1,7 +1,3 @@
-## 2.4.9 — Post system Phase 1 (architectural extraction)
-
-Post-card/media/actions/lightbox CSS and pure render builders extracted from index.html into post-card.css, post-viewer.css, post-media.js and post-card.js. No design, behaviour, data or backend change; renderer output verified byte-identical against pre-extraction fixtures.
-
 ## 2.4.8 — Notifications duplicate actor fix
 
 Grouped like/repost notifications now name each person once per post/comment, counting unique people in the “others” total while retaining every underlying notification for mark-read.
