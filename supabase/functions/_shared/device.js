@@ -16,6 +16,19 @@ function browserName(ua) {
   return "Unknown browser";
 }
 
+function androidModel(ua) {
+  // "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A...) ..." or
+  // "(Linux; Android 13; SM-S911B) ..." — the model is the segment after the
+  // Android version, before any Build/ suffix. It is not always present.
+  // D3: model is kept only when reliably present (Active Sessions label);
+  // the raw UA itself is discarded after this extraction.
+  const match = ua.match(/Android[^;)]*;\s*([^;)]+?)(?:\s+Build\/[^;)]*)?[;)]/);
+  if (!match) return null;
+  const model = match[1].trim().replace(/\s+/g, " ").slice(0, 60);
+  if (!model || /^(wv|mobile)$/i.test(model)) return null;
+  return model;
+}
+
 export function parseDevice(userAgent) {
   const ua = typeof userAgent === "string" ? userAgent.slice(0, 1024) : "";
   const browser_name = browserName(ua);
@@ -28,12 +41,11 @@ export function parseDevice(userAgent) {
     return { device_type: "ios", device_label: "iPad", os_name: "iPadOS", browser_name };
   }
   if (/Android/.test(ua)) {
-    // D3: coarse label only — the exact model string from the UA is not
-    // retained as a device fingerprint.
+    const model = androidModel(ua);
     const isTablet = !/Mobile/.test(ua);
     return {
       device_type: "android",
-      device_label: isTablet ? "Android tablet" : "Android phone",
+      device_label: model || (isTablet ? "Android tablet" : "Android phone"),
       os_name: "Android",
       browser_name,
     };
