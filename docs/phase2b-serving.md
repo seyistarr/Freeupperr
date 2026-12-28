@@ -30,11 +30,18 @@ and devices; no device/IP/location input.
 
 Candidate pagination reaches Phase 1 depth: offset up to 10000, page
 up to 150. The extracted core's limit ceiling is 10150 (the shadow
-wrapper re-clamps to 300, preserving its contract), and deterministic
-post-id tiebreakers in the core's ranking windows/order make pages
-stable slices with no overlap or gap on tied scores. Regression:
-401 eligible posts paginate 100/100/100/100/1 with a unique union and
-a repeatable page 4.
+wrapper re-clamps to 300, preserving its contract). Ordering is
+limit-invariant: quota fill keys off `p_quota_basis`, which serving
+pins to 100 — exactly the shadow-validated top-100 composition —
+regardless of page depth (a basis scaling with the requested limit
+reshuffled ordering between pages, duplicating/dropping posts on
+heterogeneous corpora). Deterministic post-id tiebreakers cover tied
+scores. The shadow wrapper passes its own clamped limit as the basis,
+preserving its prior composition at every limit. Regressions: 401
+posts paginate 100/100/100/100/1 unique; 600 heterogeneous posts
+(mixed authors/countries/topics/ages/engagement) paginate with
+unique = total, page 1 identical to the shadow candidate top-100,
+and one 600-row core request equals the paginated union in order.
 
 ## Observability
 
@@ -80,8 +87,11 @@ leakage is an immediate kill.
 The migration generates `rec_post_candidates_core` from the live
 `rec_post_candidates_v2` definition, removing only the shadow-flag and
 shadow-profile-enabled checks (callers enforce their own gates),
-raising the limit ceiling for pagination, and appending deterministic
-tiebreakers; it fails loudly if that text has drifted. All
+raising the limit ceiling for pagination, appending deterministic
+tiebreakers, and decoupling quota composition from the requested
+limit (`p_quota_basis`, default 100); it fails loudly if that text
+has drifted. A 6-arg core from an earlier revision of this migration
+is re-extracted from itself in the same transaction. All
 privacy/block/hidden/visibility/age/seen/location-source gates are
 preserved verbatim. The shadow wrapper keeps its exact prior contract
 (including the 300-row cap). The migration is idempotent: re-applying

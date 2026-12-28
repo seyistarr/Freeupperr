@@ -65,8 +65,15 @@ GRANT EXECUTE ON FUNCTION public.rec_home_cohort_bucket(uuid) TO service_role;
 -- ceiling raised 300 -> 10150 so candidate pagination can reach the
 -- same depth as Phase 1 (offset 10000 + page 150); the shadow wrapper
 -- below re-clamps to 300, preserving its contract, (d) deterministic
--- post-id tiebreakers appended to ranking window/order clauses so
--- pages are stable slices with no overlap/gap on tied scores. All
+-- post-id tiebreakers appended to ranking window/order clauses, and
+-- (e) quota composition decoupled from the requested limit via
+-- p_quota_basis: quota fill is round(basis * quota%), so a basis that
+-- scales with page depth reshuffles ordering between page requests
+-- (duplicates/gaps on heterogeneous corpora). Serving pins basis=100
+-- -- exactly the shadow-validated top-100 composition -- making the
+-- ordering limit-invariant and pages stable slices; the shadow
+-- wrapper passes its own clamped limit as basis, preserving its
+-- prior composition at every limit. All
 -- privacy, block, hidden, visibility, age, seen and source-aware
 -- location gates inside the core are preserved verbatim. Fail loudly
 -- if the expected check text is not found (drift protection).
@@ -79,32 +86,52 @@ DECLARE
   v_def text;
   v_new text;
   v_core text;
+  v_from_core boolean := false;
 BEGIN
   SELECT pg_get_functiondef(p.oid) INTO v_core
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.proname = 'rec_post_candidates_core'
     AND pg_get_function_identity_arguments(p.oid) =
-        'p_viewer uuid, p_surface text, p_tab text, p_limit integer, p_source text, p_variant text';
+        'p_viewer uuid, p_surface text, p_tab text, p_limit integer, p_source text, p_variant text, p_quota_basis integer';
   IF v_core IS NOT NULL THEN
     IF v_core LIKE '%rec_profile_missing%'
        AND v_core LIKE '%10150%'
+       AND v_core LIKE '%p_quota_basis%'
+       AND v_core LIKE '%round(v_quota_basis%'
+       AND v_core NOT LIKE '%round(v_limit%'
        AND v_core NOT LIKE '%phase2b_shadow_disabled%'
        AND v_core NOT LIKE '%phase2b_shadow_profile_disabled%' THEN
       RETURN; -- already extracted with expected contract
     END IF;
     RAISE EXCEPTION 'rec_post_candidates_core exists with unexpected contract';
   END IF;
+  -- Upgrade path: a core extracted by an earlier revision of this
+  -- migration (6-arg, quota basis = limit) is re-extracted from
+  -- itself; otherwise extract from the live shadow v2.
   SELECT pg_get_functiondef(p.oid) INTO v_def
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE n.nspname = 'public' AND p.proname = 'rec_post_candidates_v2'
+  WHERE n.nspname = 'public' AND p.proname = 'rec_post_candidates_core'
     AND pg_get_function_identity_arguments(p.oid) =
         'p_viewer uuid, p_surface text, p_tab text, p_limit integer, p_source text, p_variant text';
+  IF v_def IS NOT NULL THEN
+    v_from_core := true;
+  ELSE
+    SELECT pg_get_functiondef(p.oid) INTO v_def
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'rec_post_candidates_v2'
+      AND pg_get_function_identity_arguments(p.oid) =
+          'p_viewer uuid, p_surface text, p_tab text, p_limit integer, p_source text, p_variant text';
+  END IF;
   IF v_def IS NULL THEN
     RAISE EXCEPTION 'rec_post_candidates_v2 not found; apply 20261228120000 first';
   END IF;
   v_new := replace(v_def,
     'FUNCTION public.rec_post_candidates_v2(',
     'FUNCTION public.rec_post_candidates_core(');
+  -- Add the quota-basis parameter (default 100 = validated top-100).
+  v_new := regexp_replace(v_new,
+    'p_variant text DEFAULT ''candidate''(::text)?\)',
+    'p_variant text DEFAULT ''candidate''::text, p_quota_basis integer DEFAULT 100)');
   v_new := regexp_replace(v_new,
     'IF NOT COALESCE\(\(SELECT \(value\)::boolean FROM public\.rec_config\s+WHERE key\s*=\s*''phase2b_shadow_enabled''\), false\) THEN\s+RAISE EXCEPTION ''phase2b_shadow_disabled'';\s+END IF;',
     'NULL; -- shadow gate enforced by callers');
@@ -114,6 +141,14 @@ BEGIN
   v_new := replace(v_new,
     'LEAST(GREATEST(COALESCE(p_limit, 100), 1), 300)',
     'LEAST(GREATEST(COALESCE(p_limit, 100), 1), 10150)');
+  -- Declare the clamped quota basis next to v_limit.
+  v_new := replace(v_new,
+    'LEAST(GREATEST(COALESCE(p_limit, 100), 1), 10150);',
+    'LEAST(GREATEST(COALESCE(p_limit, 100), 1), 10150);'
+    || chr(10) || '  v_quota_basis integer := '
+    || 'LEAST(GREATEST(COALESCE(p_quota_basis, 100), 1), 10150);');
+  -- Quota fill keys off the basis, never the requested limit.
+  v_new := replace(v_new, 'round(v_limit', 'round(v_quota_basis');
   v_new := replace(v_new,
     'ORDER BY affinity_raw DESC, ccreated DESC) AS pool_rank',
     'ORDER BY affinity_raw DESC, ccreated DESC, cid ASC) AS pool_rank');
@@ -128,14 +163,24 @@ BEGIN
      OR v_new NOT LIKE '%rec_post_candidates_core%'
      OR v_new NOT LIKE '%rec_profile_missing%'
      OR v_new NOT LIKE '%10150%'
+     OR v_new NOT LIKE '%p_quota_basis integer DEFAULT 100%'
+     OR v_new NOT LIKE '%round(v_quota_basis%'
+     OR v_new LIKE '%round(v_limit%'
      OR v_new NOT LIKE '%cid ASC%' THEN
     RAISE EXCEPTION 'core extraction drift: expected shadow checks not found';
   END IF;
+  IF v_from_core THEN
+    -- Wrapper depends on the 6-arg core; both are recreated below
+    -- (wrapper) and by EXECUTE (core). Same transaction: no window
+    -- where either is missing for other sessions.
+    DROP FUNCTION public.rec_post_candidates_v2(uuid, text, text, int, text, text);
+    DROP FUNCTION public.rec_post_candidates_core(uuid, text, text, int, text, text);
+  END IF;
   EXECUTE v_new;
 END $$;
-REVOKE ALL ON FUNCTION public.rec_post_candidates_core(uuid, text, text, int, text, text)
+REVOKE ALL ON FUNCTION public.rec_post_candidates_core(uuid, text, text, int, text, text, int)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.rec_post_candidates_core(uuid, text, text, int, text, text)
+GRANT EXECUTE ON FUNCTION public.rec_post_candidates_core(uuid, text, text, int, text, text, int)
   TO service_role;
 
 -- Shadow wrapper keeps its exact prior contract: shadow flag +
@@ -160,12 +205,15 @@ BEGIN
                      AND variant = COALESCE(p_variant, 'candidate')), false) THEN
     RAISE EXCEPTION 'phase2b_shadow_profile_disabled';
   END IF;
-  -- Shadow contract unchanged: at most 300 rows, as before extraction.
+  -- Shadow contract unchanged: at most 300 rows, as before extraction,
+  -- and quota basis = clamped limit, exactly the pre-extraction
+  -- composition at every limit.
   RETURN QUERY SELECT c.post_id, c.pool, c.score, c.created_at
   FROM public.rec_post_candidates_core(
     p_viewer, p_surface, p_tab,
     LEAST(GREATEST(COALESCE(p_limit, 100), 1), 300),
-    p_source, p_variant) c;
+    p_source, p_variant,
+    LEAST(GREATEST(COALESCE(p_limit, 100), 1), 300)) c;
 END $$;
 REVOKE ALL ON FUNCTION public.rec_post_candidates_v2(uuid, text, text, int, text, text)
   FROM PUBLIC, anon, authenticated;
@@ -230,15 +278,17 @@ BEGIN
   END IF;
 
   -- Candidate pagination reaches Phase 1 depth: offset up to 10000,
-  -- page up to 150, core ceiling 10150, deterministic tiebreakers in
-  -- the core make pages stable slices (no overlap/gap on ties).
+  -- page up to 150, core ceiling 10150. Ordering is limit-invariant:
+  -- quota basis pinned to 100 (the shadow-validated top-100
+  -- composition) regardless of page depth, plus deterministic
+  -- tiebreakers, so pages are stable slices (no overlap/gap).
   RETURN QUERY
   WITH cand AS (
     SELECT c.post_id AS cid, c.created_at AS ccreated,
            row_number() OVER () AS rn
     FROM public.rec_post_candidates_core(
       v_user, 'home', '', v_limit + v_offset,
-      'composer', 'candidate') c
+      'composer', 'candidate', 100) c
   ),
   page AS (
     SELECT cid, ccreated, rn FROM cand

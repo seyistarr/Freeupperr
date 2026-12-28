@@ -359,7 +359,7 @@ test('shadow wrapper contract preserved; core/serving grants locked', async () =
   await db.exec(`RESET ROLE`);
   const grants = await db.query(`
     SELECT has_function_privilege('authenticated',
-      'public.rec_post_candidates_core(uuid,text,text,int,text,text)','EXECUTE') core_auth,
+      'public.rec_post_candidates_core(uuid,text,text,int,text,text,int)','EXECUTE') core_auth,
     has_function_privilege('authenticated',
       'public.get_home_candidates_serving(int,text,text)','EXECUTE') serving_auth,
     has_function_privilege('anon',
@@ -437,4 +437,81 @@ test('observability failure cannot fail serving (candidate or Phase 1)', async (
     const rows = await serve(db);
     assert.ok(rows.every(r => r.serving_mode === 'phase1'));
   }
+});
+
+test('heterogeneous pagination: 600 mixed posts, unique=total, top100 unchanged', async () => {
+  const db = await setup();
+  // Remove seed posts so the eligible corpus is exactly the fixture.
+  await db.exec(`DELETE FROM public.posts WHERE id IN ('${post(1)}','${post(2)}')`);
+  // Extra authors across countries; viewer follows one (following pool).
+  await db.exec(`
+    INSERT INTO auth.users
+      SELECT ('00000000-0000-4000-8000-0000000001' || lpad(g::text,2,'0'))::uuid
+      FROM generate_series(50,57) g;
+    INSERT INTO public.profiles(id) VALUES
+      ('00000000-0000-4000-8000-000000000150'),
+      ('00000000-0000-4000-8000-000000000151'),
+      ('00000000-0000-4000-8000-000000000152'),
+      ('00000000-0000-4000-8000-000000000153'),
+      ('00000000-0000-4000-8000-000000000154'),
+      ('00000000-0000-4000-8000-000000000155'),
+      ('00000000-0000-4000-8000-000000000156'),
+      ('00000000-0000-4000-8000-000000000157');
+    INSERT INTO public.profile_setup(user_id, home_country_code, home_region) VALUES
+      ('00000000-0000-4000-8000-000000000150','NG','Lagos'),
+      ('00000000-0000-4000-8000-000000000151','NG','Abuja'),
+      ('00000000-0000-4000-8000-000000000152','US','New York'),
+      ('00000000-0000-4000-8000-000000000153','GB','London'),
+      ('00000000-0000-4000-8000-000000000154','GH','Accra'),
+      ('00000000-0000-4000-8000-000000000155','NG','Lagos'),
+      ('00000000-0000-4000-8000-000000000156','US','Texas'),
+      ('00000000-0000-4000-8000-000000000157','NG','Kano');
+    INSERT INTO public.follows(follower_id, following_id, status)
+      VALUES ('${viewer}','00000000-0000-4000-8000-000000000152','active');
+    -- 600 posts: mixed authors/countries, ages 1h..400d, engagement
+    -- pseudo-random but deterministic in g.
+    INSERT INTO public.posts(id,user_id,title,content,tags,like_count,
+        comment_count,share_count,views,created_at)
+    SELECT gen_random_uuid(),
+      ('00000000-0000-4000-8000-0000000001' || lpad((50 + (g % 8))::text,2,'0'))::uuid,
+      'Mixed ' || g, 'body ' || g, ARRAY['mixed'],
+      (g * 37) % 120, (g * 17) % 40, (g * 11) % 25, (g * 53) % 900,
+      now() - ((g * 29) % 9600 || ' hours')::interval
+    FROM generate_series(1,600) g;
+    -- Topic affinity for a third of the corpus (interest pool).
+    INSERT INTO public.post_topics(post_id, topic_key, weight, source)
+    SELECT id, 'music', 0.9, 'keyword' FROM public.posts
+    WHERE (abs(hashtext(id::text)) % 3) = 0
+    ON CONFLICT DO NOTHING;`);
+  await enableAll(db);
+  // Pre-fix candidate top-100 = shadow candidate at limit 100
+  // (quota basis was the limit, 100). Serving page 1 must match it
+  // exactly: basis pinned to 100 preserves the validated top-100.
+  await db.exec(`UPDATE public.rec_shadow_profiles SET enabled=true
+    WHERE surface='home' AND variant='candidate'`);
+  await db.exec(`SET ROLE service_role`);
+  const shadowTop = await db.query(
+    `SELECT post_id FROM public.rec_post_candidates_v2($1,'home','',100,'composer','candidate')`,
+    [viewer]);
+  await db.exec(`RESET ROLE`);
+  const pages = [];
+  for (const offset of [0,100,200,300,400,500,600]) {
+    pages.push(await serve(db, 100, String(offset)));
+  }
+  assert.deepEqual(pages.map(p => p.length), [100,100,100,100,100,100,0]);
+  assert.ok(pages.flat().every(r => r.serving_mode === 'phase2b'));
+  const ids = pages.flat().map(r => r.post_id);
+  assert.equal(ids.length, 600);
+  assert.equal(new Set(ids).size, 600, 'duplicates or gaps across pages');
+  assert.deepEqual(pages[0].map(r => r.post_id),
+    shadowTop.rows.map(r => r.post_id),
+    'serving top-100 differs from shadow-validated candidate');
+  // Limit-invariance: one 600-row core request (basis 100) sliced
+  // equals the paginated union in order.
+  await db.exec(`SET ROLE service_role`);
+  const whole = await db.query(
+    `SELECT post_id FROM public.rec_post_candidates_core($1,'home','',600,'composer','candidate',100)`,
+    [viewer]);
+  await db.exec(`RESET ROLE`);
+  assert.deepEqual(whole.rows.map(r => r.post_id), ids);
 });
