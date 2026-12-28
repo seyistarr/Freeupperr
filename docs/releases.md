@@ -1,4 +1,4 @@
-## 2.4.8 — Post system Phase 1 (architectural extraction)
+## 2.4.9 — Post system Phase 1 (architectural extraction)
 
 Post-card/media/actions/lightbox CSS and pure render builders extracted from index.html into post-card.css, post-viewer.css, post-media.js and post-card.js. No design, behaviour, data or backend change; renderer output verified byte-identical against pre-extraction fixtures.
 

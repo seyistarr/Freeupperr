@@ -9,7 +9,7 @@ test('approved authentication, identity, Chat, publishing and backend fingerprin
  // group text and media, defaultE2eeUpgrade), Smart Updates
  // (smartUpdatesUpgrade) and the standalone home header v2.4.1 badge
  // (standaloneHeaderUpgrade) and Recommendation Phase 1 v2.4.2 badge
- // (recommendationUpgrade) and D10 profiles-exposure v2.4.3 badge (d10Upgrade) and D3 data-minimization v2.4.4 badge (d3Upgrade) and Phase 2b serving v2.4.5 badge (servingUpgrade) and Notifications redesign v2.4.6 badge (notificationsUpgrade) and Post system Phase 1 extraction v2.4.8 badge (postSystemUpgrade; renderer function itself unchanged, hash pin below still original). Gallery's original pins remain
+ // (recommendationUpgrade) and D10 profiles-exposure v2.4.3 badge (d10Upgrade) and D3 data-minimization v2.4.4 badge (d3Upgrade) and Phase 2b serving v2.4.5 badge (servingUpgrade) and Notifications redesign v2.4.6 badge (notificationsUpgrade) and Post system Phase 1 extraction v2.4.9 badge (postSystemUpgrade; renderer function itself unchanged, hash pin below still original). Gallery's original pins remain
  // immutable for every unrelated production surface.
  assert.deepEqual(Object.keys(approved.chatUpgrade.files).sort(),['.github/workflows/chat-ui-release-checks.yml','.github/workflows/cloudflare-tests.yml','chat.html','chat.js']);
  assert.deepEqual(Object.keys(approved.profileSetupUpgrade.files).sort(),['auth.js','chat.html','search.html','settings.html','settings.js']);
