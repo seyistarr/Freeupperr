@@ -1,3 +1,7 @@
+## 2.4.7 — Notifications duplicate actor fix
+
+Grouped like/repost notifications now name each person once per post/comment, counting unique people in the “others” total while retaining every underlying notification for mark-read.
+
 ## 2.4.6 — Notifications redesign
 
 Bell header with unread badges, pill Activity/System tabs, Likes/Comments/Follows filters, rounded notification cards, mark-read menus, and the privacy banner in dark and light themes.
