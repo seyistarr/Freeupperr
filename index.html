@@ -58,8 +58,8 @@
     <link rel="stylesheet" href="global.css?v=theme-v1" />
     <link rel="stylesheet" href="bottom-nav.css?v=clean-urls-v1" />
     <link rel="stylesheet" href="side-nav.css?v=sidebar-v1" />
-    <link rel="stylesheet" href="post-card.css?v=post-system-phase2-v1" />
-    <link rel="stylesheet" href="post-viewer.css?v=post-system-phase2-v1" />
+    <link rel="stylesheet" href="post-card.css?v=post-system-phase3-v1" />
+    <link rel="stylesheet" href="post-viewer.css?v=post-system-phase3-v1" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
@@ -689,748 +689,6 @@
             margin-top: 12px;
         }
 
-        /* ─── COMMENTS ─── */
-        .comment-item {
-            display: flex;
-            gap: 10px;
-            padding: 10px 0;
-            align-items: flex-start;
-            width: 100%;
-            box-sizing: border-box;
-        }
-        .comment-avatar {
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            background: #E5E7EB;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 700;
-            font-size: .85rem;
-            color: #6B7280;
-            flex-shrink: 0;
-            overflow: hidden;
-            cursor: pointer;
-            position: relative;
-        }
-        .comment-avatar img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-        .comment-avatar svg {
-            width: 58%;
-            height: 58%;
-            color: #9CA3AF;
-        }
-        .comment-body {
-            flex: 1;
-            min-width: 0;
-            overflow: hidden;
-        }
-        .comment-username-row,
-        .reply-username-row {
-            display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            gap: 8px;
-        }
-        .comment-username {
-            font-family: "Inter", "SF Pro Text", "Segoe UI", "Roboto", "Noto Sans", sans-serif;
-            font-size: .88rem;
-            font-weight: 700;
-            color: var(--text);
-            margin-bottom: 2px;
-            cursor: pointer;
-        }
-        .comment-text {
-            font-family: "Inter", "SF Pro Text", "Segoe UI", "Roboto", "Noto Sans", sans-serif;
-            white-space: pre-wrap;
-            line-height: 1.5;
-            font-size: .92rem;
-            color: var(--text);
-            font-weight: 400;
-            word-break: break-word;
-            overflow-wrap: anywhere;
-        }
-        .comment-media {
-            display: block;
-            width: 120px;
-            height: 120px;
-            max-width: 120px;
-            max-height: 120px;
-            margin-top: 7px;
-            border-radius: 8px;
-            object-fit: cover;
-            cursor: pointer;
-            background: var(--bg2);
-            border: 1px solid var(--brd);
-        }
-        .reply-media {
-            display: block;
-            width: 100px;
-            height: 100px;
-            max-width: 100px;
-            max-height: 100px;
-            margin-top: 6px;
-            border-radius: 8px;
-            object-fit: cover;
-            cursor: pointer;
-            background: var(--bg2);
-            border: 1px solid var(--brd);
-        }
-        .comment-text.collapsed {
-            display: -webkit-box;
-            -webkit-line-clamp: 3;
-            -webkit-box-orient: vertical;
-            overflow: hidden;
-        }
-        .comment-show-more {
-            font-size: .78rem;
-            color: #7C3AED;
-            font-weight: 700;
-            cursor: pointer;
-            background: none;
-            border: none;
-            padding: 2px 0 0 0;
-            display: block;
-        }
-        .comment-meta {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            margin-top: 5px;
-            flex-wrap: wrap;
-        }
-        .comment-time {
-            font-size: .75rem;
-            color: #9CA3AF;
-        }
-        .comment-reply-btn {
-            font-size: .75rem;
-            color: #6B7280;
-            font-weight: 700;
-            cursor: pointer;
-            background: none;
-            border: none;
-            padding: 0;
-        }
-        .comment-reply-btn:hover {
-            color: #7C3AED;
-        }
-        .comment-like-btn {
-            font-size: .75rem;
-            color: #9CA3AF;
-            font-weight: 500;
-            cursor: pointer;
-            background: none;
-            border: none;
-            padding: 0;
-            display: flex;
-            align-items: center;
-            gap: 3px;
-        }
-        .comment-like-btn.liked {
-            color: var(--heart-red);
-        }
-        .comment-like-btn svg {
-            width: 14px;
-            height: 14px;
-            fill: none;
-            stroke: currentColor;
-            stroke-width: 2;
-            transition: transform .15s ease;
-        }
-        .comment-like-btn.liked svg {
-            fill: #DC2626;
-            stroke: #DC2626;
-            animation: heartPop .3s ease;
-        }
-        .comment-like-btn.liked .like-count {
-            color: #DC2626;
-            font-weight: 700;
-        }
-        @keyframes heartPop {
-            0% {
-                transform: scale(1);
-            }
-            40% {
-                transform: scale(1.3);
-            }
-            100% {
-                transform: scale(1);
-            }
-        }
-        .replies-thread {
-            border-left: none;
-            margin-left: 32px;
-            padding-left: 14px;
-            box-sizing: border-box;
-            width: calc(100% - 32px);
-        }
-        .reply-item {
-            display: flex;
-            gap: 8px;
-            padding: 8px 0 8px 14px;
-            align-items: flex-start;
-            width: 100%;
-            box-sizing: border-box;
-            position: relative;
-        }
-        .reply-item::before {
-            content: '';
-            position: absolute;
-            left: -14px;
-            top: 0;
-            bottom: 50%;
-            width: 14px;
-            border-left: 2px solid var(--brd2);
-            border-bottom: 2px solid var(--brd2);
-            border-bottom-left-radius: 10px;
-        }
-        .reply-avatar-dot {
-            width: 26px;
-            height: 26px;
-            border-radius: 50%;
-            background: #E5E7EB;
-            flex-shrink: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 700;
-            font-size: .6rem;
-            color: #6B7280;
-            border: none;
-            z-index: 2;
-            overflow: hidden;
-            cursor: pointer;
-            position: relative;
-        }
-        .reply-avatar-dot img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-        .reply-avatar-dot svg {
-            width: 58%;
-            height: 58%;
-            color: #9CA3AF;
-        }
-        .reply-body {
-            flex: 1;
-            min-width: 0;
-            overflow: hidden;
-        }
-        .reply-username {
-            font-family: "Inter", "SF Pro Text", "Segoe UI", "Roboto", "Noto Sans", sans-serif;
-            font-size: .82rem;
-            font-weight: 700;
-            color: var(--text);
-            margin-bottom: 1px;
-            cursor: pointer;
-        }
-        .reply-text {
-            font-family: "Inter", "SF Pro Text", "Segoe UI", "Roboto", "Noto Sans", sans-serif;
-            white-space: pre-wrap;
-            line-height: 1.45;
-            font-size: .88rem;
-            color: var(--text);
-            font-weight: 400;
-            word-break: break-word;
-            overflow-wrap: anywhere;
-        }
-        .reply-meta {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            margin-top: 3px;
-            flex-wrap: wrap;
-        }
-        .reply-time {
-            font-size: .7rem;
-            color: #9CA3AF;
-        }
-        .reply-reply-btn {
-            font-size: .7rem;
-            color: #6B7280;
-            font-weight: 700;
-            cursor: pointer;
-            background: none;
-            border: none;
-            padding: 0;
-        }
-        .reply-like-btn {
-            font-size: .7rem;
-            color: #9CA3AF;
-            font-weight: 500;
-            cursor: pointer;
-            background: none;
-            border: none;
-            padding: 0;
-            display: flex;
-            align-items: center;
-            gap: 2px;
-        }
-        .reply-like-btn.liked {
-            color: var(--heart-red);
-        }
-        .reply-like-btn svg {
-            width: 14px;
-            height: 14px;
-            fill: none;
-            stroke: currentColor;
-            stroke-width: 2;
-            transition: transform .15s ease;
-        }
-        .reply-like-btn.liked svg {
-            fill: #DC2626;
-            stroke: #DC2626;
-            animation: heartPop .3s ease;
-        }
-        .reply-like-btn.liked .like-count {
-            color: #DC2626;
-            font-weight: 700;
-        }
-        .view-replies-btn,
-        .hide-replies-btn {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            font-size: .78rem;
-            color: #7C3AED;
-            font-weight: 700;
-            cursor: pointer;
-            background: none;
-            border: none;
-            padding: 0;
-            margin-top: 4px;
-        }
-        .view-replies-btn {
-            margin-left: 46px;
-        }
-        .hide-replies-btn {
-            margin-left: 18px;
-            padding-left: 14px;
-            color: #6B7280;
-        }
-        .comment-skeleton {
-            display: flex;
-            gap: 10px;
-            padding: 10px 0;
-            align-items: flex-start;
-        }
-        .comment-skeleton .skeleton-avatar-sm {
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            background: linear-gradient(90deg, #e5e7eb 25%, #f3f4f6 50%, #e5e7eb 75%);
-            background-size: 200% 100%;
-            animation: shimmer 1.4s infinite;
-            flex-shrink: 0;
-        }
-        .comment-skeleton .skeleton-line-sm {
-            height: 10px;
-            border-radius: 5px;
-            background: linear-gradient(90deg, #e5e7eb 25%, #f3f4f6 50%, #e5e7eb 75%);
-            background-size: 200% 100%;
-            animation: shimmer 1.4s infinite;
-            margin-bottom: 6px;
-        }
-        .comment-skeleton .skeleton-line-sm.w70 {
-            width: 70%;
-        }
-        .comment-skeleton .skeleton-line-sm.w50 {
-            width: 50%;
-        }
-        .comment-skeleton .skeleton-line-sm.w90 {
-            width: 90%;
-        }
-
-        /* ─── COMMENT SORT ─── */
-        .comment-sort-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            background: var(--bg4);
-            border: none;
-            border-radius: 20px;
-            padding: 6px 12px;
-            font-size: .78rem;
-            font-weight: 700;
-            color: var(--text);
-            cursor: pointer;
-        }
-        .comment-sort-btn svg {
-            width: 11px;
-            height: 11px;
-        }
-        .reply-sort-toggle {
-            margin-left: 4px;
-            font-size: .7rem;
-            color: var(--muted2);
-            cursor: pointer;
-        }
-
-        /* ─── REPLIES VIEWS LINE ─── */
-        .replies-views-line {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            color: var(--muted);
-            font-size: .8rem;
-            font-weight: 600;
-            margin-bottom: 8px;
-            white-space: nowrap;
-        }
-        .replies-views-line svg {
-            width: 14px;
-            height: 14px;
-            flex-shrink: 0;
-        }
-
-        /* ─── OWNER LIKE BADGE ─── */
-        .comment-menu-actions,
-        .reply-menu-actions {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            flex-shrink: 0;
-        }
-        .owner-like-badge {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .owner-like-badge svg {
-            width: 14px;
-            height: 14px;
-        }
-
-        /* ─── COMMENTS OFF ─── */
-        .comments-off-illustration {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            text-align: center;
-            gap: 8px;
-            padding: 28px 20px;
-            margin-top: 8px;
-            border-radius: 16px;
-            background: var(--bg4);
-            border: 1px dashed var(--brd2);
-        }
-        .comments-off-illustration svg {
-            stroke: var(--muted2);
-            margin-bottom: 4px;
-        }
-        .comments-off-illustration p {
-            font-size: .92rem;
-            font-weight: 700;
-            color: var(--text);
-        }
-        .comments-off-illustration span {
-            font-size: .8rem;
-            color: var(--muted);
-            max-width: 260px;
-            line-height: 1.5;
-        }
-        #explore-comment-bar.comments-locked textarea {
-            opacity: .55;
-            cursor: not-allowed;
-        }
-        #explore-comment-bar.comments-locked button {
-            opacity: .4;
-            cursor: not-allowed;
-        }
-
-        /* ─── GLOBAL COMMENT BAR ─── */
-        #global-comment-bar {
-            position: fixed;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            background: var(--bg2);
-            border-top: 1px solid var(--brd);
-            z-index: 45;
-            padding: 8px 14px;
-            padding-bottom: max(8px, var(--safe-bottom));
-            transform: translateY(100%);
-            transition: transform .3s cubic-bezier(.4, 0, .2, 1), bottom .15s ease;
-            box-shadow: 0 -2px 12px rgba(0, 0, 0, .06);
-        }
-        #global-comment-bar {
-            visibility: hidden;
-            pointer-events: none;
-            transition: transform .3s cubic-bezier(.4, 0, .2, 1), bottom .15s ease, visibility 0s linear .3s;
-        }
-        #global-comment-bar.visible {
-            transform: translateY(0);
-            visibility: visible;
-            pointer-events: auto;
-            transition: transform .3s cubic-bezier(.4, 0, .2, 1), bottom .15s ease, visibility 0s;
-        }
-        #reply-context-banner {
-            display: none;
-            align-items: center;
-            gap: 6px;
-            margin-bottom: 6px;
-            font-size: .8rem;
-            color: var(--muted);
-            padding: 4px 0;
-        }
-        #reply-context-banner.show {
-            display: flex;
-        }
-        #reply-context-username {
-            font-weight: 700;
-            color: #7C3AED;
-        }
-        #reply-cancel-btn {
-            margin-left: auto;
-            cursor: pointer;
-            background: none;
-            border: none;
-            font-size: 1rem;
-            color: #9CA3AF;
-            padding: 2px 6px;
-            border-radius: 4px;
-            line-height: 1;
-        }
-        .global-comment-row {
-            display: flex;
-            gap: 8px;
-            align-items: flex-end;
-        }
-        .global-comment-row textarea {
-            flex: 1;
-            min-width: 0;
-            border: 1.5px solid var(--brd);
-            border-radius: 20px;
-            padding: 9px 14px;
-            font-size: .9rem;
-            resize: none;
-            outline: none;
-            font-family: inherit;
-            background: var(--inp);
-            line-height: 1.45;
-            transition: .2s;
-            min-height: 40px;
-            max-height: 100px;
-            box-sizing: border-box;
-            height: 40px;
-            color: var(--text);
-        }
-        .global-comment-row textarea:focus {
-            border-color: #7C3AED;
-            box-shadow: 0 0 0 3px rgba(124, 58, 237, .07);
-            background: var(--bg);
-        }
-        .global-comment-row button {
-            background: #7C3AED;
-            color: #fff;
-            border: none;
-            border-radius: 999px;
-            padding: 9px 18px;
-            font-size: .85rem;
-            font-weight: 700;
-            cursor: pointer;
-            flex-shrink: 0;
-            white-space: nowrap;
-            align-self: flex-end;
-        }
-        .global-comment-row button:disabled {
-            opacity: .5;
-            cursor: not-allowed;
-        }
-        .comment-textarea-wrap {
-            position: relative;
-            flex: 1;
-            min-width: 0;
-        }
-        .comment-textarea-wrap textarea {
-            width: 100%;
-            padding-right: 34px;
-        }
-        .comment-expand-btn {
-            position: absolute;
-            right: 8px;
-            bottom: 8px;
-            width: 22px;
-            height: 22px;
-            border: none;
-            background: transparent;
-            color: var(--muted2);
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0;
-        }
-        .comment-expand-btn svg {
-            width: 15px;
-            height: 15px;
-        }
-        .comment-textarea-wrap.expanded textarea {
-            max-height: 260px !important;
-            height: 180px !important;
-        }
-        .comment-send-btn {
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            background: #7C3AED;
-            color: #fff;
-            border: none;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-            cursor: pointer;
-            align-self: flex-end;
-            padding: 0;
-            transition: opacity .15s;
-        }
-        .comment-send-btn svg {
-            width: 16px;
-            height: 16px;
-        }
-        .comment-send-btn:disabled {
-            opacity: .35;
-            cursor: not-allowed;
-        }
-        .comment-media-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 40px;
-            height: 40px;
-            flex-shrink: 0;
-            border: none;
-            border-radius: 50%;
-            background: var(--inp);
-            color: var(--muted);
-            cursor: pointer;
-            transition: background .15s, color .15s;
-        }
-        .comment-media-btn:hover {
-            background: var(--pdim);
-            color: #7C3AED;
-        }
-        .comment-media-btn svg {
-            width: 19px;
-            height: 19px;
-        }
-        .comment-media-preview {
-            position: relative;
-            display: inline-flex;
-            margin-bottom: 8px;
-        }
-        .comment-media-preview img {
-            width: 60px;
-            height: 60px;
-            object-fit: cover;
-            border-radius: 10px;
-            border: 1px solid var(--brd);
-            display: block;
-        }
-        .comment-media-preview button {
-            position: absolute;
-            top: -6px;
-            right: -6px;
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            background: #000;
-            color: #fff;
-            border: 2px solid var(--bg2);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            padding: 0;
-        }
-        .comment-media-preview button svg {
-            width: 12px;
-            height: 12px;
-        }
-
-        /* ─── COMMENT PILL INPUT ─── */
-        .comment-pill {
-            flex: 1;
-            min-width: 0;
-            display: flex;
-            align-items: flex-end;
-            gap: 2px;
-            background: var(--inp);
-            border: 1px solid var(--brd);
-            border-radius: 26px;
-            padding: 4px 6px 4px 16px;
-            transition: border-color .15s;
-        }
-        [data-theme="dark"] .comment-pill {
-            background: #242428;
-            border-color: #242428;
-        }
-        .comment-pill:focus-within {
-            border-color: #7C3AED;
-        }
-        .comment-pill .comment-textarea-wrap {
-            flex: 1;
-            min-width: 0;
-            position: relative;
-        }
-        .comment-pill .comment-textarea-wrap textarea {
-            display: block;
-            width: 100%;
-            height: 40px;
-            min-height: 40px;
-            max-height: 100px;
-            padding: 10px 0 !important;
-            border: none !important;
-            outline: none !important;
-            box-shadow: none !important;
-            background: transparent !important;
-            color: var(--text);
-            font-family: inherit;
-            font-size: 1rem;
-            line-height: 1.4;
-            resize: none;
-            border-radius: 0;
-        }
-        .comment-pill .comment-textarea-wrap textarea::placeholder {
-            color: var(--muted2);
-        }
-        .comment-pill .comment-icon-btn {
-            width: 36px;
-            height: 36px;
-            flex-shrink: 0;
-            padding: 0;
-            border: none;
-            border-radius: 50%;
-            background: transparent;
-            color: var(--muted);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-        }
-        .comment-pill .comment-icon-btn svg {
-            width: 22px;
-            height: 22px;
-        }
-        .comment-pill .comment-send-btn {
-            background: #7C3AED;
-            color: #fff;
-            margin-left: 2px;
-        }
-        .comment-pill .comment-send-btn svg {
-            width: 16px;
-            height: 16px;
-        }
-        .comment-pill .comment-send-btn:disabled {
-            display: none;
-        }
         /* ─── EXPLORE FULLSCREEN ─── */
         .explore-fullscreen,
         .market-fullscreen,
@@ -2186,80 +1444,6 @@
             opacity: .4;
         }
 
-        /* ─── COMMENT TRIGGER BUTTON & PINNED BADGE ─── */
-        .comment-menu-btn-top,
-        .reply-menu-btn-top {
-            background: none;
-            border: none;
-            color: var(--muted);
-            cursor: pointer;
-            padding: 2px 4px;
-            flex-shrink: 0;
-            font-size: 1rem;
-            line-height: 1;
-        }
-        .comment-pinned-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 3px;
-            font-size: .68rem;
-            font-weight: 700;
-            color: #7C3AED;
-            background: rgba(124, 58, 237, .12);
-            padding: 2px 7px;
-            border-radius: 6px;
-            margin-right: 6px;
-        }
-        .comment-pinned-badge svg {
-            width: 11px;
-            height: 11px;
-            fill: none;
-            stroke: currentColor;
-            stroke-width: 2.2;
-        }
-        .comment-edited-tag {
-            font-size: .68rem;
-            color: var(--muted);
-            margin-left: 4px;
-        }
-        .comment-edit-box textarea {
-            width: 100%;
-            background: var(--bg3);
-            border: 1px solid var(--brd);
-            border-radius: 10px;
-            padding: 8px 10px;
-            font-size: .85rem;
-            color: var(--text);
-            resize: none;
-            font-family: inherit;
-        }
-        .comment-edit-actions {
-            display: flex;
-            gap: 8px;
-            margin-top: 6px;
-        }
-        .comment-edit-actions button {
-            padding: 6px 14px;
-            border-radius: 8px;
-            border: none;
-            font-size: .78rem;
-            font-weight: 700;
-            cursor: pointer;
-        }
-        .comment-edit-save {
-            background: #7C3AED;
-            color: #fff;
-        }
-        .comment-edit-cancel {
-            background: var(--bg3);
-            color: var(--text);
-        }
-
-        .similar-posts-section {
-            padding: 12px 0 4px;
-            border-bottom: 1px solid var(--brd);
-            margin-bottom: 8px;
-        }
         .similar-posts-title {
             font-size: .8rem;
             font-weight: 700;
@@ -2713,63 +1897,6 @@
         <span id="toast-message" class="fu-toast-message"></span>
     </div>
 
-    <!-- ===== LIGHTBOX ===== -->
-    <div class="lightbox-modal" id="lightbox">
-        <div class="gallery-lightbox-header">
-            <button class="lightbox-close" id="galleryLightboxClose">&times;</button>
-            <span class="gallery-lightbox-counter" id="galleryLightboxCounter"></span>
-            <span style="width:34px;"></span>
-        </div>
-        <div class="lightbox-media-area" id="lightboxMediaArea">
-            <div class="gallery-lightbox-track" id="galleryLightboxTrack"></div>
-            <div class="gallery-lightbox-dots" id="galleryLightboxDots"></div>
-        </div>
-    </div>
-
-    <!-- ===== LIGHTBOX COMMENTS SHEET ===== -->
-    <div class="lightbox-comments-overlay" id="lightboxCommentsOverlay">
-        <div class="lightbox-comments-sheet">
-            <div class="lightbox-comments-header">
-                <h3>Replies <span id="lightboxCommentsCount"></span></h3>
-                <button id="lightboxCommentsCloseBtn" aria-label="Close" data-i18n="Close" data-i18n-attr="aria-label">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                </button>
-            </div>
-            <div class="lightbox-comments-body">
-                <div id="lightbox-comments-post-header"></div>
-                <div id="lightbox-comments-list"></div>
-            </div>
-            <div class="lightbox-comments-inputbar">
-                <div id="lightbox-comment-media-preview" class="comment-media-preview" style="display:none;">
-                    <img id="lightbox-comment-media-preview-img" src="" alt="">
-                    <button type="button" id="lightbox-comment-media-remove-btn" aria-label="Remove media">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                    </button>
-                </div>
-                <input type="file" id="lightbox-comment-media-input" accept="image/jpeg,image/png,image/webp" hidden>
-                <div class="comment-pill">
-                    <div class="comment-textarea-wrap">
-                        <textarea id="lightbox-comment-textarea" placeholder="Got something to comment?" rows="1"></textarea>
-                    </div>
-                    <button type="button" id="lightbox-comment-expand-btn" class="comment-icon-btn" aria-label="Expand">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-                    </button>
-                    <button type="button" id="lightbox-comment-media-btn" class="comment-icon-btn" aria-label="Add image">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-                    </button>
-                    <button type="button" id="lightbox-comment-submit-btn" class="comment-icon-btn comment-send-btn" aria-label="Send" disabled data-i18n="Send" data-i18n-attr="aria-label">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22l-4-9-9-4z"/></svg>
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ===== COMMENT IMAGE VIEWER ===== -->
-    <div id="commentImageViewer" class="cimg-viewer">
-        <button type="button" class="cimg-close" aria-label="Close" data-i18n="Close" data-i18n-attr="aria-label">&times;</button>
-        <img id="cimgImg" src="" alt="">
-    </div>
 
     <!-- ===== SHARE MODAL ===== -->
     <div id="share-modal">
@@ -3080,11 +2207,6 @@
             // CONSTANTS & GLOBAL STATE
             // ───────────────────────────────────────────────────────────────
 
-            const CVK = 'freeupper_comments_visible';
-            const REPLY_BATCH = 3;
-            const INITIAL_COMMENT_DISPLAY = 10;
-            const COMMENT_LOAD_MORE = 10;
-
             let allPosts = [];
             let appData = {
                 posts: [],
@@ -3107,17 +2229,6 @@
             let currentSortMethod = 'foryou';
             let searchQuery = '';
 
-            let currentPostId = null,
-                replyTarget = null,
-                exploreReplyTarget = null,
-                expandedThreads = new Map();
-
-            // ─── COMMENT MEDIA (selection/preview + upload) ───
-            let globalCommentMedia = null;
-            let exploreCommentMedia = null;
-            let lightboxCommentMedia = null;
-            const COMMENT_MEDIA_MAX_BYTES = 10 * 1024 * 1024; // 10MB
-
             const tabScrollPositions = { home: 0, explore: 0, market: 0 };
             let lastScrollY = 0,
                 bottomNavHidden = false;
@@ -3128,25 +2239,6 @@
             let _lockedScrollY = 0;
             let _scrollSafetyTimer = null;
 
-            // ─── GALLERY STATE ───
-            let _galleryState = { items: [], index: 0, postId: null, resumeState: null };
-
-            // ─── LIGHTBOX SCROLL LOCK FLAG ───
-            let _lightboxScrollLocked = false;
-
-            // ─── LIGHTBOX COMMENTS SHEET STATE ───
-            let _lightboxCommentsPostId = null;
-            let _lightboxReplyTarget = null;
-
-            // ─── COMMENT SORT ───
-            let currentCommentSort = {};
-
-            // ─── COMMENT LIKE STATE ───
-            let locallyLikedComments = new Map();
-
-            // ─── COMMENTS FETCH TOKEN ───
-            let _commentsFetchToken = {};
-            let _commentsCache = {};
 
             // ───────────────────────────────────────────────────────────────
             // HELPERS
@@ -3230,6 +2322,56 @@
                 set: (_, k, v) => { _postBuilders().ytState[k] = v; return true; },
                 has: (_, k) => k in _postBuilders().ytState
             });
+
+            // ─── POST SYSTEM (Phase 3 viewer/comments) ────────────────────
+            // Viewer + comments live in post-viewer.js as one lazily-created
+            // singleton overlay. This page registers its state/services as
+            // their context and keeps thin aliases so call sites (Home,
+            // Notes, single-post/deep-link) are unchanged.
+            window.FreeUpperPostViewerContext = {
+                escapeHtml, truncateName, formatCount, formatRelativeTime,
+                getCurrentUser, showToast, lockBodyScroll, unlockBodyScroll,
+                pauseAllVideos, toggleReaction, toggleBookmarkUI, openShareModal,
+                triggerRepostFromFeed, buildActionsRow, buildFollowButton, svgEye,
+                getPosts: () => allPosts,
+                getAppPosts: () => appData.posts,
+                getUiPage: () => uiPage,
+            };
+            const _viewer = () => window.FreeUpperPostViewer;
+            const _viewerStateFallback = { expandedThreads: new Map() };
+            const viewerState = new Proxy({}, {
+                get: (_, k) => (_viewer() ? _viewer().state : _viewerStateFallback)[k],
+                set: (_, k, v) => { (_viewer() ? _viewer().state : _viewerStateFallback)[k] = v; return true; },
+            });
+            const _vfn = name => (...a) => _viewer() && _viewer()[name] ? _viewer()[name](...a) : undefined;
+            const registerPostView = _vfn('registerPostView');
+            const openGalleryLightbox = _vfn('open');
+            const closeLightbox = _vfn('close');
+            const openLightboxCommentsSheet = _vfn('openComments');
+            const closeLightboxCommentsSheet = _vfn('closeComments');
+            const getCommentSort = (...a) => _viewer() ? _viewer().getCommentSort(...a) : 'top';
+            const openCommentSortModal = _vfn('openCommentSortModal');
+            const closeCommentSortModal = _vfn('closeCommentSortModal');
+            const getVisibleComments = (...a) => _viewer() ? _viewer().getVisibleComments(...a) : 10;
+            const commentSkeletons = (...a) => _viewer() ? _viewer().commentSkeletons(...a) : '';
+            const openCommentActionsMenu = _vfn('openCommentActionsMenu');
+            const startEditComment = _vfn('startEditComment');
+            const confirmDeleteComment = _vfn('confirmDeleteComment');
+            const togglePinCommentUI = _vfn('togglePinCommentUI');
+            const reportCommentUI = _vfn('reportCommentUI');
+            const setupCommentListDelegation = _vfn('setupCommentListDelegation');
+            const updateExploreReplyContextUI = _vfn('updateExploreReplyContextUI');
+            const cancelReply = _vfn('cancelReply');
+            const cancelExploreReply = _vfn('cancelExploreReply');
+            const clearCommentMedia = _vfn('clearCommentMedia');
+            const handleCommentMediaSelect = _vfn('handleCommentMediaSelect');
+            const submitCommentFromBar = _vfn('submitCommentFromBar');
+            const submitExploreComment = _vfn('submitExploreComment');
+            const setCommentBarVisible = _vfn('setCommentBarVisible');
+            const refreshCommentsList = _vfn('refreshCommentsList');
+            const updateCommentCount = _vfn('updateCommentCount');
+            const buildCommentsOffIllustration = (...a) => _viewer() ? _viewer().buildCommentsOffIllustration(...a) : '';
+            const applyCommentBarLockState = _vfn('applyCommentBarLockState');
 
             function formatCount(n) {
                 n = Number(n) || 0;
@@ -3371,873 +2513,6 @@
 
             function svgEye() { return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19V10"/><path d="M12 19V5"/><path d="M20 19V14"/></svg>'; }
 
-            // ─── GALLERY LIGHTBOX ───────────────────────────────────────────
-            const _viewedPostsSession = new Set();
-
-            function registerPostView(postId) {
-                if (!postId || _viewedPostsSession.has(postId)) return;
-                if (!(window.PostsAPI && window.PostsAPI.incrementView)) return;
-                window._viewInFlight = window._viewInFlight || new Set();
-                if (window._viewInFlight.has(postId)) return;
-                window._viewInFlight.add(postId);
-                const post = allPosts.find(p => p.id === postId);
-                window.PostsAPI.incrementView(postId).then(result => {
-                    if (!result || !result.success) return;
-                    _viewedPostsSession.add(postId);
-                    if (!post) return;
-                    if (typeof result.views === 'number') post.views = result.views;
-                    else if (result.counted) post.views = (post.views || 0) + 1;
-                    if (currentPostId === postId) {
-                        document.querySelectorAll('.replies-views-line span').forEach(el => el.textContent = formatCount(post.views) + ' views');
-                    }
-                }).catch(() => {}).finally(() => {
-                    window._viewInFlight.delete(postId);
-                });
-            }
-
-            function openGalleryLightbox(mediaItems, startIndex, postId, resumeState) {
-                _galleryState = { items: mediaItems || [], index: startIndex || 0, postId: postId || null, resumeState: resumeState || null };
-                renderGalleryTrack();
-                document.getElementById('lightbox').classList.add('show');
-                if (!_lightboxScrollLocked) {
-                    lockBodyScroll();
-                    _lightboxScrollLocked = true;
-                }
-                pauseAllVideos();
-                setupLightboxNextPostSwipe(postId);
-                if (postId) registerPostView(postId);
-                if (isLbSplit()) {
-                    if (postId && !_lbPanelDismissed) openLightboxCommentsSheet(postId);
-                    else closeLightboxCommentsSheet();
-                }
-            }
-
-            // ─── LIGHTBOX VIDEO CONTROLS (scrubber with inline mute/play) ───
-            function lbMuteIconSVG(muted) {
-                return muted
-                    ? '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>'
-                    : '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
-            }
-
-            function getActiveLightboxVideo() {
-                const track = document.getElementById('galleryLightboxTrack');
-                if (!track) return null;
-                return track.querySelector(`[data-lb-index="${_galleryState.index}"] [data-lb-video]`);
-            }
-
-            function updateLbScrubberUI(vid) {
-                const wrap = document.getElementById('lbScrubberWrap');
-                const fill = document.getElementById('lbScrubberFill');
-                const thumb = document.getElementById('lbScrubberThumb');
-                if (!wrap) return;
-                if (!vid || !vid.duration) { wrap.classList.remove('active'); return; }
-                wrap.classList.add('active');
-                const pct = Math.min(100, (vid.currentTime / vid.duration) * 100);
-                if (fill) fill.style.width = pct + '%';
-                if (thumb) thumb.style.left = pct + '%';
-            }
-
-            function updateLbPlayPauseIcon(vid) {
-                const btn = document.getElementById('lbPlayPauseBtn');
-                if (!btn || !vid) return;
-                btn.innerHTML = vid.paused
-                    ? '<svg viewBox="0 0 24 24" fill="#fff"><polygon points="5 3 19 12 5 21 5 3"/></svg>'
-                    : '<svg viewBox="0 0 24 24" fill="#fff"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
-            }
-
-            function updateLbMuteIcon(vid) {
-                const btn = document.getElementById('lbMuteBtn');
-                if (!btn || !vid) return;
-                btn.innerHTML = lbMuteIconSVG(vid.muted);
-            }
-
-            function toggleActiveLightboxPlayback() {
-                const vid = getActiveLightboxVideo();
-                if (!vid) return;
-                if (vid.paused) vid.play().catch(() => {}); else vid.pause();
-                updateLbPlayPauseIcon(vid);
-            }
-
-            function setupLightboxVideoControls(vid, i) {
-                if (vid._lbInit) return;
-                vid._lbInit = true;
-                vid.addEventListener('timeupdate', () => { if (i === _galleryState.index) updateLbScrubberUI(vid); });
-                vid.addEventListener('loadedmetadata', () => { if (i === _galleryState.index) updateLbScrubberUI(vid); });
-                vid.addEventListener('play', () => { if (i === _galleryState.index) updateLbPlayPauseIcon(vid); });
-                vid.addEventListener('pause', () => { if (i === _galleryState.index) updateLbPlayPauseIcon(vid); });
-            }
-
-            function seekLbVideo(e) {
-                const vid = getActiveLightboxVideo();
-                const track = document.getElementById('lbScrubberTrack');
-                if (!vid || !vid.duration || !track) return;
-                const rect = track.getBoundingClientRect();
-                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-                const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-                vid.currentTime = pct * vid.duration;
-                updateLbScrubberUI(vid);
-            }
-
-            function buildLbScrubberHTML() {
-                return `<div class="lb-scrubber-wrap" id="lbScrubberWrap">
-                        <div class="lb-scrubber-track" id="lbScrubberTrack">
-                            <div class="lb-scrubber-track-line"></div>
-                            <div class="lb-scrubber-fill" id="lbScrubberFill"></div>
-                            <div class="lb-scrubber-thumb" id="lbScrubberThumb"></div>
-                        </div>
-                        <button type="button" class="lb-mute-btn" id="lbMuteBtn" aria-label="Toggle sound"></button>
-                        <button type="button" class="lb-playpause-btn" id="lbPlayPauseBtn" aria-label="Play or pause"></button>
-                    </div>`;
-            }
-
-            let _lbFeedList = [];
-            let _lbFeedIndex = -1;
-
-            function setupLightboxNextPostSwipe(postId) {
-                _lbFeedList = allPosts.filter(p => getMediaItems(p).some(m => m.type === 'video'));
-                _lbFeedIndex = _lbFeedList.findIndex(p => p.id === postId);
-            }
-
-            function goToNextLightboxPost() {
-                if (_lbFeedIndex < 0 || _lbFeedIndex >= _lbFeedList.length - 1) { showToast(window.fuT('No more videos')); return; }
-                const next = _lbFeedList[_lbFeedIndex + 1];
-                openGalleryLightbox(getMediaItems(next), 0, next.id);
-            }
-
-            // ─── FREE VIDEO BUFFERS BEFORE REBUILDING TRACK ───
-            function releaseGalleryVideos(track) {
-                if (!track) return;
-                track.querySelectorAll('video').forEach(v => {
-                    try { v.pause(); } catch (e) {}
-                    try { v.removeAttribute('src'); v.load(); } catch (e) {}
-                });
-            }
-
-            function renderGalleryTrack() {
-                const track = document.getElementById('galleryLightboxTrack');
-                const dots = document.getElementById('galleryLightboxDots');
-                const counter = document.getElementById('galleryLightboxCounter');
-                const { items, index, postId } = _galleryState;
-                releaseGalleryVideos(track);
-                track.innerHTML = items.map((it, i) => {
-                    const isYouTube = it.type === 'video' && isYouTubeUrl(it.url || '');
-                    const isVideo = it.type === 'video' && !isYouTube;
-
-                    if (isYouTube) {
-                        const ytId = extractYouTubeId(it.url);
-                        const idx = 'lb' + i;
-                        if (!ytId) return `<div class="gallery-lightbox-slide"></div>`;
-                        ytState[idx] = { muted: false, playing: true };
-                        return `<div class="gallery-lightbox-slide">
-                            <div class="ig-video-wrap" style="width:100%;height:100%;margin:0;border-radius:0;">
-                              <div class="yt-wrap" style="height:100%;padding-bottom:0;">
-                                <iframe id="yt-${idx}" src="https://www.youtube.com/embed/${ytId}?autoplay=1&loop=0&mute=0&controls=0&modestbranding=1&rel=0&showinfo=0&enablejsapi=1&playsinline=1&origin=${encodeURIComponent(window.location.origin)}" allow="autoplay; encrypted-media" allowfullscreen loading="lazy" onload="initYtListener('${idx}')"></iframe>
-                                <div class="yt-tap" id="ytTap-${idx}" onclick="toggleYtControls('${idx}')"></div>
-                                <div class="yt-mute-badge" id="ytMuteBadge-${idx}">
-                                  <svg id="ytMuteIco-${idx}" viewBox="0 0 24 24"></svg>
-                                </div>
-                                <div class="yt-pause-icon" id="ytPauseIcon-${idx}">
-                                  <svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-                                </div>
-                                <div class="yt-progress" id="ytProg-${idx}" onclick="seekYoutube(event, '${idx}')">
-                                  <div class="yt-progress-fill" id="ytProgFill-${idx}"></div>
-                                  <div class="yt-progress-thumb" id="ytProgThumb-${idx}"></div>
-                                </div>
-                              </div>
-                            </div>
-                        </div>`;
-                    }
-                    if (!isVideo) return `<div class="gallery-lightbox-slide"><img src="${it.url}" class="gallery-lightbox-media" alt=""></div>`;
-                    return `<div class="gallery-lightbox-slide">
-                        <div class="lb-video-wrap" data-lb-index="${i}">
-                            <video src="${it.url}" playsinline class="gallery-lightbox-media" data-lb-video></video>
-                        </div>
-                    </div>`;
-                }).join('');
-                track.style.transition = 'none';
-                track.style.transform = `translateX(-${index * 100}%)`;
-                requestAnimationFrame(() => { track.style.transition = 'transform .3s ease'; });
-                counter.textContent = items.length > 1 ? `${index + 1} / ${items.length}` : '';
-                dots.innerHTML = items.length > 1
-                    ? items.map((_, i) => `<span class="gallery-dot ${i === index ? 'active' : ''}"></span>`).join('')
-                    : '';
-
-                track.querySelectorAll('[data-lb-video]').forEach((vid, i) => {
-                    setupLightboxVideoControls(vid, i);
-                    if (i === index) {
-                        const resume = _galleryState.resumeState;
-                        const applyResume = () => {
-                            if (resume) {
-                                try { vid.currentTime = resume.time; vid.muted = resume.muted; } catch (e) {}
-                            } else {
-                                vid.muted = false;
-                            }
-                            vid.play().catch(() => {
-                                vid.muted = true;
-                                vid.play().catch(() => {});
-                            });
-                            updateLbPlayPauseIcon(vid);
-                            updateLbMuteIcon(vid);
-                        };
-                        if (resume && vid.readyState < 1) {
-                            vid.addEventListener('loadedmetadata', applyResume, { once: true });
-                        } else {
-                            applyResume();
-                        }
-                    } else {
-                        vid.pause();
-                    }
-                });
-
-                document.getElementById('lightbox').classList.remove('ui-hidden');
-
-                const post = postId ? allPosts.find(p => p.id === postId) : null;
-                let footer = document.getElementById('galleryLightboxFooter');
-                if (post) {
-                    if (!footer) {
-                        footer = document.createElement('div');
-                        footer.id = 'galleryLightboxFooter';
-                        footer.className = 'gallery-lightbox-footer';
-                        document.getElementById('lightbox').appendChild(footer);
-                        footer.addEventListener('click', (e) => {
-                            e.stopPropagation();
-                            const t = e.target;
-                            const pid = _galleryState.postId;
-                            if (!pid) return;
-                            if (t.closest('.lightbox-caption-seemore')) {
-                                const btn = t.closest('.lightbox-caption-seemore');
-                                const textEl = document.getElementById('lightboxCaptionText');
-                                if (textEl) {
-                                    const expanded = textEl.classList.toggle('expanded');
-                                    btn.textContent = expanded ? 'See less' : 'See more';
-                                }
-                                return;
-                            }
-                            if (t.closest('.follow-btn')) return;
-                            if (t.closest('.lightbox-author-row')) {
-                                const uid = t.closest('.lightbox-author-row').dataset.lightboxAuthor;
-                                if (uid) { closeLightbox(); window.Router.openProfile(uid); }
-                                return;
-                            }
-                            if (t.closest('.reaction-btn')) { toggleReaction(pid); return; }
-                            if (t.closest('.bookmark-badge')) {
-                                const article = document.querySelector(`article[data-post-id="${pid}"]`) ||
-                                    document.querySelector(`.single-post-container[data-post-id="${pid}"]`);
-                                if (article) toggleBookmarkUI(article);
-                                return;
-                            }
-                            if (t.closest('.share-btn')) { openShareModal(pid); return; }
-                            if (t.closest('[data-repost-btn]')) { triggerRepostFromFeed(t.closest('[data-repost-btn]'), pid); return; }
-                            if (t.closest('.comment-btn')) {
-                                window.FUSound?.interaction?.('comment');
-                                if (isLbSplit()) {
-                                    const _lbOverlay = document.getElementById('lightboxCommentsOverlay');
-                                    if (!_lbOverlay.classList.contains('open')) {
-                                        _lbPanelDismissed = false;
-                                        openLightboxCommentsSheet(pid);
-                                    }
-                                    const _lbFocus = document.getElementById('lightbox-comment-textarea');
-                                    if (_lbFocus && !_lbFocus.disabled) _lbFocus.focus();
-                                } else {
-                                    openLightboxCommentsSheet(pid);
-                                }
-                                return;
-                            }
-                        });
-                    }
-                    footer.innerHTML = buildLightboxCaptionHTML(post) + buildLbScrubberHTML() + buildActionsRow(post);
-                    footer.style.display = 'block';
-                    setTimeout(() => {
-                        const strack = document.getElementById('lbScrubberTrack');
-                        if (strack && !strack._lbBound) {
-                            strack._lbBound = true;
-                            strack.addEventListener('click', seekLbVideo);
-                            strack.addEventListener('touchstart', seekLbVideo, { passive: true });
-                        }
-                        const muteBtn = document.getElementById('lbMuteBtn');
-                        const playBtn = document.getElementById('lbPlayPauseBtn');
-                        if (muteBtn && !muteBtn._lbBound) {
-                            muteBtn._lbBound = true;
-                            muteBtn.addEventListener('click', (e) => {
-                                e.stopPropagation();
-                                const vid = getActiveLightboxVideo();
-                                if (!vid) return;
-                                vid.muted = !vid.muted;
-                                updateLbMuteIcon(vid);
-                            });
-                        }
-                        if (playBtn && !playBtn._lbBound) {
-                            playBtn._lbBound = true;
-                            playBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleActiveLightboxPlayback(); });
-                        }
-                        const activeVid = getActiveLightboxVideo();
-                        updateLbScrubberUI(activeVid);
-                        updateLbMuteIcon(activeVid);
-                        updateLbPlayPauseIcon(activeVid);
-                    }, 0);
-                } else if (footer) {
-                    footer.style.display = 'none';
-                }
-            }
-
-            function galleryGoTo(i) {
-                const { items } = _galleryState;
-                if (!items.length) return;
-                _galleryState.index = Math.max(0, Math.min(items.length - 1, i));
-                document.getElementById('galleryLightboxTrack').style.transform = `translateX(-${_galleryState.index * 100}%)`;
-                document.getElementById('galleryLightboxCounter').textContent =
-                    items.length > 1 ? `${_galleryState.index + 1} / ${items.length}` : '';
-                document.querySelectorAll('#galleryLightboxDots .gallery-dot').forEach((d, i2) =>
-                    d.classList.toggle('active', i2 === _galleryState.index));
-                const activeVid = getActiveLightboxVideo();
-                if (activeVid) {
-                    updateLbScrubberUI(activeVid);
-                    updateLbMuteIcon(activeVid);
-                    updateLbPlayPauseIcon(activeVid);
-                }
-            }
-
-            function closeLightbox() {
-                const track = document.getElementById('galleryLightboxTrack');
-                releaseGalleryVideos(track);
-                document.getElementById('lightbox').classList.remove('show');
-                document.getElementById('lightbox').classList.remove('ui-hidden');
-                document.getElementById('lightbox').classList.remove('lb-split');
-                unlockBodyScroll();
-                _lightboxScrollLocked = false;
-                track.innerHTML = '';
-                const footer = document.getElementById('galleryLightboxFooter');
-                if (footer) footer.style.display = 'none';
-                _lbPanelDismissed = false;
-                closeLightboxCommentsSheet();
-            }
-
-            // ─── COMMENT IMAGE VIEWER ───
-            function openCommentImageViewer(url) {
-                const v = document.getElementById('commentImageViewer');
-                const img = document.getElementById('cimgImg');
-                if (!v || !img || !url) return;
-                img.style.transition = 'none';
-                img.style.transform = '';
-                v.style.background = '#000';
-                img.src = url;
-                v.classList.add('show');
-            }
-
-            function closeCommentImageViewer() {
-                const v = document.getElementById('commentImageViewer');
-                const img = document.getElementById('cimgImg');
-                if (!v || !img || !v.classList.contains('show')) return;
-                v.classList.remove('show');
-                setTimeout(() => {
-                    if (v.classList.contains('show')) return;
-                    img.src = '';
-                    img.style.transform = '';
-                    v.style.background = '#000';
-                }, 220);
-            }
-
-            (function setupCommentImageViewer() {
-                const v = document.getElementById('commentImageViewer');
-                const img = document.getElementById('cimgImg');
-                if (!v || !img) return;
-                let sx = 0, sy = 0, dx = 0, dy = 0, dragging = false, moved = false;
-                const dist = () => Math.hypot(dx, dy);
-
-                v.addEventListener('touchstart', e => {
-                    if (e.touches.length !== 1) { dragging = false; return; }
-                    sx = e.touches[0].clientX;
-                    sy = e.touches[0].clientY;
-                    dx = 0; dy = 0; moved = false; dragging = true;
-                    img.style.transition = 'none';
-                }, { passive: true });
-
-                v.addEventListener('touchmove', e => {
-                    if (!dragging || e.touches.length !== 1) return;
-                    dx = e.touches[0].clientX - sx;
-                    dy = e.touches[0].clientY - sy;
-                    if (dist() > 10) moved = true;
-                    const s = Math.max(0.7, 1 - dist() / 1200);
-                    img.style.transform = `translate(${dx}px, ${dy}px) scale(${s})`;
-                    v.style.background = `rgba(0,0,0,${Math.max(0.15, 1 - dist() / 400)})`;
-                }, { passive: true });
-
-                const end = () => {
-                    if (!dragging) return;
-                    dragging = false;
-                    if (dist() > 90) { closeCommentImageViewer(); return; }
-                    img.style.transition = 'transform .2s ease';
-                    img.style.transform = '';
-                    v.style.background = '#000';
-                };
-                v.addEventListener('touchend', end, { passive: true });
-                v.addEventListener('touchcancel', end, { passive: true });
-
-                v.addEventListener('click', () => {
-                    if (moved) { moved = false; return; }
-                    closeCommentImageViewer();
-                });
-            })();
-
-            window.openCommentImageViewer = openCommentImageViewer;
-            window.closeCommentImageViewer = closeCommentImageViewer;
-
-            (function setupGallerySwipe() {
-                const track = document.getElementById('galleryLightboxTrack');
-                if (!track) return;
-                let sx = 0, dragging = false;
-                track.addEventListener('touchstart', e => { sx = e.touches[0].clientX; dragging = true; }, { passive: true });
-                track.addEventListener('touchend', e => {
-                    if (!dragging) return;
-                    dragging = false;
-                    const dx = sx - e.changedTouches[0].clientX;
-                    if (Math.abs(dx) < 40) return;
-                    if (_galleryState.items.length > 1) {
-                        galleryGoTo(_galleryState.index + (dx > 0 ? 1 : -1));
-                        return;
-                    }
-                    const current = _galleryState.items[_galleryState.index];
-                    if (!current || current.type !== 'video') closeLightbox();
-                }, { passive: true });
-            })();
-
-            (function setupLightboxReelsSwipe() {
-                const modal = document.getElementById('lightbox');
-                if (!modal) return;
-                let startX = 0, startY = 0, startT = 0;
-                let dragging = false, axis = null, mode = null, peek = null, busy = false;
-                const H = () => window.innerHeight;
-
-                function movers() {
-                    return [
-                        document.getElementById('lightboxMediaArea'),
-                        document.getElementById('galleryLightboxFooter')
-                    ].filter(Boolean);
-                }
-
-                function move(dy, animate) {
-                    const tr = animate ? 'transform .25s cubic-bezier(.4,0,.2,1)' : 'none';
-                    movers().forEach(el => {
-                        el.style.transition = tr;
-                        el.style.transform = `translateY(${dy}px)`;
-                    });
-                    if (peek) {
-                        peek.style.transition = tr;
-                        peek.style.transform = `translateY(${(mode === 'next' ? H() : -H()) + dy}px)`;
-                    }
-                }
-
-                function reset() {
-                    movers().forEach(el => { el.style.transition = ''; el.style.transform = ''; });
-                }
-
-                function cleanupPeek() {
-                    if (peek) { peek.remove(); peek = null; }
-                }
-
-                function buildPeek(post, offset) {
-                    const first = getMediaItems(post)[0];
-                    const el = document.createElement('div');
-                    el.className = 'lb-peek';
-                    el.style.transform = `translateY(${offset}px)`;
-                    if (first && first.url) {
-                        if (first.type === 'video' && !isYouTubeUrl(first.url)) {
-                            el.innerHTML = `<video src="${first.url}#t=0.1" muted playsinline preload="auto"></video>`;
-                        } else if (first.type !== 'video') {
-                            el.innerHTML = `<img src="${first.url}" alt="">`;
-                        }
-                    }
-                    modal.insertBefore(el, modal.firstChild);
-                    return el;
-                }
-
-                function begin(dy) {
-                    const hasNext = _lbFeedIndex >= 0 && _lbFeedIndex < _lbFeedList.length - 1;
-                    const hasPrev = _lbFeedIndex > 0;
-                    if (dy < 0) mode = hasNext ? 'next' : 'bounce';
-                    else mode = hasPrev ? 'prev' : 'dismiss';
-                    if (mode === 'next') peek = buildPeek(_lbFeedList[_lbFeedIndex + 1], H());
-                    if (mode === 'prev') peek = buildPeek(_lbFeedList[_lbFeedIndex - 1], -H());
-                }
-
-                function apply(dy) {
-                    let m = 0;
-                    if (mode === 'next') m = Math.min(0, dy);
-                    else if (mode === 'prev' || mode === 'dismiss') m = Math.max(0, dy);
-                    else m = Math.max(-90, Math.min(0, dy * 0.3));
-                    move(m, false);
-                }
-
-                function commitSwap(post, finalDy) {
-                    busy = true;
-                    move(finalDy, true);
-                    setTimeout(() => {
-                        const p = peek;
-                        peek = null;
-                        reset();
-                        openGalleryLightbox(getMediaItems(post), 0, post.id);
-                        busy = false;
-                        if (!p) return;
-                        const done = () => { if (p.isConnected) p.remove(); };
-                        const vid = getActiveLightboxVideo();
-                        if (vid) {
-                            vid.addEventListener('playing', () => setTimeout(done, 80), { once: true });
-                            setTimeout(done, 1500);
-                        } else {
-                            setTimeout(done, 100);
-                        }
-                    }, 260);
-                }
-
-                function finish(dy, dt) {
-                    const dist = Math.abs(dy);
-                    const fast = dist > 40 && dist / Math.max(dt, 1) > 0.5;
-                    const commit = dist > H() * 0.18 || fast;
-
-                    if (mode === 'next' && dy < 0 && commit) {
-                        commitSwap(_lbFeedList[_lbFeedIndex + 1], -H());
-                        return;
-                    }
-                    if (mode === 'prev' && dy > 0 && commit) {
-                        commitSwap(_lbFeedList[_lbFeedIndex - 1], H());
-                        return;
-                    }
-                    if (mode === 'dismiss' && dy > 0 && (dist > 120 || fast)) {
-                        busy = true;
-                        move(H(), true);
-                        setTimeout(() => { closeLightbox(); reset(); busy = false; }, 230);
-                        return;
-                    }
-                    if (mode === 'bounce' && dy < -40 && _lbFeedIndex >= 0) showToast(window.fuT('No more videos'));
-                    busy = true;
-                    move(0, true);
-                    setTimeout(() => { cleanupPeek(); reset(); busy = false; }, 260);
-                }
-
-                modal.addEventListener('touchstart', e => {
-                    if (busy || e.touches.length !== 1) return;
-                    if (e.target.closest('.gallery-lightbox-footer, .gallery-lightbox-header')) return;
-                    startX = e.touches[0].clientX;
-                    startY = e.touches[0].clientY;
-                    startT = Date.now();
-                    dragging = true;
-                    axis = null;
-                    mode = null;
-                }, { passive: true });
-
-                modal.addEventListener('touchmove', e => {
-                    if (!dragging || e.touches.length !== 1) return;
-                    const dy = e.touches[0].clientY - startY;
-                    const dx = e.touches[0].clientX - startX;
-                    if (axis === null) {
-                        if (Math.abs(dy) < 10 && Math.abs(dx) < 10) return;
-                        axis = Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
-                        if (axis === 'y') begin(dy);
-                    }
-                    if (axis !== 'y') return;
-                    apply(dy);
-                }, { passive: true });
-
-                modal.addEventListener('touchend', e => {
-                    if (!dragging) return;
-                    dragging = false;
-                    if (axis !== 'y') return;
-                    finish(e.changedTouches[0].clientY - startY, Date.now() - startT);
-                }, { passive: true });
-
-                modal.addEventListener('touchcancel', () => {
-                    if (dragging && axis === 'y') finish(0, 1);
-                    dragging = false;
-                }, { passive: true });
-            })();
-
-            function buildLightboxCaptionHTML(post) {
-                if (!post) return '';
-                const author = window.getAuthorFromProfile(post.profile);
-                const da = truncateName(author.name || '', 26);
-                const uname = author.username || (post.profile && post.profile.username) || '';
-                const usernameStr = uname ? '@' + escapeHtml(uname) : '';
-                const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(author.verified_status) : '';
-                const rawText = [post.title, post.content].filter(Boolean).join('\n').trim();
-                const captionHtml = rawText ? linkifyContent(rawText, post.mentions) : '';
-                return `<div class="lightbox-caption-block">
-                        <div class="lightbox-author-row" style="justify-content:space-between;" data-lightbox-author="${author.id}">
-                            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-                                <img src="${author.avatar || ''}" alt="">
-                                <div class="lightbox-author-info">
-                                    <div class="lightbox-author-name">${escapeHtml(da)} ${badgeHtml}</div>
-                                    <div class="lightbox-author-time">${usernameStr?usernameStr+' · ':''}${formatRelativeTime(post.timestamp || post.date)}</div>
-                                </div>
-                            </div>
-                            <div style="flex-shrink:0;">${buildFollowButton(post.user_id, da)}</div>
-                        </div>
-                        ${captionHtml ? `<div class="lightbox-caption-text" id="lightboxCaptionText">${captionHtml}</div>
-                        <button type="button" class="lightbox-caption-seemore" data-i18n=&#83;&#101;&#101;&#32;&#109;&#111;&#114;&#101;>See more</button>` : ''}
-                    </div>`;
-            }
-
-            // ─── LIGHTBOX TAP-TO-TOGGLE UI ───
-            (function setupLightboxTapToggle() {
-                const mediaArea = document.getElementById('lightboxMediaArea');
-                if (!mediaArea) return;
-                mediaArea.addEventListener('click', (e) => {
-                    if (e.target.closest('.plyr__controls') || e.target.closest('.plyr__control--overlaid')) return;
-                    if (e.target.closest('.lb-mute-btn') || e.target.closest('.lb-playpause-btn')) return;
-                    if (e.target.closest('.lb-scrubber-wrap')) return;
-                    if (e.target.closest('.yt-tap')) return;
-                    document.getElementById('lightbox').classList.toggle('ui-hidden');
-                });
-            })();
-
-            // ─── LIGHTBOX COMMENTS SHEET ─────────────────────────────────────
-            function lightboxExpandReplies(commentId, postId) {
-                expandedThreads.set(commentId, (expandedThreads.get(commentId) || 0) + REPLY_BATCH);
-                refreshCommentsList(postId, 'lightbox-comments-list');
-            }
-
-            function lightboxCollapseReplies(commentId, postId) {
-                expandedThreads.delete(commentId);
-                refreshCommentsList(postId, 'lightbox-comments-list');
-            }
-
-            function lightboxLoadMoreComments(postId) {
-                setCommentsVisible(postId, getVisibleComments(postId) + COMMENT_LOAD_MORE);
-                refreshCommentsList(postId, 'lightbox-comments-list');
-            }
-
-            function setupLightboxCommentsDelegation(postId) {
-                const container = document.getElementById('lightbox-comments-list');
-                if (!container) return;
-                container.onclick = function(e) {
-                    const t = e.target;
-                    if (t.closest('.comment-reply-btn') || t.closest('.reply-reply-btn')) {
-                        const btn = t.closest('.comment-reply-btn') || t.closest('.reply-reply-btn');
-                        const ci = btn.closest('[data-comment-id]')?.dataset.commentId;
-                        const un = btn.closest('[data-comment-id]')?.querySelector('.comment-username,.reply-username')?.textContent;
-                        if (ci) {
-                            _lightboxReplyTarget = ci;
-                            const ta = document.getElementById('lightbox-comment-textarea');
-                            const sendBtn = document.getElementById('lightbox-comment-submit-btn');
-                            if (ta && un) { ta.value = '@' + un.trim() + ' '; ta.focus(); }
-                            if (sendBtn && ta) sendBtn.disabled = !ta.value.trim();
-                        }
-                        return;
-                    }
-                    if (t.closest('.comment-like-btn') || t.closest('.reply-like-btn')) {
-                        toggleCommentLikeUI(t.closest('.comment-like-btn') || t.closest('.reply-like-btn'));
-                        return;
-                    }
-                    if (t.closest('.comment-show-more')) {
-                        e.stopPropagation();
-                        const btn = t.closest('.comment-show-more');
-                        const textEl = btn.previousElementSibling;
-                        if (textEl && textEl.classList.contains('comment-text')) toggleCommentExpand(btn, textEl);
-                        return;
-                    }
-                    if (t.closest('.expand-replies-btn')) {
-                        const ci = t.closest('.expand-replies-btn').dataset.commentId;
-                        if (ci) lightboxExpandReplies(ci, postId);
-                        return;
-                    }
-                    if (t.closest('.collapse-replies-btn')) {
-                        const ci = t.closest('.collapse-replies-btn').dataset.commentId;
-                        if (ci) lightboxCollapseReplies(ci, postId);
-                        return;
-                    }
-                    if (t.closest('.load-more-comments-btn')) { lightboxLoadMoreComments(postId); return; }
-                    if (t.closest('.mention-link')) {
-                        const uid = t.closest('.mention-link').dataset.userid;
-                        if (uid) { closeLightbox(); window.Router.openProfile(uid); }
-                        return;
-                    }
-                    if (t.closest('.comment-avatar') || t.closest('.reply-avatar-dot') || t.closest('.comment-username') || t.closest('.reply-username')) {
-                        const el = t.closest('.comment-avatar') || t.closest('.reply-avatar-dot') || t.closest('.comment-username') || t.closest('.reply-username');
-                        const uid = el.dataset.userId;
-                        if (uid) { closeLightbox(); window.Router.openProfile(uid); }
-                        return;
-                    }
-                };
-            }
-
-            function buildLbSheetHeaderHTML(post) {
-                if (!post) return '';
-                const author = window.getAuthorFromProfile(post.profile);
-                const da = truncateName(author.name || '', 26);
-                const uname = author.username || (post.profile && post.profile.username) || '';
-                const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(author.verified_status) : '';
-                const rawText = [post.title, post.content].filter(Boolean).join('\n').trim();
-                const captionHtml = rawText ? linkifyContent(rawText, post.mentions) : '';
-                const sortLbl = getCommentSort(post.id) === 'recent' ? 'Recent' : 'Top';
-                return `<div class="lb-sheet-header">
-                        <div class="lb-sheet-author-row" data-lightbox-sheet-author="${author.id}">
-                            <img src="${author.avatar || ''}" alt="">
-                            <div class="lb-sheet-author-info">
-                                <div class="lb-sheet-author-name">${escapeHtml(da)} ${badgeHtml}</div>
-                                ${uname?`<div class="lb-sheet-author-username">@${escapeHtml(uname)}</div>`:''}
-                            </div>
-                            <div>${buildFollowButton(post.user_id, da)}</div>
-                        </div>
-                        ${captionHtml ? `<div class="lb-sheet-caption clamp4" id="lbSheetCaption">${captionHtml}</div>
-                        <button type="button" class="lb-sheet-seemore" id="lbSheetSeeMore" data-i18n=&#83;&#101;&#101;&#32;&#109;&#111;&#114;&#101;>See more</button>` : ''}
-                        <div class="lb-sheet-meta-row">
-                            <span class="lb-sheet-views">${svgEye()}${formatCount(post.views||0)} views</span>
-                            <span class="lb-sheet-date">${formatRelativeTime(post.timestamp || post.date)}</span>
-                            <button class="comment-sort-btn" id="lightboxCommentSortBtn">
-                                <span id="lightboxCommentSortLabel">${sortLbl}</span>${svgChevronDown()}
-                            </button>
-                        </div>
-                    </div>`;
-            }
-
-            function openLightboxCommentsSheet(postId) {
-                window.FUSound?.interaction?.('comment');
-                const overlay = document.getElementById('lightboxCommentsOverlay');
-                if (!overlay) return;
-                const post = allPosts.find(p => p.id === postId);
-                const commentsOff = !!(post && post.commentsHidden);
-                if (commentsOff && !isLbSplit()) { showToast(window.fuT('Comments are turned off for this post'), 'o'); return; }
-                _lightboxCommentsPostId = postId;
-                _lightboxReplyTarget = null;
-                overlay.classList.add('open');
-                if (isLbSplit()) document.getElementById('lightbox').classList.add('lb-split');
-
-                const lbCount = document.getElementById('lightboxCommentsCount');
-                if (lbCount) lbCount.textContent = post ? formatCount(getCommentCount(post)) : '';
-
-                const header = document.getElementById('lightbox-comments-post-header');
-                if (header) {
-                    header.innerHTML = buildLbSheetHeaderHTML(post);
-                    const sortBtn = header.querySelector('#lightboxCommentSortBtn');
-                    if (sortBtn) sortBtn.onclick = () => openCommentSortModal(postId, 'lightbox-comments-list', 'lightboxCommentSortLabel');
-                    const authorRow = header.querySelector('.lb-sheet-author-row');
-                    if (authorRow) authorRow.addEventListener('click', (e) => {
-                        if (e.target.closest('.follow-btn')) return;
-                        closeLightboxCommentsSheet();
-                        closeLightbox();
-                        window.Router.openProfile(post.user_id);
-                    });
-                    requestAnimationFrame(() => {
-                        const cap = document.getElementById('lbSheetCaption');
-                        const more = document.getElementById('lbSheetSeeMore');
-                        if (cap && more) {
-                            if (cap.scrollHeight > cap.clientHeight + 2) {
-                                more.style.display = 'block';
-                                more.onclick = () => {
-                                    if (cap.classList.contains('clamp4')) {
-                                        cap.classList.remove('clamp4');
-                                        more.textContent = window.fuT('See less');
-                                    } else {
-                                        cap.classList.add('clamp4');
-                                        more.textContent = window.fuT('See more');
-                                    }
-                                };
-                            } else {
-                                more.style.display = 'none';
-                            }
-                        }
-                    });
-                }
-
-                const list = document.getElementById('lightbox-comments-list');
-                if (commentsOff) {
-                    if (list) list.innerHTML = buildCommentsOffIllustration();
-                } else {
-                    if (list) list.innerHTML = commentSkeletons(3);
-                    setupLightboxCommentsDelegation(postId);
-                    refreshCommentsList(postId, 'lightbox-comments-list');
-                }
-                const _lbTa = document.getElementById('lightbox-comment-textarea');
-                if (_lbTa) {
-                    _lbTa.disabled = commentsOff;
-                    _lbTa.placeholder = commentsOff ? 'Comments are turned off for this post' : 'Got something to comment?';
-                }
-                const ta = document.getElementById('lightbox-comment-textarea');
-                const sendBtn = document.getElementById('lightbox-comment-submit-btn');
-                if (ta) { ta.value = ''; ta.style.height = '40px'; }
-                if (sendBtn) sendBtn.disabled = true;
-                clearCommentMedia('lightbox');
-            }
-
-            let _lbPanelDismissed = false;
-
-            function isLbSplit() {
-                return window.matchMedia('(min-width: 768px)').matches;
-            }
-
-            function closeLightboxCommentsSheet() {
-                const overlay = document.getElementById('lightboxCommentsOverlay');
-                if (overlay) overlay.classList.remove('open');
-                const lbEl = document.getElementById('lightbox');
-                if (lbEl) lbEl.classList.remove('lb-split');
-                _lightboxCommentsPostId = null;
-                _lightboxReplyTarget = null;
-            }
-
-            async function submitLightboxComment() {
-                const ta = document.getElementById('lightbox-comment-textarea');
-                if (!ta || !_lightboxCommentsPostId) return;
-                const message = ta.value.trim();
-                if (!message && !lightboxCommentMedia) return showToast(window.fuT('Reply cannot be empty.'));
-                window.FUSound?.interaction?.('comment');
-                const mentions = window.Mentions ? window.Mentions.extractMentions(ta) : [];
-                const pi = _lightboxReplyTarget;
-                const postId = _lightboxCommentsPostId;
-                const mediaFile = lightboxCommentMedia?.file || null;
-                try {
-                    let imageUrl = '';
-                    if (mediaFile) {
-                        showToast(window.fuT('Uploading media...'));
-                        imageUrl = await window.AuthUser.uploadCommentMedia(mediaFile, () => {}) || '';
-                        if (!imageUrl) throw new Error('Media upload failed.');
-                    }
-                    await addComment(postId, pi, message, mentions, imageUrl);
-                    ta.value = '';
-                    ta.style.height = '40px';
-                    _lightboxReplyTarget = null;
-                    clearCommentMedia('lightbox');
-                    const sendBtn = document.getElementById('lightbox-comment-submit-btn');
-                    if (sendBtn) sendBtn.disabled = true;
-                    if (!pi) setCommentsVisible(postId, getVisibleComments(postId) + 1);
-                    await refreshCommentsList(postId, 'lightbox-comments-list');
-                    updateCommentCount(postId);
-                    showToast(pi ? 'Reply posted' : 'Comment posted');
-                } catch (err) {
-                    showToast(err.message || 'Failed to post reply', 'r');
-                }
-            }
-
-            (function setupLightboxCommentsBar() {
-                const closeBtn = document.getElementById('lightboxCommentsCloseBtn');
-                const overlay = document.getElementById('lightboxCommentsOverlay');
-                const ta = document.getElementById('lightbox-comment-textarea');
-                const sendBtn = document.getElementById('lightbox-comment-submit-btn');
-                const mediaBtn = document.getElementById('lightbox-comment-media-btn');
-                const mediaInput = document.getElementById('lightbox-comment-media-input');
-                const mediaRemoveBtn = document.getElementById('lightbox-comment-media-remove-btn');
-                if (closeBtn) closeBtn.addEventListener('click', () => {
-                    if (isLbSplit()) _lbPanelDismissed = true;
-                    closeLightboxCommentsSheet();
-                });
-                if (overlay) overlay.addEventListener('click', (e) => { if (e.target === overlay) closeLightboxCommentsSheet(); });
-                if (ta) {
-                    ta.addEventListener('input', function() {
-                        this.style.height = 'auto';
-                        this.style.height = Math.min(this.scrollHeight, 100) + 'px';
-                        if (sendBtn) sendBtn.disabled = !this.value.trim() && !lightboxCommentMedia;
-                    });
-                }
-                if (sendBtn) sendBtn.addEventListener('click', submitLightboxComment);
-                const lbExpandBtn = document.getElementById('lightbox-comment-expand-btn');
-                if (lbExpandBtn && ta) {
-                    lbExpandBtn.addEventListener('click', () => {
-                        ta.closest('.comment-textarea-wrap').classList.toggle('expanded');
-                        ta.focus();
-                    });
-                }
-                if (mediaBtn && mediaInput) mediaBtn.addEventListener('click', () => mediaInput.click());
-                if (mediaInput) mediaInput.addEventListener('change', (e) => handleCommentMediaSelect(e.target.files && e.target.files[0], 'lightbox'));
-                if (mediaRemoveBtn) mediaRemoveBtn.addEventListener('click', () => clearCommentMedia('lightbox'));
-            })();
 
             // ─── VIDEO AUTO-PLAY ─────────────────────────────────────────────
             let videoObserver = null;
@@ -4404,7 +2679,7 @@
             async function reloadPosts() {
                 if (profileDetailShell) {
                     // Detail actions already receive authoritative RPC counters; retain their post.
-                    const post=allPosts.find(p=>p.id===currentPostId);
+                    const post=allPosts.find(p=>p.id===viewerState.currentPostId);
                     if(post)document.querySelectorAll('[data-repost-btn]').forEach(el=>el.classList.toggle('reposted',!!post.myRepost));
                     return allPosts;
                 }
@@ -4783,7 +3058,7 @@
 
             function quoteNavigationSnapshot() {
                 return {
-                    postId: uiPage === 'single-post-explore' ? currentPostId : null,
+                    postId: uiPage === 'single-post-explore' ? viewerState.currentPostId : null,
                     page: uiPage === 'single-post-explore' ? (window._fullscreenReturnPage || 'home') : uiPage,
                     scroll: window.scrollY,
                     detailScroll: document.getElementById('explore-fullscreen')?.scrollTop || 0,
@@ -4827,7 +3102,7 @@
                 e.preventDefault(); e.stopPropagation();
                 if (quoteNavigationPending) return;
                 const id = new URL(card.href, location.href).searchParams.get('post');
-                if (!id || (uiPage === 'single-post-explore' && currentPostId === id)) return;
+                if (!id || (uiPage === 'single-post-explore' && viewerState.currentPostId === id)) return;
                 const source = quoteNavigationSnapshot();
                 const version = ++quoteNavigationVersion;
                 quoteNavigationPending = true;
@@ -4963,7 +3238,7 @@
                         document.querySelectorAll(`article[data-post-id="${postId}"]`).forEach(el => el.remove());
                         showToast(window.fuT('Post moved to Recently Deleted'));
                         closeShareModal();
-                        if (uiPage === 'single-post-explore' && currentPostId === postId) {
+                        if (uiPage === 'single-post-explore' && viewerState.currentPostId === postId) {
                             closeExploreFullscreen();
                         }
                     })
@@ -5014,7 +3289,7 @@
                     });
 
                     // full-screen post: comment section + input bar
-                    if (uiPage === 'single-post-explore' && currentPostId === postId) {
+                    if (uiPage === 'single-post-explore' && viewerState.currentPostId === postId) {
                         applyCommentBarLockState(commentsHidden);
                         const cl = document.getElementById('comments-list');
                         if (cl) {
@@ -5031,7 +3306,7 @@
                     }
 
                     // lightbox comment sheet
-                    if (commentsHidden && _lightboxCommentsPostId === postId) closeLightboxCommentsSheet();
+                    if (commentsHidden && viewerState._lightboxCommentsPostId === postId) closeLightboxCommentsSheet();
 
                     showToast(commentsHidden ? 'Comments turned off' : 'Comments turned on', 'g');
                     closeShareModal();
@@ -5285,733 +3560,6 @@
                 }
             }
 
-            // ─── COMMENT SORT ────────────────────────────────────────────────
-            function getCommentSort(postId) { return currentCommentSort[postId] || 'top'; }
-
-            function openCommentSortModal(postId, listId, labelId) {
-                listId = listId || 'comments-list';
-                labelId = labelId || 'commentSortLabel';
-                const modal = document.getElementById('commentSortModal');
-                const active = getCommentSort(postId);
-                modal.querySelectorAll('.report-reason-option').forEach(opt => {
-                    opt.classList.toggle('selected', opt.dataset.sort === active);
-                    opt.onclick = () => {
-                        currentCommentSort[postId] = opt.dataset.sort;
-                        const lbl = document.getElementById(labelId);
-                        if (lbl) lbl.textContent = opt.dataset.sort === 'top' ? 'Top' : 'Recent';
-                        closeCommentSortModal();
-                        refreshCommentsList(postId, listId);
-                    };
-                });
-                modal.classList.add('open');
-            }
-
-            function closeCommentSortModal() { document.getElementById('commentSortModal').classList.remove('open'); }
-
-            // ─── COMMENTS ─────────────────────────────────────────────────────
-            function getAllDescendants(pid, comments) { const r = [];
-                const dc = comments.filter(c => c.parentId === pid); for (const c of dc) { r.push(c);
-                    r.push(...getAllDescendants(c.id, comments)); } return r; }
-
-            function findTopAncestorId(commentId, comments) {
-                let current = comments.find(c => c.id === commentId);
-                if (!current) return commentId;
-                while (current.parentId) {
-                    const parent = comments.find(c => c.id === current.parentId);
-                    if (!parent) break;
-                    current = parent;
-                }
-                return current.id;
-            }
-
-            function getCommentsVisible() { const r = localStorage.getItem(CVK); return r ? JSON.parse(r) : {}; }
-
-            function getVisibleComments(postId) { return getCommentsVisible()[postId] || INITIAL_COMMENT_DISPLAY; }
-
-            function setCommentsVisible(postId, count) { const cv = getCommentsVisible();
-                cv[postId] = count;
-                localStorage.setItem(CVK, JSON.stringify(cv)); }
-
-            function commentSkeletons(count = 3) {
-                let h = '';
-                for (let i = 0; i < count; i++) {
-                    h += `<div class="comment-skeleton">
-                            <div class="skeleton-avatar-sm"></div>
-                            <div style="flex:1;">
-                              <div class="skeleton-line-sm w70"></div>
-                              <div class="skeleton-line-sm w90"></div>
-                              <div class="skeleton-line-sm w50"></div>
-                            </div>
-                          </div>`;
-                }
-                return h;
-            }
-
-            function renderCommentsHTML(comments, postId, vc) {
-                const tl = comments.filter(c => c.parentId === null);
-                if (tl.length === 0) return '<p class="text-sm py-8 text-center" style="color:var(--muted);">No replies yet. Be the first.</p>';
-                const sh = tl.slice(0, vc),
-                    hi = tl.length > vc;
-                let h = sh.map(c => renderCommentThread(c, comments, postId)).join('');
-                if (hi) h +=
-                    `<button type="button" class="view-replies-btn load-more-comments-btn" style="margin-left:0;" data-post-id="${postId}">${svgChevronDown()} View ${formatCount(tl.length-vc)} more repl${tl.length-vc!==1?'ies':'y'}</button>`;
-                return h;
-            }
-
-            // ─── renderCommentThread ────────────────────────────────────────
-            function renderCommentThread(c, allComments, postId) {
-                const author = window.getAuthorFromProfile(c.profile);
-                const username = truncateName(author.name, 16);
-                const avatar = author.avatar;
-                const verifiedStatus = author.verified_status;
-                const cu = getCurrentUser();
-                const post = appData.posts.find(p => p.id === postId);
-                const isMine = cu && cu.id === c.userId;
-                const isPostOwner = post && cu && post.user_id === cu.id;
-                const isPinned = !!c.pinned;
-                const pinnedBadgeHtml = isPinned ? '<span class="comment-pinned-badge"><svg viewBox="0 0 24 24" width="11" height="11"><path d="M12 17v5"/><path d="M9 3h6l1 6-2 2v3H8v-3L6 9Z"/></svg> Pinned</span>' : '';
-                const editedTagHtml = '';
-
-                const ds = getAllDescendants(c.id, allComments);
-                const ownerId = post ? post.user_id : null;
-                const ownerReplies = ownerId ? ds.filter(r => r.userId === ownerId) : [];
-                const otherReplies = ownerId ? ds.filter(r => r.userId !== ownerId) : ds;
-                const ordered = [...ownerReplies, ...otherReplies];
-                const userExpanded = expandedThreads.has(c.id);
-                const extra = userExpanded ? expandedThreads.get(c.id) : 0;
-                const shown = ordered.slice(0, ownerReplies.length + extra);
-                const hiddenCount = ordered.length - shown.length;
-                let rh = '';
-                if (shown.length) {
-                    rh = `<div class="replies-thread">${shown.map(r => renderReplyItem(r, allComments, postId)).join('')}</div>`;
-                }
-                if (hiddenCount > 0) {
-                    rh += `<button type="button" class="view-replies-btn expand-replies-btn" data-comment-id="${c.id}" data-post-id="${postId}">${svgChevronDown()} View ${formatCount(hiddenCount)} ${shown.length ? 'more ' : ''}repl${hiddenCount !== 1 ? 'ies' : 'y'} <span class="reply-sort-toggle" onclick="event.stopPropagation();openCommentSortModal('${postId}')">▾</span></button>`;
-                } else if (userExpanded && ordered.length > ownerReplies.length) {
-                    rh += `<button type="button" class="hide-replies-btn collapse-replies-btn" data-comment-id="${c.id}" data-post-id="${postId}">${svgChevronUp()} Hide replies</button>`;
-                }
-                const il = c.message.length > 220;
-                const avatarHtml = avatar ?
-                    `<img src="${avatar}" alt="">` :
-                    `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8.5" r="3.3"/><path d="M4.8 19c.6-4 3.6-6.3 7.2-6.3s6.6 2.3 7.2 6.3c-2 1.8-4.6 2.8-7.2 2.8s-5.2-1-7.2-2.8z"/></svg>`;
-                const avatarClass = avatar ? 'comment-avatar has-image' : 'comment-avatar';
-                const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(verifiedStatus) : '';
-                const renderedMsg = linkifyContent(c.message, c.mentions);
-                const commentMediaHtml = c.imageUrl
-                    ? `<img class="comment-media" src="${escapeHtml(c.imageUrl)}" alt="Comment media" loading="lazy" onclick="event.stopPropagation(); window.openCommentImageViewer(this.currentSrc || this.src)">`
-                    : '';
-
-                const _ov = locallyLikedComments.get(c.id);
-                const likeCount = _ov ? _ov.count : (c.likeCount || 0);
-                const isLiked = _ov ? _ov.liked : !!c.likedByMe;
-
-                return `<div class="comment-item" data-comment-id="${c.id}">
-                        <div class="${avatarClass}" data-user-id="${c.userId}" data-username="${escapeHtml(username)}">
-                            ${avatarHtml}
-                        </div>
-                        <div class="comment-body">
-                            <div class="comment-username-row">
-                                <div class="comment-username" data-user-id="${c.userId}">${pinnedBadgeHtml}${escapeHtml(username)} ${badgeHtml}</div>
-                                <div class="comment-menu-actions">
-                                    ${(isPostOwner && isLiked) ? `<span class="owner-like-badge"><svg viewBox="0 0 24 24" fill="#DC2626" stroke="#DC2626"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></span>` : ''}
-                                    <button class="comment-menu-btn-top" onclick="openCommentActionsMenu(event, '${c.id}', ${isMine}, ${isPostOwner}, ${isPinned})">⋯</button>
-                                </div>
-                            </div>
-                            <div class="comment-text${il?' collapsed':''}" data-cid="${c.id}" data-edit-message="${escapeHtml(cleanReplyEditText(c.message, ''))}">${renderedMsg}${editedTagHtml}</div>
-                            ${commentMediaHtml}
-                            ${il?`<button class="comment-show-more" data-i18n=&#83;&#104;&#111;&#119;&#32;&#109;&#111;&#114;&#101;>Show more</button>`:''}
-                            <div class="comment-meta">
-                                <span class="comment-time">${formatRelativeTime(c.edited && c.updatedAt ? c.updatedAt : c.time)}</span>
-                                <button class="comment-reply-btn" data-post-id="${postId}">Reply</button>
-                                <button class="comment-like-btn ${isLiked?'liked':''}" data-comment-id="${c.id}">
-                                    <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-                                    <span class="like-count">${likeCount>0?likeCount:''}</span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>${rh}`;
-            }
-
-            // ─── renderReplyItem ────────────────────────────────────────────
-            function renderReplyItem(r, allComments, postId) {
-                const author = window.getAuthorFromProfile(r.profile);
-                const username = truncateName(author.name, 16);
-                const avatar = author.avatar;
-                const verifiedStatus = author.verified_status;
-                const cu = getCurrentUser();
-                const post = appData.posts.find(p => p.id === postId);
-                const isMine = cu && cu.id === r.userId;
-                const isPostOwner = post && cu && post.user_id === cu.id;
-                const editedTagHtml = '';
-
-                const pc = allComments.find(c => c.id === r.parentId),
-                    ru = pc ? (window.getAuthorFromProfile(pc.profile || {}).name || '') : '';
-                const mn = (ru && ru !== username) ? `<span style="color:#7C3AED;font-weight:600;">@${escapeHtml(ru)}</span> ` :
-                    '';
-                const il = cleanReplyEditText(r.message, ru).length > 220;
-                const avatarHtml = avatar ?
-                    `<img src="${avatar}" alt="">` :
-                    `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8.5" r="3.3"/><path d="M4.8 19c.6-4 3.6-6.3 7.2-6.3s6.6 2.3 7.2 6.3c-2 1.8-4.6 2.8-7.2 2.8s-5.2-1-7.2-2.8z"/></svg>`;
-                const avatarClass = avatar ? 'reply-avatar-dot has-image' : 'reply-avatar-dot';
-                const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(verifiedStatus) : '';
-                const renderedMsg = linkifyContent(cleanReplyEditText(r.message, ru), r.mentions);
-                const replyMediaHtml = r.imageUrl
-                    ? `<img class="reply-media" src="${escapeHtml(r.imageUrl)}" alt="Reply media" loading="lazy" onclick="event.stopPropagation(); window.openCommentImageViewer(this.currentSrc || this.src)">`
-                    : '';
-
-                const _ov = locallyLikedComments.get(r.id);
-                const likeCount = _ov ? _ov.count : (r.likeCount || 0);
-                const isLiked = _ov ? _ov.liked : !!r.likedByMe;
-
-                return `<div class="reply-item" data-comment-id="${r.id}">
-                        <div class="${avatarClass}" data-user-id="${r.userId}" data-username="${escapeHtml(username)}">
-                            ${avatarHtml}
-                        </div>
-                        <div class="reply-body">
-                            <div class="reply-username-row">
-                                <div class="reply-username" data-user-id="${r.userId}">${escapeHtml(username)} ${badgeHtml}</div>
-                                <div class="reply-menu-actions">
-                                    ${(isPostOwner && isLiked) ? `<span class="owner-like-badge"><svg viewBox="0 0 24 24" fill="#DC2626" stroke="#DC2626"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></span>` : ''}
-                                    <button class="reply-menu-btn-top" onclick="openCommentActionsMenu(event, '${r.id}', ${isMine}, ${isPostOwner}, false)">⋯</button>
-                                </div>
-                            </div>
-                            <div class="comment-text reply-text${il?' collapsed':''}" data-cid="${r.id}" data-edit-message="${escapeHtml(cleanReplyEditText(r.message, ru))}">${mn}${renderedMsg}${editedTagHtml}</div>
-                            ${replyMediaHtml}
-                            ${il?`<button class="comment-show-more" data-i18n=&#83;&#104;&#111;&#119;&#32;&#109;&#111;&#114;&#101;>Show more</button>`:''}
-                            <div class="reply-meta">
-                                <span class="reply-time">${formatRelativeTime(r.edited && r.updatedAt ? r.updatedAt : r.time)}</span>
-                                <button class="reply-reply-btn" data-post-id="${postId}">Reply</button>
-                                <button class="reply-like-btn ${isLiked?'liked':''}" data-comment-id="${r.id}">
-                                    <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-                                    <span class="like-count">${likeCount>0?likeCount:''}</span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>`;
-            }
-
-            // ─── COMMENT ACTION FUNCTIONS ──────────────────────────────────
-            function openCommentActionsMenu(event, commentId, isMine, isPostOwner, isPinned) {
-                try {
-                    event.stopPropagation();
-                    closeActionSheet();
-
-                    const icons = {
-                        edit: '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-                        delete: '<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
-                        pin: '<svg viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 3h6l1 6-2 2v3H8v-3L6 9Z"/></svg>',
-                        report: '<svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><circle cx="12" cy="12" r="10"/></svg>'
-                    };
-
-                    let buttons = '';
-                    if (isMine) buttons += `<button data-action="edit">${icons.edit} Edit comment</button>`;
-                    if (isMine || isPostOwner) buttons += `<button data-action="delete" class="danger">${icons.delete} Delete comment</button>`;
-                    if (isPostOwner) buttons += `<button data-action="pin">${icons.pin} ${isPinned ? 'Unpin comment' : 'Pin comment'}</button>`;
-                    if (!isMine) buttons += `<button data-action="report" class="danger">${icons.report} Report comment</button>`;
-
-                    if (!buttons) { showToast(window.fuT("Nothing to do here"), "o"); return; }
-
-                    const backdrop = document.createElement('div');
-                    backdrop.className = 'action-sheet-backdrop';
-                    backdrop.innerHTML = `<div class="action-sheet">
-                        <div class="action-sheet-handle"></div>
-                        ${buttons}
-                        <button class="action-sheet-cancel" data-action="cancel" data-i18n=&#67;&#97;&#110;&#99;&#101;&#108;>Cancel</button>
-                    </div>`;
-                    document.body.appendChild(backdrop);
-                    const sheet = backdrop.querySelector('.action-sheet');
-                    requestAnimationFrame(() => {
-                        backdrop.classList.add('open');
-                        sheet.classList.add('open');
-                    });
-
-                    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeActionSheet(); });
-
-                    sheet.querySelectorAll('button').forEach(btn => {
-                        btn.onclick = () => {
-                            try {
-                                const action = btn.dataset.action;
-                                closeActionSheet();
-                                if (action === 'edit') startEditComment(commentId);
-                                else if (action === 'delete') confirmDeleteComment(commentId);
-                                else if (action === 'pin') togglePinCommentUI(commentId);
-                                else if (action === 'report') reportCommentUI(commentId);
-                            } catch (innerErr) {
-                                console.error('Comment action failed:', innerErr);
-                                showToast(window.fuT('Something went wrong, try again'), 'r');
-                            }
-                        };
-                    });
-
-                    window._activeActionSheet = backdrop;
-                } catch (err) {
-                    console.error('openCommentActionsMenu failed:', err);
-                    showToast(window.fuT('Could not open menu'), 'r');
-                }
-            }
-
-            function closeActionSheet() {
-                const el = window._activeActionSheet;
-                if (!el) return;
-                el.classList.remove('open');
-                const sheet = el.querySelector('.action-sheet');
-                if (sheet) sheet.classList.remove('open');
-                setTimeout(() => el.remove(), 200);
-                window._activeActionSheet = null;
-            }
-
-            function cleanReplyEditText(text, parentName) {
-                let value = String(text || '').trim();
-                const name = String(parentName || '').replace(/^@/, '').trim();
-                if (name) {
-                    while (value.toLowerCase().startsWith(('@' + name).toLowerCase()) && (!value[name.length + 1] || /\s/.test(value[name.length + 1]))) {
-                        value = value.slice(name.length + 1).trimStart();
-                    }
-                }
-                return value.replace(/(?:\s*\(edited\))+\s*$/gi, '').trim();
-            }
-            function startEditComment(commentId) {
-                const el = document.querySelector('.comment-text[data-cid="' + commentId + '"]');
-                if (!el) return;
-                const originalHtml = el.innerHTML;
-                const originalText = el.getAttribute('data-edit-message') ?? el.textContent.replace(/\s*\(edited\)\s*$/i, '').trim();
-                el.innerHTML =
-                    '<div class="comment-edit-box">' +
-                    '<textarea rows="2">' + escapeHtml(originalText) + '</textarea>' +
-                    '<div class="comment-edit-actions">' +
-                    '<button class="comment-edit-save" data-i18n=&#83;&#97;&#118;&#101;>Save</button>' +
-                    '<button class="comment-edit-cancel" data-i18n=&#67;&#97;&#110;&#99;&#101;&#108;>Cancel</button>' +
-                    '</div></div>';
-                const textarea = el.querySelector('textarea');
-                textarea.focus();
-                textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-                el.querySelector('.comment-edit-cancel').onclick = () => { el.innerHTML = originalHtml; };
-                el.querySelector('.comment-edit-save').onclick = async () => {
-                    const newText = textarea.value.trim();
-                    if (!newText) return showToast(window.fuT('Comment cannot be empty.'), 'o');
-                    try {
-                        await window.PostsAPI.editComment(commentId, newText);
-                        showToast(window.fuT('Comment updated'), 'g');
-                        refreshCommentsList(currentPostId, 'comments-list');
-                    } catch (err) {
-                        showToast(err.message || 'Failed to edit comment', 'r');
-                        el.innerHTML = originalHtml;
-                    }
-                };
-            }
-
-            function confirmDeleteComment(commentId) {
-                const backdrop = document.createElement('div');
-                backdrop.className = 'confirm-modal-backdrop';
-                backdrop.innerHTML = `<div class="confirm-modal">
-                    <h3>Delete comment?</h3>
-                    <p>This can't be undone. The comment and any replies to it will be permanently removed.</p>
-                    <div class="confirm-modal-actions">
-                        <button class="confirm-modal-cancel" data-i18n=&#67;&#97;&#110;&#99;&#101;&#108;>Cancel</button>
-                        <button class="confirm-modal-confirm" data-i18n=&#68;&#101;&#108;&#101;&#116;&#101;>Delete</button>
-                    </div>
-                </div>`;
-                document.body.appendChild(backdrop);
-                requestAnimationFrame(() => backdrop.classList.add('open'));
-
-                const close = () => { backdrop.classList.remove('open'); setTimeout(() => backdrop.remove(), 200); };
-                backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
-                backdrop.querySelector('.confirm-modal-cancel').onclick = close;
-
-                backdrop.querySelector('.confirm-modal-confirm').onclick = () => {
-                    close();
-                    try {
-                        window.PostsAPI.deleteComment(commentId)
-                            .then(() => {
-                                showToast(window.fuT('Comment deleted'), 'g');
-                                const p = appData.posts.find(p => p.id === currentPostId);
-                                if (p) p.comments = Math.max(0, getCommentCount(p) - 1);
-                                updateCommentCount(currentPostId);
-                                refreshCommentsList(currentPostId, 'comments-list');
-                            })
-                            .catch(err => showToast(err.message || 'Failed to delete comment', 'r'));
-                    } catch (err) {
-                        console.error('deleteComment failed:', err);
-                        showToast(window.fuT('Could not delete comment'), 'r');
-                    }
-                };
-            }
-
-            function togglePinCommentUI(commentId) {
-                try {
-                    window.PostsAPI.togglePinComment(commentId)
-                        .then(({ pinned }) => {
-                            showToast(pinned ? 'Comment pinned' : 'Comment unpinned', 'g');
-                            refreshCommentsList(currentPostId, 'comments-list');
-                        })
-                        .catch(err => showToast(err.message || 'Failed to pin comment', 'r'));
-                } catch (err) {
-                    console.error('togglePinComment failed:', err);
-                    showToast(window.fuT('Could not pin comment'), 'r');
-                }
-            }
-
-            function reportCommentUI(commentId) {
-                const reasons = ['Spam', 'Harassment or bullying', 'Hate speech', 'Inappropriate content', 'False information', 'Something else'];
-                let selected = null;
-
-                const backdrop = document.createElement('div');
-                backdrop.className = 'report-modal-backdrop';
-                backdrop.innerHTML = `<div class="report-modal">
-                    <h3>Report comment</h3>
-                    ${reasons.map(r => `<div class="report-reason-option" data-reason="${escapeHtml(r)}"><span>${escapeHtml(r)}</span><span class="dot"></span></div>`).join('')}
-                    <button class="report-modal-submit" disabled>Submit report</button>
-                </div>`;
-                document.body.appendChild(backdrop);
-                requestAnimationFrame(() => backdrop.classList.add('open'));
-
-                const close = () => { backdrop.classList.remove('open'); setTimeout(() => backdrop.remove(), 200); };
-                backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
-
-                const submitBtn = backdrop.querySelector('.report-modal-submit');
-                backdrop.querySelectorAll('.report-reason-option').forEach(opt => {
-                    opt.onclick = () => {
-                        backdrop.querySelectorAll('.report-reason-option').forEach(o => o.classList.remove('selected'));
-                        opt.classList.add('selected');
-                        selected = opt.dataset.reason;
-                        submitBtn.disabled = false;
-                    };
-                });
-
-                submitBtn.onclick = () => {
-                    if (!selected) return;
-                    close();
-                    try {
-                        window.PostsAPI.reportComment(commentId, selected)
-                            .then(() => showToast(window.fuT('Comment reported'), 'g'))
-                            .catch(err => showToast(err.message || 'Failed to report comment', 'r'));
-                    } catch (err) {
-                        console.error('reportComment failed:', err);
-                        showToast(window.fuT('Could not report comment'), 'r');
-                    }
-                };
-            }
-
-            // ─── COMMENT LIKE ──────────────────────────────────────────────
-            async function toggleCommentLikeUI(btn) {
-                const commentId = btn.dataset.commentId;
-                if (!commentId || btn.dataset.busy === '1') return;
-                window.FUSound?.interaction?.('like');
-                btn.dataset.busy = '1';
-
-                const countEl = btn.querySelector('.like-count');
-                const wasLiked = btn.classList.contains('liked');
-                const currentCount = parseInt(countEl.dataset.count || countEl.textContent || '0', 10) || 0;
-                const optimisticCount = wasLiked ? Math.max(0, currentCount - 1) : currentCount + 1;
-
-                btn.classList.toggle('liked', !wasLiked);
-                countEl.dataset.count = optimisticCount;
-                countEl.textContent = optimisticCount > 0 ? optimisticCount : '';
-                locallyLikedComments.set(commentId, { liked: !wasLiked, count: optimisticCount });
-
-                try {
-                    const result = await window.PostsAPI.toggleCommentLike(commentId);
-                    btn.classList.toggle('liked', result.liked);
-                    countEl.dataset.count = result.count;
-                    countEl.textContent = result.count > 0 ? result.count : '';
-                    locallyLikedComments.set(commentId, { liked: result.liked, count: result.count });
-                } catch (err) {
-                    btn.classList.toggle('liked', wasLiked);
-                    countEl.dataset.count = currentCount;
-                    countEl.textContent = currentCount > 0 ? currentCount : '';
-                    locallyLikedComments.delete(commentId);
-                    showToast(err.message || 'Failed to like comment', 'r');
-                } finally {
-                    btn.dataset.busy = '0';
-                }
-            }
-
-            function toggleCommentExpand(btn, textEl) {
-                if (!textEl) return;
-                const collapsed = textEl.classList.toggle('collapsed');
-                btn.textContent = collapsed ? 'Show more' : 'Show less';
-            }
-
-            function expandReplies(commentId, postId) { expandedThreads.set(commentId, (expandedThreads.get(
-                    commentId) || 0) + REPLY_BATCH);
-                refreshCommentsList(postId, 'comments-list'); }
-
-            function collapseReplies(commentId, postId) { expandedThreads.delete(commentId);
-                refreshCommentsList(postId, 'comments-list'); }
-
-            function loadMoreComments(postId) { setCommentsVisible(postId, getVisibleComments(postId) +
-                    COMMENT_LOAD_MORE);
-                refreshCommentsList(postId, 'comments-list'); }
-
-            // ─── setupCommentListDelegation ─────────────────────────────────
-            function setupCommentListDelegation(container, postId) {
-                container.addEventListener('click', function(e) {
-                    const t = e.target;
-                    if (t.closest('.comment-reply-btn') || t.closest('.reply-reply-btn')) {
-                        const btn = t.closest('.comment-reply-btn') || t.closest('.reply-reply-btn');
-                        const ci = btn.closest('[data-comment-id]')?.dataset.commentId;
-                        const un = btn.closest('[data-comment-id]')?.querySelector(
-                            '.comment-username,.reply-username')?.textContent;
-                        if (ci && un) replyToComment(ci, un.trim());
-                        return;
-                    }
-                    if (t.closest('.comment-like-btn') || t.closest('.reply-like-btn')) {
-                        const btn = t.closest('.comment-like-btn') || t.closest('.reply-like-btn');
-                        toggleCommentLikeUI(btn);
-                        return;
-                    }
-                    if (t.closest('.comment-show-more')) {
-                        e.stopPropagation();
-                        const btn = t.closest('.comment-show-more');
-                        const textEl = btn.previousElementSibling;
-                        if (textEl && textEl.classList.contains('comment-text')) {
-                            toggleCommentExpand(btn, textEl);
-                        }
-                        return;
-                    }
-                    if (t.closest('.expand-replies-btn')) {
-                        const btn = t.closest('.expand-replies-btn');
-                        if (e.target.closest('.reply-sort-toggle')) { openCommentSortModal(postId); return; }
-                        const ci = btn.dataset.commentId;
-                        if (ci) expandReplies(ci, postId);
-                        return;
-                    }
-                    if (t.closest('.collapse-replies-btn')) { const ci = t.closest('.collapse-replies-btn')
-                            .dataset.commentId; if (ci) collapseReplies(ci, postId); return; }
-                    if (t.closest('.load-more-comments-btn')) { loadMoreComments(postId); return; }
-                    if (t.closest('.mention-link')) {
-                        e.stopPropagation();
-                        const uid = t.closest('.mention-link').dataset.userid;
-                        if (uid) window.Router.openProfile(uid);
-                        return;
-                    }
-                    if (t.closest('.comment-avatar') || t.closest('.reply-avatar-dot') || t.closest('.comment-username') || t.closest('.reply-username')) {
-                        const el = t.closest('.comment-avatar') || t.closest('.reply-avatar-dot') || t.closest('.comment-username') || t.closest('.reply-username');
-                        const uid = el.dataset.userId;
-                        if (uid) window.Router.openProfile(uid);
-                        else showToast(window.fuT('User not found'));
-                        return;
-                    }
-                    if (t.closest('#commentSortBtn')) { openCommentSortModal(postId); return; }
-                });
-            }
-
-            function replyToComment(commentId, username) {
-                if (uiPage === 'single-post-explore') {
-                    exploreReplyTarget = { commentId, username };
-                    updateExploreReplyContextUI();
-                    const ta = document.getElementById('explore-comment-textarea');
-                    if (ta) { ta.focus();
-                        ta.style.height = 'auto';
-                        ta.style.height = Math.min(ta.scrollHeight, 100) + 'px'; }
-                    document.getElementById('explore-comment-bar').scrollIntoView({ behavior: 'smooth' });
-                } else {
-                    replyTarget = { commentId, username };
-                    updateReplyContextUI();
-                    const ta = document.getElementById('global-comment-textarea');
-                    if (ta) { ta.focus(); }
-                    setCommentBarVisible(true);
-                }
-            }
-
-            function updateReplyContextUI() {
-                const banner = document.getElementById('reply-context-banner'),
-                    ue = document.getElementById('reply-context-username');
-                if (replyTarget) { banner.classList.add('show');
-                    ue.textContent = '@' + replyTarget.username; } else { banner.classList.remove('show');
-                    ue.textContent = ''; }
-            }
-
-            function updateExploreReplyContextUI() {
-                const banner = document.getElementById('explore-reply-banner'),
-                    ue = document.getElementById('explore-reply-username');
-                if (exploreReplyTarget) { banner.style.display = 'flex';
-                    ue.textContent = '@' + exploreReplyTarget.username; } else { banner.style.display = 'none';
-                    ue.textContent = ''; }
-            }
-
-            function cancelReply() { replyTarget = null;
-                updateReplyContextUI(); const ta = document.getElementById('global-comment-textarea'); if (ta) ta
-                    .value = ''; }
-
-            function cancelExploreReply() { exploreReplyTarget = null;
-                updateExploreReplyContextUI(); const ta = document.getElementById('explore-comment-textarea'); if (
-                    ta) ta.value = ''; }
-
-            // ─── COMMENT MEDIA HELPERS ───────────────────────────────────────
-            function isSupportedCommentMediaType(file) {
-                if (!file) return false;
-                return ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
-            }
-
-            function renderCommentMediaPreview(kind) {
-                const wrap = document.getElementById(kind + '-comment-media-preview');
-                const img = document.getElementById(kind + '-comment-media-preview-img');
-                const media = kind === 'global' ? globalCommentMedia : (kind === 'explore' ? exploreCommentMedia : lightboxCommentMedia);
-                if (!wrap || !img) return;
-                if (media) { img.src = media.url; wrap.style.display = 'inline-flex'; }
-                else { img.src = ''; wrap.style.display = 'none'; }
-            }
-
-            function clearCommentMedia(kind) {
-                if (kind === 'global') {
-                    if (globalCommentMedia && globalCommentMedia.url) URL.revokeObjectURL(globalCommentMedia.url);
-                    globalCommentMedia = null;
-                    const input = document.getElementById('global-comment-media-input');
-                    if (input) input.value = '';
-                    const btn = document.getElementById('global-comment-submit-btn');
-                    const ta = document.getElementById('global-comment-textarea');
-                    if (btn) btn.disabled = !(ta && ta.value.trim());
-                } else if (kind === 'explore') {
-                    if (exploreCommentMedia && exploreCommentMedia.url) URL.revokeObjectURL(exploreCommentMedia.url);
-                    exploreCommentMedia = null;
-                    const input = document.getElementById('explore-comment-media-input');
-                    if (input) input.value = '';
-                    const btn = document.getElementById('explore-comment-submit-btn');
-                    const ta = document.getElementById('explore-comment-textarea');
-                    if (btn) btn.disabled = !(ta && ta.value.trim());
-                } else {
-                    if (lightboxCommentMedia && lightboxCommentMedia.url) URL.revokeObjectURL(lightboxCommentMedia.url);
-                    lightboxCommentMedia = null;
-                    const input = document.getElementById('lightbox-comment-media-input');
-                    if (input) input.value = '';
-                    const btn = document.getElementById('lightbox-comment-submit-btn');
-                    const ta = document.getElementById('lightbox-comment-textarea');
-                    if (btn) btn.disabled = !(ta && ta.value.trim());
-                }
-                renderCommentMediaPreview(kind);
-            }
-
-            function handleCommentMediaSelect(file, kind) {
-                if (!file) return;
-                const inputIds = { global: 'global-comment-media-input', explore: 'explore-comment-media-input', lightbox: 'lightbox-comment-media-input' };
-                if (file.type === 'image/gif') {
-                    showToast(window.fuT('GIFs are handled separately.'), 'o');
-                    const input = document.getElementById(inputIds[kind]);
-                    if (input) input.value = '';
-                    return;
-                }
-                if (!isSupportedCommentMediaType(file)) { showToast(window.fuT('Unsupported file type. Choose a JPG, PNG or WebP image.'), 'o'); return; }
-                if (file.size > COMMENT_MEDIA_MAX_BYTES) { showToast(window.fuT('Media must be under 10MB.'), 'o'); return; }
-                const url = URL.createObjectURL(file);
-                if (kind === 'global') {
-                    if (globalCommentMedia && globalCommentMedia.url) URL.revokeObjectURL(globalCommentMedia.url);
-                    globalCommentMedia = { file, url };
-                    const btn = document.getElementById('global-comment-submit-btn');
-                    if (btn) btn.disabled = false;
-                } else if (kind === 'explore') {
-                    if (exploreCommentMedia && exploreCommentMedia.url) URL.revokeObjectURL(exploreCommentMedia.url);
-                    exploreCommentMedia = { file, url };
-                    const btn = document.getElementById('explore-comment-submit-btn');
-                    if (btn) btn.disabled = false;
-                } else {
-                    if (lightboxCommentMedia && lightboxCommentMedia.url) URL.revokeObjectURL(lightboxCommentMedia.url);
-                    lightboxCommentMedia = { file, url };
-                    const btn = document.getElementById('lightbox-comment-submit-btn');
-                    if (btn) btn.disabled = false;
-                }
-                renderCommentMediaPreview(kind);
-            }
-
-            // ─── submitCommentFromBar ────────────────────────────────────────
-            async function submitCommentFromBar() {
-                const ta = document.getElementById('global-comment-textarea');
-                const message = ta.value.trim();
-                if (!message && !globalCommentMedia) return showToast(window.fuT('Reply cannot be empty.'));
-                window.FUSound?.interaction?.('comment');
-                const mentions = window.Mentions ? window.Mentions.extractMentions(ta) : [];
-                const pi = replyTarget ? replyTarget.commentId : null;
-                const mediaFile = globalCommentMedia?.file || null;
-                try {
-                    let imageUrl = '';
-                    if (mediaFile) {
-                        showToast(window.fuT('Uploading media...'));
-                        imageUrl = await window.AuthUser.uploadCommentMedia(
-                            mediaFile,
-                            (progress) => {
-                                // Upload progress is available here for future UI.
-                            }
-                        ) || '';
-                        if (!imageUrl) {
-                            throw new Error('Media upload failed.');
-                        }
-                    }
-                    await addComment(currentPostId, pi, message, mentions, imageUrl);
-                    ta.value = '';
-                    ta.style.height = '40px';
-                    replyTarget = null;
-                    updateReplyContextUI();
-                    clearCommentMedia('global');
-                    if (!pi) {
-                        setCommentsVisible(currentPostId, getVisibleComments(currentPostId) + 1);
-                    } else {
-                        const currentPost = appData.posts.find(p => p.id === currentPostId);
-                        const existingComments = Array.isArray(currentPost?.comments) ? currentPost.comments : [];
-                        const topAncestorId = findTopAncestorId(pi, existingComments) || pi;
-                        expandedThreads.set(topAncestorId, (expandedThreads.get(topAncestorId) || 0) + 1);
-                    }
-                    await refreshCommentsList(currentPostId, 'comments-list');
-                    updateCommentCount(currentPostId);
-                    showToast(pi ? 'Reply posted' : 'Comment posted');
-                } catch (err) {
-                    showToast(err.message || 'Failed to post reply', 'r');
-                }
-            }
-
-            // ─── submitExploreComment ────────────────────────────────────────
-            async function submitExploreComment() {
-                const ta = document.getElementById('explore-comment-textarea');
-                const message = ta.value.trim();
-                if (!message && !exploreCommentMedia) return showToast(window.fuT('Reply cannot be empty.'));
-                window.FUSound?.interaction?.('comment');
-                const mentions = window.Mentions ? window.Mentions.extractMentions(ta) : [];
-                const pi = exploreReplyTarget ? exploreReplyTarget.commentId : null;
-                const mediaFile = exploreCommentMedia?.file || null;
-                try {
-                    let imageUrl = '';
-                    if (mediaFile) {
-                        showToast(window.fuT('Uploading media...'));
-                        imageUrl = await window.AuthUser.uploadCommentMedia(
-                            mediaFile,
-                            (progress) => {
-                                // Upload progress is available here for future UI.
-                            }
-                        ) || '';
-                        if (!imageUrl) {
-                            throw new Error('Media upload failed.');
-                        }
-                    }
-                    await addComment(currentPostId, pi, message, mentions, imageUrl);
-                    ta.value = '';
-                    ta.style.height = '40px';
-                    exploreReplyTarget = null;
-                    updateExploreReplyContextUI();
-                    clearCommentMedia('explore');
-                    if (!pi) {
-                        setCommentsVisible(currentPostId, getVisibleComments(currentPostId) + 1);
-                    } else {
-                        const currentPost = appData.posts.find(p => p.id === currentPostId);
-                        const existingComments = Array.isArray(currentPost?.comments) ? currentPost.comments : [];
-                        const topAncestorId = findTopAncestorId(pi, existingComments) || pi;
-                        expandedThreads.set(topAncestorId, (expandedThreads.get(topAncestorId) || 0) + 1);
-                    }
-                    await refreshCommentsList(currentPostId, 'comments-list');
-                    updateCommentCount(currentPostId);
-                    showToast(pi ? 'Reply posted' : 'Comment posted');
-                } catch (err) {
-                    showToast(err.message || 'Failed to post reply', 'r');
-                }
-            }
-
-            function setCommentBarVisible(show, focus) {
-                const b = document.getElementById('global-comment-bar');
-                if (!b) return;
-                if (show) { b.classList.add('visible');
-                    replyTarget = null;
-                    updateReplyContextUI(); const ta = document.getElementById('global-comment-textarea'); if (
-                        ta) { ta.value = '';
-                        if (focus) setTimeout(() => ta.focus(), 260); } } else b.classList.remove('visible');
-            }
 
             // ─── SIMILAR POSTS ──────────────────────────────────────────────
             async function loadSimilarPosts(postId) {
@@ -6033,127 +3581,6 @@
                 }
             }
 
-            // ─── refreshCommentsList ────────────────────────────────────────
-            async function refreshCommentsList(postId, listId) {
-                const p = appData.posts.find(p => p.id === postId);
-                if (!p) return;
-                const cl = document.getElementById(listId);
-                if (!cl) return;
-                const myToken = Symbol();
-                _commentsFetchToken[postId] = myToken;
-                try {
-                    const comments = await window.PostsAPI.loadComments(postId);
-                    if (_commentsFetchToken[postId] !== myToken) return;
-                    p.comments = comments;
-                    _commentsCache[postId] = comments;
-                    const sortMode = getCommentSort(postId);
-                    const sorted = [...comments].sort((a, b) => {
-                        if (!!b.pinned !== !!a.pinned) return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
-                        if (sortMode === 'recent') return new Date(b.time) - new Date(a.time);
-                        if ((b.likeCount || 0) !== (a.likeCount || 0)) return (b.likeCount || 0) - (a
-                            .likeCount || 0);
-                        return new Date(a.time) - new Date(b.time);
-                    });
-                    if (_commentsFetchToken[postId] !== myToken) return;
-                    const vc = getVisibleComments(postId);
-                    cl.innerHTML = renderCommentsHTML(sorted, postId, vc);
-                    updateCommentCount(postId);
-                } catch (err) {
-                    if (_commentsFetchToken[postId] !== myToken) return;
-                    console.error('refreshCommentsList failed:', err);
-                    cl.innerHTML = '<p style="text-align:center;padding:20px;color:var(--muted);font-size:13px;">Could not load comments.</p>';
-                }
-            }
-
-            function getCommentCount(post) {
-                if (!post) return 0;
-                if (Array.isArray(post.comments)) {
-                    return post.comments.filter(c => c.approved !== false).length;
-                }
-                return typeof post.comments === 'number' ? post.comments : 0;
-            }
-
-            // ─── addComment ───────────────────────────────────────
-            async function addComment(postId, parentId, message, mentions = [], imageUrl = '') {
-                const p = appData.posts.find(p => p.id === postId);
-                if (!p) return;
-                if (window.AuthUser && window.AuthUser.requireAuth) {
-                    return new Promise((resolve, reject) => {
-                        window.AuthUser.requireAuth(async () => {
-                            try {
-                                const comment = await window.PostsAPI.addComment(
-                                    postId,
-                                    parentId,
-                                    message,
-                                    mentions,
-                                    imageUrl
-                                );
-                                p.comments = getCommentCount(p) + 1;
-                                const user = getCurrentUser();
-                                if (parentId) {
-                                    const _top = findTopAncestorId(parentId, _commentsCache[postId] || []) || parentId;
-                                    expandedThreads.set(_top, 1000000);
-                                }
-                                if (comment.id && mentions.length > 0 && window.Mentions) {
-                                    window.Mentions.notifyMentionedUsers(
-                                        'comment',
-                                        comment.id,
-                                        mentions,
-                                        user.id,
-                                        postId
-                                    );
-                                }
-                                window.IndexInteractions?.notify(postId, 'comment');
-                                resolve(comment);
-                            } catch (err) {
-                                showToast(err.message, 'r');
-                                reject(err);
-                            }
-                        });
-                    });
-                } else {
-                    const cu = getCurrentUser();
-                    const comment = {
-                        id: 'temp-' + Date.now(),
-                        profile: {
-                            display_name: cu.displayName,
-                            avatar_url: cu.avatar
-                        },
-                        message,
-                        imageUrl: imageUrl || '',
-                        mentions: mentions || [],
-                        time: new Date().toISOString(),
-                        approved: true,
-                        parentId: parentId || null,
-                        likeCount: 0,
-                        likedByMe: false,
-                    };
-                    p.comments = getCommentCount(p) + 1;
-                    window.IndexInteractions?.notify(postId, 'comment');
-                    return comment;
-                }
-            }
-
-            function updateCommentCount(postId) {
-                const p = appData.posts.find(p => p.id === postId);
-                if (!p) return;
-                const cc = getCommentCount(p);
-                document.querySelectorAll(`article[data-post-id="${postId}"] .comment-btn .comment-count`).forEach(el =>
-                    el.textContent = formatCount(cc));
-                const h3 = document.querySelector(`#comments-count-${postId}`);
-                if (h3) h3.textContent = formatCount(cc);
-                const lbCount = document.getElementById('lightboxCommentsCount');
-                if (lbCount && _lightboxCommentsPostId === postId) lbCount.textContent = formatCount(cc);
-            }
-
-            // ─── EXPLORE FULLSCREEN ──────────────────────────────────────────
-            function buildCommentsOffIllustration() {
-                return `<div class="comments-off-illustration">
-                        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><line x1="3" y1="21" x2="21" y2="3"/></svg>
-                        <p>Comments are turned off</p>
-                        <span>The creator has limited who can reply to this post.</span>
-                      </div>`;
-            }
 
             // ─── buildSinglePostHTML ────────────────────────────────────────
             function buildSinglePostHTML(post) {
@@ -6225,19 +3652,6 @@
                       </div>`;
             }
 
-            function applyCommentBarLockState(isOff) {
-                const bar = document.getElementById('explore-comment-bar');
-                const ta = document.getElementById('explore-comment-textarea');
-                const btn = document.getElementById('explore-comment-submit-btn');
-                if (!bar || !ta || !btn) return;
-                bar.classList.toggle('comments-locked', !!isOff);
-                ta.disabled = !!isOff;
-                btn.disabled = !!isOff || !(ta.value.trim() || exploreCommentMedia);
-                ta.placeholder = isOff ? 'Comments are turned off for this post' : 'Got something to comment?';
-                if (isOff) { ta.value = '';
-                    exploreReplyTarget = null;
-                    updateExploreReplyContextUI(); }
-            }
 
             // ─── openExplorePost ──────────────────────────────────────────────
             async function openExplorePost(id, returnPage, focusComment) {
@@ -6274,10 +3688,10 @@
                 const fs = document.getElementById('explore-fullscreen'),
                     fc = document.getElementById('explore-fullscreen-content');
                 if (!fs || !fc) return;
-                currentPostId = id;
+                viewerState.currentPostId = id;
                 uiPage = 'single-post-explore';
-                exploreReplyTarget = null;
-                expandedThreads.clear();
+                viewerState.exploreReplyTarget = null;
+                viewerState.expandedThreads.clear();
 
                 const post = allPosts.find(p => p.id === id);
                 const catNameEl = document.getElementById('explore-category-name');
@@ -6381,7 +3795,7 @@
                 fs.classList.remove('open');
                 document.body.classList.remove('explore-open');
                 unlockBodyScroll();
-                currentPostId = null;
+                viewerState.currentPostId = null;
                 const returnPage = window._fullscreenReturnPage || 'home';
                 uiPage = returnPage;
                 bottomNavHidden = false;
@@ -6585,19 +3999,19 @@
                 }
 
                 if (uiPage === 'single-post-explore') {
-                    if (currentPostId) {
-                        const post = allPosts.find(p => p.id === currentPostId);
+                    if (viewerState.currentPostId) {
+                        const post = allPosts.find(p => p.id === viewerState.currentPostId);
                         if (post) {
-                            document.querySelectorAll(`[data-post-reactions="${currentPostId}"] .reaction-count`)
+                            document.querySelectorAll(`[data-post-reactions="${viewerState.currentPostId}"] .reaction-count`)
                                 .forEach(el => el.textContent = formatCount(post.reactions ? post.reactions?.like || 0 : 0));
-                            document.querySelectorAll(`#single-bookmark-${currentPostId} .bookmark-count`)
+                            document.querySelectorAll(`#single-bookmark-${viewerState.currentPostId} .bookmark-count`)
                                 .forEach(el => el.textContent = formatCount(post.bookmarkCount || 0));
                             document.querySelectorAll(`#single-share-btn .share-count`)
                                 .forEach(el => el.textContent = formatCount(post.shareCount || 0));
-                            document.querySelectorAll(`[data-post-id="${currentPostId}"] .repost-count-num`)
+                            document.querySelectorAll(`[data-post-id="${viewerState.currentPostId}"] .repost-count-num`)
                                 .forEach(el => el.textContent = formatCount(post.repostCount || 0));
-                            refreshCommentsList(currentPostId, 'comments-list');
-                            updateCommentCount(currentPostId);
+                            refreshCommentsList(viewerState.currentPostId, 'comments-list');
+                            updateCommentCount(viewerState.currentPostId);
                         }
                     }
                     return;
@@ -6853,14 +4267,14 @@
                             applyLivePostCounts(change.new);
                             return;
                         }
-                        if (change.table === 'comment_likes' && uiPage === 'single-post-explore' && currentPostId) {
-                            refreshCommentsList(currentPostId, 'comments-list');
+                        if (change.table === 'comment_likes' && uiPage === 'single-post-explore' && viewerState.currentPostId) {
+                            refreshCommentsList(viewerState.currentPostId, 'comments-list');
                             return;
                         }
                         if (change.table === 'comments' && change.event === 'INSERT' &&
-                            uiPage === 'single-post-explore' && currentPostId &&
-                            change.new && change.new.post_id === currentPostId) {
-                            refreshCommentsList(currentPostId, 'comments-list');
+                            uiPage === 'single-post-explore' && viewerState.currentPostId &&
+                            change.new && change.new.post_id === viewerState.currentPostId) {
+                            refreshCommentsList(viewerState.currentPostId, 'comments-list');
                         }
                     });
                 }
@@ -6950,11 +4364,11 @@
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
                     Promise.all([loadFollows(), loadBookmarks(), loadShares()]).catch(() => {});
-                    if (uiPage === 'single-post-explore' && currentPostId) {
-                        const post = allPosts.find(p => p.id === currentPostId);
+                    if (uiPage === 'single-post-explore' && viewerState.currentPostId) {
+                        const post = allPosts.find(p => p.id === viewerState.currentPostId);
                         if (post) {
-                            refreshCommentsList(currentPostId, 'comments-list');
-                            updateCommentCount(currentPostId);
+                            refreshCommentsList(viewerState.currentPostId, 'comments-list');
+                            updateCommentCount(viewerState.currentPostId);
                         }
                     }
                 }
@@ -7032,7 +4446,7 @@
                     commentTextarea.addEventListener('input', function() {
                         this.style.height = 'auto';
                         this.style.height = Math.min(this.scrollHeight, 100) + 'px';
-                        if (globalSendBtn) globalSendBtn.disabled = !this.value.trim() && !globalCommentMedia;
+                        if (globalSendBtn) globalSendBtn.disabled = !this.value.trim() && !viewerState.globalCommentMedia;
                     });
                 }
                 if (globalSendBtn) globalSendBtn.addEventListener('click', submitCommentFromBar);
@@ -7060,7 +4474,7 @@
                     exploreCommentTextarea.addEventListener('input', function() {
                         this.style.height = 'auto';
                         this.style.height = Math.min(this.scrollHeight, 100) + 'px';
-                        if (exploreSendBtn) exploreSendBtn.disabled = !this.value.trim() && !exploreCommentMedia;
+                        if (exploreSendBtn) exploreSendBtn.disabled = !this.value.trim() && !viewerState.exploreCommentMedia;
                     });
                 }
                 if (exploreSendBtn) exploreSendBtn.addEventListener('click', submitExploreComment);
@@ -7084,11 +4498,6 @@
                     clearCommentMedia('explore'));
 
                 document.getElementById('explore-back-btn').addEventListener('click', closeExploreFullscreen);
-
-                document.getElementById('galleryLightboxClose').addEventListener('click', closeLightbox);
-                document.getElementById('lightbox').addEventListener('click', function(e) {
-                    if (e.target === this) closeLightbox();
-                });
 
                 document.getElementById('webview-close-btn').addEventListener('click', closeInAppWebView);
                 document.getElementById('external-browser-btn').addEventListener('click', () => { if (window
@@ -7149,29 +4558,7 @@
                 });
 
                 document.addEventListener('keydown', e => {
-                    const _t = e.target;
-                    const _typing = _t && (_t.tagName === 'TEXTAREA' || _t.tagName === 'INPUT' || _t.isContentEditable);
-                    if (document.getElementById('commentImageViewer').classList.contains('show')) {
-                        if (e.key === 'Escape') closeCommentImageViewer();
-                        return;
-                    }
-                    if (!_typing && document.getElementById('lightbox').classList.contains('show')) {
-                        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            _galleryState.items.length > 1 ? galleryGoTo(_galleryState.index + 1) : goToNextLightboxPost();
-                            return;
-                        }
-                        if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-                            e.preventDefault();
-                            if (_galleryState.items.length > 1) galleryGoTo(_galleryState.index - 1);
-                            return;
-                        }
-                        if (e.key === ' ') {
-                            e.preventDefault();
-                            toggleActiveLightboxPlayback();
-                            return;
-                        }
-                    }
+                    if (_viewer() && _viewer().handleKeydown(e)) return;
                     if (e.key === 'Escape') {
                         closeLightbox();
                         closeInAppWebView();
@@ -7319,14 +4706,14 @@
                         if(viewer!==scope() || !post?.id || !post.profile || post.is_hidden || post.is_deleted)return false;
                         const previous=allPosts.find(p=>p.id===post.id);
                         put(post);
-                        if(currentPostId===post.id && previous && content(previous)===content(post))return true;
+                        if(viewerState.currentPostId===post.id && previous && content(previous)===content(post))return true;
                         pauseAllVideos();
                         const container=document.getElementById('explore-fullscreen-content');
                         container.replaceWith(container.cloneNode(false));
                         quoteNavigationActive=false;++quoteNavigationVersion;
                         openExplorePost(post.id,'home').catch(error=>{
                             console.warn('Cached Profile detail could not render:',error);
-                            if(currentPostId!==post.id)return;
+                            if(viewerState.currentPostId!==post.id)return;
                             this.clear();profileDetailMessage('fu-profile-detail-ready',{available:false});
                         });
                         return document.querySelector('.single-post-container')?.dataset.postId===post.id;
@@ -7347,7 +4734,7 @@
                             const icon=el.querySelector('svg');if(icon)icon.outerHTML=bookmarkIcon(!!post.bookmarkedByMe);
                         });
                     },
-                    clear(){pauseAllVideos();allPosts=[];appData.posts=[];currentPostId=null;document.getElementById('explore-fullscreen-content').replaceChildren();}
+                    clear(){pauseAllVideos();allPosts=[];appData.posts=[];viewerState.currentPostId=null;document.getElementById('explore-fullscreen-content').replaceChildren();}
                 };
                 window.IndexInteractions?.on('interaction',()=>{++revision;});
             }
@@ -7471,9 +4858,10 @@
     <!-- Page modules (depend on functions defined in the main module) -->
     <script src="market.js?v=interaction-sounds-v4" defer></script>
     <script src="explore.js" defer></script>
-    <script src="post-media.js?v=post-system-phase2-v1" defer></script>
-    <script src="post-card.js?v=post-system-phase2-v1" defer></script>
-    <script src="foryou.js?v=post-system-phase2-v1" defer></script>
+    <script src="post-media.js?v=post-system-phase3-v1" defer></script>
+    <script src="post-card.js?v=post-system-phase3-v1" defer></script>
+    <script src="post-viewer.js?v=post-system-phase3-v1" defer></script>
+    <script src="foryou.js?v=post-system-phase3-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->
     <div class="tags-modal" id="tagsModal">

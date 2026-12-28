@@ -342,7 +342,10 @@
         'fu:repost-open': d => window.openRepostersSheet(d.postId),
         'fu:media-open': d => {
             const post = window.getAllPosts().find(x => x.id === d.postId);
-            if (post) window.openGalleryLightbox(window.getMediaItems(post), d.mediaIndex, post.id);
+            if (!post) return;
+            // Phase 3: Home/Notes media taps open the singleton viewer.
+            if (window.FreeUpperPostViewer) window.FreeUpperPostViewer.open(window.getMediaItems(post), d.mediaIndex, post.id);
+            else window.openGalleryLightbox(window.getMediaItems(post), d.mediaIndex, post.id);
         },
         'fu:link-open': d => window.openInAppWebView(d.url),
         'fu:hashtag-open': d => { if (d.hashtag) window.Router.openHashtag(d.hashtag); },

@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import {createServer} from 'node:http';import {chromium} from '@playwright/test';
 const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
 const time=await readFile(new URL('../js/freeupper-time.js',import.meta.url),'utf8');
-const postBuilders=(await readFile(new URL('../post-media.js',import.meta.url),'utf8'))+(await readFile(new URL('../post-card.js',import.meta.url),'utf8')); // builders extracted Phase 1
+const postBuilders=(await readFile(new URL('../post-media.js',import.meta.url),'utf8'))+(await readFile(new URL('../post-card.js',import.meta.url),'utf8'))+(await readFile(new URL('../post-viewer.js',import.meta.url),'utf8')); // builders/viewer extracted Phases 1+3
 const main=html.slice(html.indexOf('        (function()',html.indexOf('<!-- Main application')),html.indexOf('</script>',html.indexOf('<!-- Main application')));
 test('complete index shell boots without loading a feed and renders authorized cached posts', {timeout:30000},async()=>{
  const bootstrap=`window.feedCalls=0;window.AuthUser={getCurrentUser:()=>({id:'guest',isLoggedIn:false}),onChange(){}};window.updateNavAvatar=()=>{};window.fuT=s=>s;window.getAuthorFromProfile=p=>({id:p.id,name:p.display_name,avatar:''});window.PostsAPI={loadFeedWithReposts:async()=>{feedCalls++;return [];},incrementView:async()=>({success:true,counted:false})};`;
