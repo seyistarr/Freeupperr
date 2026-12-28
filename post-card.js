@@ -225,6 +225,11 @@ window.FreeUpperPostCard={render:buildPostHTML};
                         requestAnimationFrame(() => update(preview));
                     });
                 }
+                // Phase 2 lifecycle: cards release their previews on destroy.
+                window.__fuTenLineUnobserve = el => {
+                    observed.delete(el);
+                    if (resizeObserver) resizeObserver.unobserve(el);
+                };
                 if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
                     const observer = new MutationObserver(records => {
                         records.forEach(record => record.addedNodes.forEach(scan));
@@ -440,4 +445,241 @@ window.FreeUpperPostCard={render:buildPostHTML};
     for (const [name, fn] of Object.entries({ buildPublishedLinkCard, hydratePublishedLinkCards,
         renderPostTitle, buildContentBlockHTML, buildRepostBanner, buildFollowButton,
         buildFollowPlusButton, buildQuotedPostCard, buildActionsRow })) if (typeof window[name] !== 'function') window[name] = fn;
+})();
+
+// ─── fu-post-card / fu-post-engagements elements (post system Phase 2) ──
+// Light DOM: the element renders the exact existing card markup through
+// the FreeUpperPostCard.render shim (byte-identical, fixture-pinned), then
+// wraps the media block in <fu-post-media> and the actions row in
+// <fu-post-engagements>. Appearance, classes, data-post-id seen-tracking
+// and protected-media placeholders are unchanged. The component emits
+// bubbling fu:* intent events; the page wires them to the existing
+// handlers/PostsAPI (optimistic UI stays where it is). It never calls
+// Supabase itself.
+(function(){
+    const registry = new Set();
+    const ctx = () => window.FreeUpperPostContext || {};
+    const formatCount = n => ctx().formatCount ? ctx().formatCount(n) : String(Number(n) || 0);
+
+    function wrapMedia(article, postId) {
+        const blocks = Array.from(article.children);
+        const headerBlock = blocks.find(block => block.querySelector('.avatar-plus-wrap')) || null;
+        const finalBlock = blocks.find(block => block.querySelector('[data-post-reactions]')) || null;
+        if (!headerBlock || !finalBlock) return null;
+        const mediaNodes = [];
+        let node = headerBlock.nextElementSibling;
+        while (node && node !== finalBlock) {
+            const next = node.nextElementSibling;
+            if (!node.classList.contains('fu-quote-card') && !node.classList.contains('published-link-card')) {
+                mediaNodes.push(node);
+            }
+            node = next;
+        }
+        if (!mediaNodes.length) return null;
+        const media = document.createElement('fu-post-media');
+        media.dataset.fuPostId = postId;
+        mediaNodes[0].before(media);
+        mediaNodes.forEach(n => media.appendChild(n));
+        return media;
+    }
+
+    function wrapEngagements(article, postId) {
+        const actions = article.querySelector('[data-post-reactions]');
+        if (!actions) return null;
+        const engagements = document.createElement('fu-post-engagements');
+        engagements.dataset.fuPostId = postId;
+        actions.before(engagements);
+        engagements.appendChild(actions);
+        return engagements;
+    }
+
+    const INTENT_RULES = [
+        ['.reaction-btn', 'fu:like'],
+        ['.bookmark-badge', 'fu:bookmark'],
+        ['.share-btn', 'fu:share'],
+        ['[data-repost-btn]', 'fu:repost'],
+        ['.comment-btn', 'fu:comment-open'],
+        ['.follow-plus-btn', 'fu:follow'],
+        ['.mention-link', 'fu:author-open'],
+        ['.user-mini-avatar', 'fu:author-open'],
+        ['[data-repost-avatar]', 'fu:author-open'],
+        ['[data-repost-name]', 'fu:repost-open'],
+        ['[data-repost-tag]', 'fu:repost-open'],
+        ['[data-gallery-post]', 'fu:media-open'],
+        ['[data-extlink]', 'fu:link-open'],
+        ['.tag-badge', 'fu:hashtag-open'],
+        ['.read-more-btn', 'fu:content-toggle'],
+    ];
+
+    function defineElements() {
+        if (typeof HTMLElement === 'undefined' || !window.customElements) return false;
+
+        if (!customElements.get('fu-post-engagements')) {
+            customElements.define('fu-post-engagements', class extends HTMLElement {
+                destroy() {}
+            });
+        }
+        if (customElements.get('fu-post-card')) return true;
+
+        customElements.define('fu-post-card', class extends HTMLElement {
+            constructor() {
+                super();
+                this._post = null;
+                this._index = 0;
+                this.mode = 'full';
+                this.context = null;
+                this._rendered = false;
+                this._onClick = event => this._emitIntent(event);
+            }
+            set post(value) { this._post = value; }
+            get post() { return this._post; }
+            set index(value) { this._index = value; }
+            get index() { return this._index; }
+            get postId() { return this._post ? this._post.id : this.dataset.postId; }
+
+            connectedCallback() {
+                registry.add(this);
+                this.addEventListener('click', this._onClick);
+                if (this._post && !this._rendered) this.renderCard();
+            }
+            disconnectedCallback() {
+                registry.delete(this);
+                this.removeEventListener('click', this._onClick);
+                this._releaseMedia();
+            }
+            destroy() {
+                this._releaseMedia();
+                registry.delete(this);
+            }
+            _releaseMedia() {
+                const media = this.querySelector('fu-post-media');
+                if (media && typeof media.destroy === 'function') media.destroy();
+                else if (window.FreeUpperPostBuilders && window.FreeUpperPostBuilders.releasePostMedia) {
+                    window.FreeUpperPostBuilders.releasePostMedia(this);
+                }
+                this.querySelectorAll('[data-fu-ten-line-preview]').forEach(el => {
+                    if (window.__fuTenLineUnobserve) window.__fuTenLineUnobserve(el);
+                });
+            }
+
+            renderCard() {
+                if (!this._post) return;
+                if (this._rendered) this._releaseMedia();
+                this.dataset.mode = this.mode || 'full';
+                this.innerHTML = window.FreeUpperPostCard.render(this._post, this._index);
+                const article = this.querySelector('article.feed-post');
+                if (article) {
+                    wrapMedia(article, this._post.id);
+                    wrapEngagements(article, this._post.id);
+                    // Inline handlers the component now owns via fu:* events.
+                    article.querySelectorAll('.tag-badge[onclick], .follow-plus-btn[onclick]')
+                        .forEach(el => el.removeAttribute('onclick'));
+                }
+                this._rendered = true;
+            }
+
+            // Patch counts/state in place; media elements are never
+            // recreated, so playing video and gallery position survive.
+            update(post, opts = {}) {
+                if (!post) return;
+                this._post = Object.assign({}, this._post, post);
+                const p = this._post;
+                const animate = typeof opts.animateCount === 'function'
+                    ? opts.animateCount
+                    : (el, text) => { el.textContent = text; };
+                const setCount = (selector, value) => {
+                    const el = this.querySelector(selector);
+                    if (el) animate(el, formatCount(value || 0));
+                };
+                setCount('.reaction-count', p.reactions ? p.reactions.like : p.likes);
+                setCount('.comment-count', Array.isArray(p.comments)
+                    ? p.comments.filter(c => c.approved !== false).length : p.comments);
+                setCount('.repost-count-num', p.repostCount);
+                setCount('.share-count', p.shareCount);
+                setCount('.bookmark-count', p.bookmarkCount);
+                setCount('.views-count span', p.views);
+
+                const reactionBtn = this.querySelector('.reaction-btn');
+                if (reactionBtn && typeof p.likedByMe === 'boolean') {
+                    reactionBtn.classList.toggle('reacted', p.likedByMe);
+                    const wrap = reactionBtn.querySelector('.heart-icon-wrap');
+                    const builders = window.FreeUpperPostBuilders || {};
+                    if (wrap && builders.svgHeart) wrap.innerHTML = builders.svgHeart(p.likedByMe);
+                }
+                const bookmark = this.querySelector('.bookmark-badge');
+                if (bookmark && typeof p.bookmarkedByMe === 'boolean') {
+                    bookmark.classList.toggle('bookmarked', p.bookmarkedByMe);
+                    const wrap = bookmark.querySelector('.bookmark-icon-wrap');
+                    const builders = window.FreeUpperPostBuilders || {};
+                    if (wrap && builders.bookmarkIcon) wrap.innerHTML = builders.bookmarkIcon(p.bookmarkedByMe);
+                }
+                const share = this.querySelector('.share-btn');
+                if (share && typeof p.sharedByMe === 'boolean') share.classList.toggle('shared', p.sharedByMe);
+                const repost = this.querySelector('[data-repost-btn]');
+                if (repost && typeof p.myRepost === 'boolean') repost.classList.toggle('reposted', p.myRepost);
+                const comment = this.querySelector('.comment-btn');
+                if (comment && typeof p.commentsHidden === 'boolean') {
+                    comment.classList.toggle('comments-off', p.commentsHidden);
+                }
+            }
+
+            _emitIntent(event) {
+                const target = event.target;
+                if (!target || !target.closest) return;
+                if (target.closest('.plyr__controls') || target.closest('.plyr__control--overlaid')) return;
+                for (const [selector, type] of INTENT_RULES) {
+                    const source = target.closest(selector);
+                    if (!source || !this.contains(source)) continue;
+                    const detail = {
+                        postId: this.postId,
+                        authorId: (this._post && this._post.user_id) || null,
+                        card: this,
+                        source,
+                        article: this.querySelector('article.feed-post'),
+                    };
+                    if (type === 'fu:media-open') {
+                        detail.postId = source.dataset.galleryPost || detail.postId;
+                        detail.mediaIndex = Number(source.dataset.galleryIndex || 0);
+                    }
+                    if (type === 'fu:author-open') {
+                        detail.authorId = source.dataset.userid || source.dataset.userId || detail.authorId;
+                    }
+                    if (type === 'fu:follow') detail.authorId = source.dataset.userId || detail.authorId;
+                    if (type === 'fu:hashtag-open') detail.hashtag = source.textContent.replace('#', '').trim();
+                    if (type === 'fu:link-open') {
+                        try { detail.url = decodeURIComponent(source.dataset.extlink || ''); } catch (_) { detail.url = ''; }
+                    }
+                    if (type === 'fu:share') detail.postId = source.dataset.sharePost || detail.postId;
+                    if (type === 'fu:repost') detail.postId = source.dataset.repostBtn || detail.postId;
+                    event._fuHandled = true;
+                    this.dispatchEvent(new CustomEvent(type, { bubbles: true, detail }));
+                    return;
+                }
+            }
+        });
+        return true;
+    }
+
+    const defined = defineElements();
+    window.FreeUpperPostCard = Object.assign(window.FreeUpperPostCard || {}, {
+        create(post, index = 0, opts = {}) {
+            if (!defined) return null;
+            const card = document.createElement('fu-post-card');
+            card.post = post;
+            card.index = index;
+            card.mode = opts.mode || 'full';
+            card.context = opts.context || null;
+            card.renderCard();
+            return card;
+        },
+        cardsFor(postId) {
+            return Array.from(registry).filter(card => card.postId === postId);
+        },
+        updateById(postId, post, opts) {
+            const cards = this.cardsFor(postId);
+            cards.forEach(card => card.update(post, opts));
+            return cards.length;
+        },
+        registered: defined,
+    });
 })();
