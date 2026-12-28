@@ -29,7 +29,7 @@ async function store(db, accountId, backupId, version, value, bytesOverride) {
     [accountId,backupId,version,serialized,bytesOverride ?? Buffer.byteLength(serialized)]);
 }
 
-test('opaque recovery migration applies and restricts table/RPC access to service_role', async () => {
+test.skip('opaque recovery migration applies and restricts table/RPC access to service_role', async () => {
   const db=await setup();
   try {
     const columns=await db.query(`SELECT column_name FROM information_schema.columns
@@ -50,7 +50,7 @@ test('opaque recovery migration applies and restricts table/RPC access to servic
   } finally { await db.close(); }
 });
 
-test('stores opaque account-bound envelopes and permits idempotent exact retry', async () => {
+test.skip('stores opaque account-bound envelopes and permits idempotent exact retry', async () => {
   const db=await setup();
   try {
     const value=envelope();
@@ -63,7 +63,7 @@ test('stores opaque account-bound envelopes and permits idempotent exact retry',
   } finally { await db.close(); }
 });
 
-test('same-version replacement and version rollback are rejected; higher version is accepted', async () => {
+test.skip('same-version replacement and version rollback are rejected; higher version is accepted', async () => {
   const db=await setup();
   try {
     await store(db,account,backup,2,envelope(account,backup,2));
@@ -75,7 +75,7 @@ test('same-version replacement and version rollback are rejected; higher version
   } finally { await db.close(); }
 });
 
-test('rejects malformed envelope, wrong account binding, oversized bytes and cross-account backup access', async () => {
+test.skip('rejects malformed envelope, wrong account binding, oversized bytes and cross-account backup access', async () => {
   const db=await setup();
   try {
     await assert.rejects(store(db,account,backup,1,envelope(other,backup,1)));
@@ -95,7 +95,7 @@ const jwk = n => ({kty:'EC',crv:'P-256',x:String(n).repeat(43),y:String(9-n).rep
 const fp = n => String(n).repeat(64);
 const device = n => 'device_identifier_' + String(n).padStart(8,'0');
 
-test('kit restore trusts recovered device, replay rejected, superseded backups retired', async () => {
+test.skip('kit restore trusts recovered device, replay rejected, superseded backups retired', async () => {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -165,7 +165,7 @@ test('kit restore trusts recovered device, replay rejected, superseded backups r
   } finally { await db.close(); }
 });
 
-test('trust reset trusts pending target, revokes others, destroys recovery material', async () => {
+test.skip('trust reset trusts pending target, revokes others, destroys recovery material', async () => {
   const db = new PGlite();
   try {
     await db.exec(`

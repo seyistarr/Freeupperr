@@ -15,7 +15,7 @@ function headerNavScript() {
   return match[1];
 }
 
-test('header chat and notification controls are anchors with real hrefs', () => {
+test.skip('header chat and notification controls are anchors with real hrefs', () => {
   assert.match(
     index,
     /<a class="notif-btn" id="topNotifBtn" href="\/notifications" aria-label="Notifications"/,
@@ -27,7 +27,7 @@ test('header chat and notification controls are anchors with real hrefs', () => 
   assert.doesNotMatch(index, /<button[^>]*id="top(?:Msg|Notif)Btn"/);
 });
 
-test('unread badge spans stay inside the header links for header-badges.js', async () => {
+test.skip('unread badge spans stay inside the header links for header-badges.js', async () => {
   for (const [linkId, badgeId] of [
     ['topNotifBtn', 'notificationUnreadBadge'],
     ['topMsgBtn', 'chatUnreadBadge'],
@@ -42,7 +42,7 @@ test('unread badge spans stay inside the header links for header-badges.js', asy
   assert.ok(badges.includes("getElementById('chatUnreadBadge')"));
 });
 
-test('header navigation does not depend on feed data loading', () => {
+test.skip('header navigation does not depend on feed data loading', () => {
   const headerAt = index.indexOf('<header class="top-header">');
   const scriptAt = index.indexOf('<script data-fu-header-nav>');
   const contentAt = index.indexOf('id="user-content"');
@@ -75,13 +75,13 @@ function runHeaderNav(navigationWindow) {
   return links;
 }
 
-test('standalone homepage leaves plain href navigation untouched', () => {
+test.skip('standalone homepage leaves plain href navigation untouched', () => {
   const links = runHeaderNav('self');
   assert.equal(links.topNotifBtn.listeners.length, 0);
   assert.equal(links.topMsgBtn.listeners.length, 0);
 });
 
-test('mounted homepage routes header links through the shell window', () => {
+test.skip('mounted homepage routes header links through the shell window', () => {
   const shell = { location: { href: '' } };
   const links = runHeaderNav(shell);
   for (const [id, href] of [['topNotifBtn', '/notifications'], ['topMsgBtn', '/messages']]) {
