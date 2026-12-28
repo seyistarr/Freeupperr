@@ -40,12 +40,12 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   assert.match(js, /e\.key !== 'Escape'/);
   assert.match(js, /Could not mark as read/);
 
-  assert.match(sw, /APP_VERSION = '2\.4\.6'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v63-notifications-redesign-v1'/);
+  assert.match(sw, /APP_VERSION = '2\.4\.7'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v64-seen-recycling-v1'/);
   for (const asset of ['./notification.html', './notifications.css?v=2', './notification.js?v=redesign-v1']) {
     assert.ok(sw.includes(`'${asset}'`), asset);
   }
-  assert.match(settings, /id="fuAppVersionBadge">v2\.4\.6</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.4\.7</);
   const locale = JSON.parse(en);
   for (const key of [
     'Stay connected with what matters on FreeUpper 💜', 'Notification filters', 'All', 'Follows',
