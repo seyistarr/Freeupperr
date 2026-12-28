@@ -7,9 +7,9 @@ test('warm renderer uses authorized Profile posts immediately and reconciles wit
  let documents=0;const server=createServer((req,res)=>{
  res.setHeader('Content-Type','text/html');
  if(req.url.startsWith('/index.html')){documents++;res.end(`<div id="explore-fullscreen-content"></div><script>
- const profileDetailShell=true;let revision=0,allPosts=[],appData={posts:[]},bookmarksSet=new Set(),currentPostId=null,quoteNavigationActive=false,quoteNavigationVersion=0;
+ const profileDetailShell=true;let revision=0,allPosts=[],appData={posts:[]},bookmarksSet=new Set(),currentPostId=null,quoteNavigationActive=false,quoteNavigationVersion=0;const viewerState={currentPostId:null};
  window.draws=0;window.getCurrentUser=()=>({id:parent.actor,isLoggedIn:true});window.pauseAllVideos=()=>{};window.updateReactionsUI=()=>{};window.updateCommentCount=()=>{};window.formatCount=String;
- window.openExplorePost=async id=>{currentPostId=id;draws++;document.getElementById('explore-fullscreen-content').innerHTML='<article class="single-post-container" data-post-id="'+id+'"><video data-media="'+id+'"></video><span class="share-count"></span></article>';};
+ window.openExplorePost=async id=>{currentPostId=id;viewerState.currentPostId=id;draws++;document.getElementById('explore-fullscreen-content').innerHTML='<article class="single-post-container" data-post-id="'+id+'"><video data-media="'+id+'"></video><span class="share-count"></span></article>';};
  ${api}
  parent.postMessage({type:'fu-profile-detail-boot'},location.origin);
  </script>`);return;}
