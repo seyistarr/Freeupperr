@@ -29,7 +29,12 @@ ALTER TABLE public.rec_home_cohort_config ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.rec_home_cohort_config FROM PUBLIC, anon, authenticated;
 
 -- Aggregate-safe observability: daily request/result counts per mode.
--- No user ids, post ids, locations, or per-user history.
+-- No user ids, post ids, locations, or per-user history. Candidate
+-- requests are counted exactly; Phase 1 requests are sampled at 1%
+-- and stored as x100 estimates, so the default path does not take a
+-- hot-row write per request (expected observability writes =
+-- candidate requests + ~1% of Phase 1 requests). Observability
+-- failures never fail serving (wrapped, see RPC below).
 CREATE TABLE IF NOT EXISTS public.rec_serving_daily (
   day date NOT NULL DEFAULT CURRENT_DATE,
   mode text NOT NULL CHECK (mode IN ('phase1','phase2b')),
@@ -56,15 +61,39 @@ GRANT EXECUTE ON FUNCTION public.rec_home_cohort_bucket(uuid) TO service_role;
 -- or weakening gates: the generated core is byte-identical to
 -- rec_post_candidates_v2 except (a) function name, (b) shadow-flag and
 -- shadow-profile-enabled checks removed (callers enforce their own
--- gates: shadow wrapper below, cohort RPC further below). All privacy,
--- block, hidden, visibility, age, seen and source-aware location gates
--- inside the core are preserved verbatim. Fail loudly if the expected
--- check text is not found (drift protection).
+-- gates: shadow wrapper below, cohort RPC further below), (c) limit
+-- ceiling raised 300 -> 10150 so candidate pagination can reach the
+-- same depth as Phase 1 (offset 10000 + page 150); the shadow wrapper
+-- below re-clamps to 300, preserving its contract, (d) deterministic
+-- post-id tiebreakers appended to ranking window/order clauses so
+-- pages are stable slices with no overlap/gap on tied scores. All
+-- privacy, block, hidden, visibility, age, seen and source-aware
+-- location gates inside the core are preserved verbatim. Fail loudly
+-- if the expected check text is not found (drift protection).
+-- Idempotent: on re-apply, if the core already exists with the
+-- expected contract, extraction is skipped (the live v2 is by then
+-- the wrapper, which must not be re-extracted). A core with an
+-- unexpected contract raises instead of silently keeping it.
 DO $$
 DECLARE
   v_def text;
   v_new text;
+  v_core text;
 BEGIN
+  SELECT pg_get_functiondef(p.oid) INTO v_core
+  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.proname = 'rec_post_candidates_core'
+    AND pg_get_function_identity_arguments(p.oid) =
+        'p_viewer uuid, p_surface text, p_tab text, p_limit integer, p_source text, p_variant text';
+  IF v_core IS NOT NULL THEN
+    IF v_core LIKE '%rec_profile_missing%'
+       AND v_core LIKE '%10150%'
+       AND v_core NOT LIKE '%phase2b_shadow_disabled%'
+       AND v_core NOT LIKE '%phase2b_shadow_profile_disabled%' THEN
+      RETURN; -- already extracted with expected contract
+    END IF;
+    RAISE EXCEPTION 'rec_post_candidates_core exists with unexpected contract';
+  END IF;
   SELECT pg_get_functiondef(p.oid) INTO v_def
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.proname = 'rec_post_candidates_v2'
@@ -82,10 +111,24 @@ BEGIN
   v_new := regexp_replace(v_new,
     'IF NOT COALESCE\(v_profile_enabled, false\) THEN\s+RAISE EXCEPTION ''phase2b_shadow_profile_disabled'';\s+END IF;',
     'IF v_quotas IS NULL THEN RAISE EXCEPTION ''rec_profile_missing''; END IF;');
+  v_new := replace(v_new,
+    'LEAST(GREATEST(COALESCE(p_limit, 100), 1), 300)',
+    'LEAST(GREATEST(COALESCE(p_limit, 100), 1), 10150)');
+  v_new := replace(v_new,
+    'ORDER BY affinity_raw DESC, ccreated DESC) AS pool_rank',
+    'ORDER BY affinity_raw DESC, ccreated DESC, cid ASC) AS pool_rank');
+  v_new := replace(v_new,
+    'ORDER BY fill, total_score DESC, ccreated DESC) AS old_rank',
+    'ORDER BY fill, total_score DESC, ccreated DESC, cid ASC) AS old_rank');
+  v_new := replace(v_new,
+    'fill, total_score DESC, ccreated DESC' || chr(10) || '  LIMIT v_limit;',
+    'fill, total_score DESC, ccreated DESC, cid ASC' || chr(10) || '  LIMIT v_limit;');
   IF v_new LIKE '%phase2b_shadow_disabled%'
      OR v_new LIKE '%phase2b_shadow_profile_disabled%'
      OR v_new NOT LIKE '%rec_post_candidates_core%'
-     OR v_new NOT LIKE '%rec_profile_missing%' THEN
+     OR v_new NOT LIKE '%rec_profile_missing%'
+     OR v_new NOT LIKE '%10150%'
+     OR v_new NOT LIKE '%cid ASC%' THEN
     RAISE EXCEPTION 'core extraction drift: expected shadow checks not found';
   END IF;
   EXECUTE v_new;
@@ -117,9 +160,12 @@ BEGIN
                      AND variant = COALESCE(p_variant, 'candidate')), false) THEN
     RAISE EXCEPTION 'phase2b_shadow_profile_disabled';
   END IF;
+  -- Shadow contract unchanged: at most 300 rows, as before extraction.
   RETURN QUERY SELECT c.post_id, c.pool, c.score, c.created_at
   FROM public.rec_post_candidates_core(
-    p_viewer, p_surface, p_tab, p_limit, p_source, p_variant) c;
+    p_viewer, p_surface, p_tab,
+    LEAST(GREATEST(COALESCE(p_limit, 100), 1), 300),
+    p_source, p_variant) c;
 END $$;
 REVOKE ALL ON FUNCTION public.rec_post_candidates_v2(uuid, text, text, int, text, text)
   FROM PUBLIC, anon, authenticated;
@@ -166,20 +212,32 @@ BEGIN
       SELECT h.post_id, h.tier, h.created_at, 'phase1'::text
       FROM public.get_home_candidates(p_limit, p_cursor, p_source) h;
     GET DIAGNOSTICS v_count = ROW_COUNT;
-    INSERT INTO public.rec_serving_daily(day, mode, requests, results)
-    VALUES (CURRENT_DATE, 'phase1', 1, v_count)
-    ON CONFLICT (day, mode) DO UPDATE SET
-      requests = public.rec_serving_daily.requests + 1,
-      results = public.rec_serving_daily.results + EXCLUDED.results;
+    -- Sampled Phase 1 observability (1%, stored x100 as estimate):
+    -- no hot-row write on the default path. Wrapped so an
+    -- observability failure can never fail serving or roll back
+    -- Phase 1 delivery recording (already done above).
+    BEGIN
+      IF random() < 0.01 THEN
+        INSERT INTO public.rec_serving_daily(day, mode, requests, results)
+        VALUES (CURRENT_DATE, 'phase1', 100, v_count * 100)
+        ON CONFLICT (day, mode) DO UPDATE SET
+          requests = public.rec_serving_daily.requests + EXCLUDED.requests,
+          results = public.rec_serving_daily.results + EXCLUDED.results;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END;
     RETURN;
   END IF;
 
+  -- Candidate pagination reaches Phase 1 depth: offset up to 10000,
+  -- page up to 150, core ceiling 10150, deterministic tiebreakers in
+  -- the core make pages stable slices (no overlap/gap on ties).
   RETURN QUERY
   WITH cand AS (
     SELECT c.post_id AS cid, c.created_at AS ccreated,
            row_number() OVER () AS rn
     FROM public.rec_post_candidates_core(
-      v_user, 'home', '', LEAST(v_limit + v_offset, 300),
+      v_user, 'home', '', v_limit + v_offset,
       'composer', 'candidate') c
   ),
   page AS (
@@ -197,11 +255,16 @@ BEGIN
   SELECT page.cid, 0, page.ccreated, 'phase2b'::text
   FROM page ORDER BY page.rn;
   GET DIAGNOSTICS v_count = ROW_COUNT;
-  INSERT INTO public.rec_serving_daily(day, mode, requests, results)
-  VALUES (CURRENT_DATE, 'phase2b', 1, v_count)
-  ON CONFLICT (day, mode) DO UPDATE SET
-    requests = public.rec_serving_daily.requests + 1,
-    results = public.rec_serving_daily.results + EXCLUDED.results;
+  -- Candidate observability counted exactly (cohort volume only),
+  -- wrapped so failure never fails serving or delivery recording.
+  BEGIN
+    INSERT INTO public.rec_serving_daily(day, mode, requests, results)
+    VALUES (CURRENT_DATE, 'phase2b', 1, v_count)
+    ON CONFLICT (day, mode) DO UPDATE SET
+      requests = public.rec_serving_daily.requests + 1,
+      results = public.rec_serving_daily.results + EXCLUDED.results;
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
 END $$;
 REVOKE ALL ON FUNCTION public.get_home_candidates_serving(int, text, text)
   FROM PUBLIC, anon, authenticated;

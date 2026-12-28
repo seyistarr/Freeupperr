@@ -26,13 +26,29 @@ candidate profile; profile `enabled` is not refreshed). Cohort seeds at
 Bucket: `md5(user_id)` first 32 bits → [0,100). Stable across sessions
 and devices; no device/IP/location input.
 
+## Pagination
+
+Candidate pagination reaches Phase 1 depth: offset up to 10000, page
+up to 150. The extracted core's limit ceiling is 10150 (the shadow
+wrapper re-clamps to 300, preserving its contract), and deterministic
+post-id tiebreakers in the core's ranking windows/order make pages
+stable slices with no overlap or gap on tied scores. Regression:
+401 eligible posts paginate 100/100/100/100/1 with a unique union and
+a repeatable page 4.
+
 ## Observability
 
 `rec_serving_daily(day, mode, requests, results)` — aggregate counts
-only, no user/post ids. RLS on, zero client grants. Cohort thresholds
-(seen-repeat, author concentration, median age, interest match, error
-rate) are monitored from shadow/impression aggregates per the release
-gate; any privacy-gate leakage is an immediate kill.
+only, no user/post ids. RLS on, zero client grants. Candidate
+requests are counted exactly (cohort volume only); Phase 1 requests
+are sampled at 1% and stored as ×100 estimates, so the default path
+takes no hot-row write per request — expected observability writes =
+candidate requests + ~1% of Phase 1 requests. Both writes are wrapped:
+an observability failure can never fail serving or roll back delivery
+recording. Cohort thresholds (seen-repeat, author concentration,
+median age, interest match, error rate) are monitored from
+shadow/impression aggregates per the release gate; any privacy-gate
+leakage is an immediate kill.
 
 ## Activation procedure (each step separately approved)
 
@@ -63,7 +79,13 @@ gate; any privacy-gate leakage is an immediate kill.
 
 The migration generates `rec_post_candidates_core` from the live
 `rec_post_candidates_v2` definition, removing only the shadow-flag and
-shadow-profile-enabled checks (callers enforce their own gates) and
-fails loudly if that text has drifted. All privacy/block/hidden/
-visibility/age/seen/location-source gates are preserved verbatim. The
-shadow wrapper keeps its exact prior contract.
+shadow-profile-enabled checks (callers enforce their own gates),
+raising the limit ceiling for pagination, and appending deterministic
+tiebreakers; it fails loudly if that text has drifted. All
+privacy/block/hidden/visibility/age/seen/location-source gates are
+preserved verbatim. The shadow wrapper keeps its exact prior contract
+(including the 300-row cap). The migration is idempotent: re-applying
+it skips extraction when the core already exists with the expected
+contract (a mismatched core raises), and every other statement is
+create-or-replace / on-conflict-do-nothing, so an uncertain apply
+outcome can be safely retried. Double-apply is regression-tested.

@@ -304,10 +304,13 @@ test('cohort candidate serving, kill switch and non-cohort restore Phase 1', asy
   await db.exec(`UPDATE public.rec_home_cohort_config
     SET percent=0, allowlist=ARRAY['${viewer}'::uuid]`);
   assert.ok((await serve(db)).every(r => r.serving_mode === 'phase2b'));
-  // Aggregate observability, no user/post columns.
+  // Aggregate observability, no user/post columns. Candidate counted
+  // exactly; Phase 1 sampled 1% x100 estimate, so its row may be
+  // absent and any stored count is a multiple of 100.
   const daily = await db.query(`SELECT mode, requests FROM public.rec_serving_daily ORDER BY mode`);
   assert.ok(daily.rows.some(r => r.mode === 'phase2b' && Number(r.requests) >= 2));
-  assert.ok(daily.rows.some(r => r.mode === 'phase1'));
+  assert.ok(daily.rows.filter(r => r.mode === 'phase1')
+    .every(r => Number(r.requests) % 100 === 0));
 });
 
 test('candidate gates: private, hidden, age-restricted cannot leak', async () => {
@@ -373,4 +376,65 @@ test('client wiring: serving RPC with Phase 1 fallback, version/cache together',
   const sw = await readFile(new URL('../service-worker.js', import.meta.url), 'utf8');
   assert.match(sw, /APP_VERSION = '2\.4\.5'/);
   assert.match(sw, /freeupper-pwa-v62-phase2b-serving-v1/);
+});
+
+test('candidate pagination beyond 300: page 4+, no overlap or gap', async () => {
+  const db = await setup();
+  await db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,tags,created_at)
+    SELECT gen_random_uuid(), '${authorNg}', 'Bulk', 'music', ARRAY['music'],
+           now() - (g || ' minutes')::interval
+    FROM generate_series(1, 400) g`);
+  await enableAll(db);
+  const pages = [];
+  for (const offset of [0, 100, 200, 300, 400]) {
+    pages.push(await serve(db, 100, String(offset)));
+  }
+  assert.deepEqual(pages.map(p => p.length), [100, 100, 100, 100, 1]);
+  assert.ok(pages.flat().every(r => r.serving_mode === 'phase2b'));
+  const ids = pages.flat().map(r => r.post_id);
+  assert.equal(new Set(ids).size, 401, 'overlap or gap across pages');
+  // Stable ordering: re-requesting page 4 returns the same slice.
+  const again = await serve(db, 100, '300');
+  assert.deepEqual(again.map(r => r.post_id), pages[3].map(r => r.post_id));
+  // Shadow wrapper contract unchanged: still capped at 300.
+  await db.exec(`UPDATE public.rec_shadow_profiles SET enabled=true
+    WHERE surface='home' AND variant='candidate'`);
+  await db.exec(`SET ROLE service_role`);
+  const shadow = await db.query(
+    `SELECT count(*)::int n FROM public.rec_post_candidates_v2($1,'home','',400,'composer','candidate')`,
+    [viewer]);
+  await db.exec(`RESET ROLE`);
+  assert.equal(shadow.rows[0].n, 300);
+});
+
+test('migration idempotent: double-apply preserves config and serving', async () => {
+  const db = await setup();
+  await enableAll(db);
+  const before = await serve(db);
+  assert.ok(before.every(r => r.serving_mode === 'phase2b'));
+  await db.exec(serving); // second apply must not fail or reset state
+  const cfg = await db.query(`SELECT percent, kill_switch_engaged
+    FROM public.rec_home_cohort_config`);
+  assert.equal(Number(cfg.rows[0].percent), 100);
+  assert.equal(cfg.rows[0].kill_switch_engaged, false);
+  const prof = await db.query(`SELECT weights, old_post_cap
+    FROM public.rec_shadow_profiles WHERE surface='home' AND variant='candidate'`);
+  assert.equal(prof.rows[0].weights.freshness, 22);
+  assert.equal(prof.rows[0].old_post_cap, 4);
+  const after = await serve(db);
+  assert.deepEqual(after.map(r => r.post_id), before.map(r => r.post_id));
+});
+
+test('observability failure cannot fail serving (candidate or Phase 1)', async () => {
+  const db = await setup();
+  await enableAll(db);
+  await db.exec(`DROP TABLE public.rec_serving_daily`);
+  const cand = await serve(db);
+  assert.ok(cand.length > 0 && cand.every(r => r.serving_mode === 'phase2b'));
+  await db.exec(`UPDATE public.rec_home_cohort_config SET kill_switch_engaged=true`);
+  for (let i = 0; i < 20; i++) {
+    const rows = await serve(db);
+    assert.ok(rows.every(r => r.serving_mode === 'phase1'));
+  }
 });
