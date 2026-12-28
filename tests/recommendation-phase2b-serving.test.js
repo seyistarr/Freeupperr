@@ -24,6 +24,9 @@ const phase2bBackfill = await readFile(
 const serving = await readFile(
   new URL('../supabase/migrations/20261228150000_recommendation_phase2b_serving.sql', import.meta.url),
   'utf8');
+const seenFix = await readFile(
+  new URL('../supabase/migrations/20261228160000_recommendation_seen_recycling.sql', import.meta.url),
+  'utf8');
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
@@ -34,7 +37,7 @@ const blocked = '00000000-0000-4000-8000-000000000004';
 const post = n => `00000000-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`;
 const CATALOG = ['comedy','music','dance','movies_tv','gaming','esports','sports','politics','news_current_events','fashion_beauty','food_drink','food_culture','travel','lifestyle','relationships','family_parenting','health_fitness','education','science_technology','business_finance','careers_jobs','art_creativity','diy_crafts','automotive','pets_animals','religion_spirituality','self_improvement','culture_language','history','books_writing','photography','nature_outdoors','home_garden','shopping_products','celebrity_pop_culture','podcasts'];
 
-async function setup(preMigration='') {
+async function setup(preMigration='', { skipSeenFix = false } = {}) {
   const db = new PGlite();
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
@@ -213,6 +216,7 @@ async function setup(preMigration='') {
     $fn$;
     GRANT EXECUTE ON FUNCTION public.get_home_candidates(int,text,text) TO authenticated;`);
   await db.exec(serving);
+  if (!skipSeenFix) await db.exec(seenFix);
   // Shadow execution flag enforced in-path: enable in fixture only.
   await db.exec(`UPDATE public.rec_config SET value='true'::jsonb
     WHERE key='phase2b_shadow_enabled'`);
@@ -374,8 +378,8 @@ test('client wiring: serving RPC with Phase 1 fallback, version/cache together',
   assert.match(posts, /get_home_candidates_serving/);
   assert.match(posts, /sb\.rpc\('get_home_candidates', rpcArgs\)/);
   const sw = await readFile(new URL('../service-worker.js', import.meta.url), 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.4\.8'/);
-  assert.match(sw, /freeupper-pwa-v65-notifications-actor-dedupe-v1/);
+  assert.match(sw, /APP_VERSION = '2\.4\.7'/);
+  assert.match(sw, /freeupper-pwa-v64-seen-recycling-v1/);
 });
 
 test('candidate pagination beyond 300: page 4+, no overlap or gap', async () => {
@@ -514,4 +518,160 @@ test('heterogeneous pagination: 600 mixed posts, unique=total, top100 unchanged'
     [viewer]);
   await db.exec(`RESET ROLE`);
   assert.deepEqual(whole.rows.map(r => r.post_id), ids);
+});
+
+const uid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const bulkPosts = (db, { start, count, author, title, source = 'composer', visibility = 'public', hidden = false }) =>
+  db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,tags,source,visibility,is_hidden,created_at)
+    SELECT ('00000000-0000-4000-8000-' || lpad((${start} + g)::text, 12, '0'))::uuid,
+      '${author}', '${title} ' || g, 'music', ARRAY['music'], '${source}',
+      '${visibility}', ${hidden}, now() - (g || ' hours')::interval
+    FROM generate_series(1, ${count}) g`);
+const markSeen = (db, title, strength, engaged, daysAgoExpr = '1') => db.exec(`
+  INSERT INTO public.user_seen_posts(user_id,post_id,seen_strength,engaged,last_seen_at)
+  SELECT '${viewer}', id, '${strength}', ${engaged},
+         now() - (${daysAgoExpr} || ' days')::interval
+  FROM public.posts WHERE title LIKE '${title} %'`);
+
+test('seen-recycling: starved viewer recycles preview oldest-first, engaged/watched/leaks never', async () => {
+  const db = await setup();
+  await bulkPosts(db, { start: 1000, count: 8, author: viewer, title: 'Own' });
+  await bulkPosts(db, { start: 1100, count: 30, author: authorNg, title: 'Recycle' });
+  await bulkPosts(db, { start: 1200, count: 10, author: authorNg, title: 'Engaged' });
+  await bulkPosts(db, { start: 1300, count: 5, author: authorUs, title: 'Watched' });
+  await bulkPosts(db, { start: 1400, count: 3, author: authorNg, title: 'StudioSeen', source: 'studio' });
+  await bulkPosts(db, { start: 1500, count: 1, author: blocked, title: 'BlockedSeen' });
+  await bulkPosts(db, { start: 1600, count: 1, author: authorUs, title: 'PrivateSeen', visibility: 'followers' });
+  await bulkPosts(db, { start: 1700, count: 1, author: authorNg, title: 'HiddenSeen', hidden: true });
+  // Recycle 1 seen 30d ago ... Recycle 30 seen 1d ago.
+  await db.exec(`
+    INSERT INTO public.user_seen_posts(user_id,post_id,seen_strength,engaged,last_seen_at)
+    SELECT '${viewer}', id, 'preview', false,
+           now() - ((31 - split_part(title,' ',2)::int) || ' days')::interval
+    FROM public.posts WHERE title LIKE 'Recycle %'`);
+  await markSeen(db, 'Engaged', 'engaged', true);
+  await markSeen(db, 'Watched', 'watched', false);
+  await markSeen(db, 'StudioSeen', 'preview', false);
+  await markSeen(db, 'BlockedSeen', 'preview', false);
+  await markSeen(db, 'PrivateSeen', 'preview', false);
+  await markSeen(db, 'HiddenSeen', 'preview', false);
+  await enableAll(db);
+  const cand = await serve(db, 100);
+  const ids = cand.map(r => r.post_id);
+  // 8 own + 1 seed unseen + 30 recycled; nothing else.
+  assert.equal(ids.length, 39);
+  assert.ok(ids.slice(0, 20).filter(id =>
+    Array.from({ length: 8 }, (_, i) => uid(1001 + i)).includes(id)).length <= 3,
+    'own posts dominate top 20');
+  for (let i = 1; i <= 8; i++) assert.ok(ids.includes(uid(1000 + i)), 'own demoted, not excluded');
+  const recycled = ids.filter(id =>
+    Array.from({ length: 30 }, (_, i) => uid(1101 + i)).includes(id));
+  assert.deepEqual(recycled,
+    Array.from({ length: 30 }, (_, i) => uid(1101 + i)),
+    'recycled preview not oldest-seen first');
+  assert.ok(ids.indexOf(post(1)) < ids.indexOf(uid(1101)),
+    'recycled outranked unseen');
+  for (const n of [1201, 1301, 1401, 1501, 1601, 1701]) {
+    assert.ok(!ids.includes(uid(n)), `post ${n} leaked/recycled`);
+  }
+  assert.ok(!ids.includes(post(2)), 'engaged seed recycled');
+  // Baseline shadow variant is untouched by the fix: no recycling.
+  await db.exec(`UPDATE public.rec_shadow_profiles SET enabled=true
+    WHERE surface='home' AND variant IN ('baseline','candidate')`);
+  await db.exec(`SET ROLE service_role`);
+  const base = await db.query(
+    `SELECT post_id FROM public.rec_post_candidates_v2($1,'home','',100,'composer','baseline')`,
+    [viewer]);
+  await db.exec(`RESET ROLE`);
+  assert.ok(!base.rows.some(r => r.post_id === uid(1101)),
+    'baseline recycled preview-seen');
+});
+
+test('own-post cap: 28 own posts cannot dominate top 20', async () => {
+  const db = await setup();
+  await bulkPosts(db, { start: 2000, count: 28, author: viewer, title: 'OwnMany' });
+  await bulkPosts(db, { start: 2100, count: 30, author: authorNg, title: 'OtherMany' });
+  await enableAll(db);
+  const cand = await serve(db, 100);
+  const ids = cand.map(r => r.post_id);
+  const own = Array.from({ length: 28 }, (_, i) => uid(2001 + i));
+  assert.ok(ids.slice(0, 20).filter(id => own.includes(id)).length <= 3);
+  for (const id of own) assert.ok(ids.includes(id), 'own excluded instead of demoted');
+});
+
+test('healthy inventory: preview-seen stays excluded, no recycling', async () => {
+  const db = await setup();
+  await bulkPosts(db, { start: 3000, count: 3, author: viewer, title: 'OwnFew' });
+  await bulkPosts(db, { start: 3100, count: 30, author: authorNg, title: 'UnseenMany' });
+  await bulkPosts(db, { start: 3200, count: 10, author: authorUs, title: 'PreviewSeen' });
+  await markSeen(db, 'PreviewSeen', 'preview', false);
+  await enableAll(db);
+  const cand = await serve(db, 100);
+  const ids = cand.map(r => r.post_id);
+  for (let i = 1; i <= 10; i++) {
+    assert.ok(!ids.includes(uid(3200 + i)), 'preview recycled despite healthy inventory');
+  }
+  assert.ok(ids.slice(0, 20).filter(id =>
+    [uid(3001), uid(3002), uid(3003)].includes(id)).length <= 3);
+});
+
+test('seen-recycling migration idempotent: double-apply preserves serving', async () => {
+  const db = await setup();
+  await bulkPosts(db, { start: 4000, count: 25, author: authorNg, title: 'IdemSeen' });
+  await markSeen(db, 'IdemSeen', 'preview', false);
+  await enableAll(db);
+  const before = await serve(db, 100);
+  await db.exec(seenFix);
+  const after = await serve(db, 100);
+  assert.deepEqual(after.map(r => r.post_id), before.map(r => r.post_id));
+});
+
+test('isolation: baseline and video ordering exactly pre-fix, Home cap intact', async () => {
+  const db = await setup('', { skipSeenFix: true });
+  // Reviewer fixture shape on both sources: 28 own + 30 other fresh,
+  // 10 own-old + 10 other-old. Composer drives baseline, studio video.
+  const aged = (start, count, author, title, source, days) => db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,tags,source,created_at)
+    SELECT ('00000000-0000-4000-8000-' || lpad((${start} + g)::text, 12, '0'))::uuid,
+      '${author}', '${title} ' || g, 'music', ARRAY['music'], '${source}',
+      now() - ((${days} + g) || ' days')::interval
+    FROM generate_series(1, ${count}) g`);
+  for (const [base, source] of [[5000, 'composer'], [6000, 'studio']]) {
+    await bulkPosts(db, { start: base, count: 28, author: viewer, title: `IsoOwn${base}`, source });
+    await bulkPosts(db, { start: base + 100, count: 30, author: authorNg, title: `IsoOther${base}`, source });
+    await aged(base + 200, 10, viewer, `IsoOwnOld${base}`, source, 100);
+    await aged(base + 300, 10, authorNg, `IsoOtherOld${base}`, source, 100);
+  }
+  await db.exec(`UPDATE public.rec_shadow_profiles SET enabled=true
+    WHERE (surface='home' AND variant='baseline')
+       OR (surface='video' AND tab='foryou' AND variant='candidate')`);
+  const capture = async () => {
+    await db.exec(`SET ROLE service_role`);
+    const base = await db.query(
+      `SELECT post_id, pool, score FROM public.rec_post_candidates_v2($1,'home','',100,'composer','baseline')`,
+      [viewer]);
+    const video = await db.query(
+      `SELECT post_id, pool, score FROM public.rec_post_candidates_v2($1,'video','foryou',100,'studio','candidate')`,
+      [viewer]);
+    await db.exec(`RESET ROLE`);
+    return { base: base.rows, video: video.rows };
+  };
+  const pre = await capture();
+  const ownVideo = new Set(Array.from({ length: 38 }, (_, i) =>
+    uid(i < 28 ? 6001 + i : 6201 + (i - 28))));
+  const preOwnTop20 = pre.video.slice(0, 20).filter(r => ownVideo.has(r.post_id)).length;
+  await db.exec(seenFix);
+  const postFix = await capture();
+  assert.deepEqual(postFix.base, pre.base, 'baseline ordering changed by Home fix');
+  assert.deepEqual(postFix.video, pre.video, 'video ordering changed by Home fix');
+  assert.equal(postFix.video.slice(0, 20).filter(r => ownVideo.has(r.post_id)).length,
+    preOwnTop20, 'video own-post top-20 changed');
+  // Home candidate improvement remains: own capped in top 20.
+  await enableAll(db);
+  const home = await serve(db, 100);
+  const ownHome = new Set(Array.from({ length: 38 }, (_, i) =>
+    uid(i < 28 ? 5001 + i : 5201 + (i - 28))));
+  assert.ok(home.slice(0, 20).filter(r => ownHome.has(r.post_id)).length <= 3,
+    'Home own-post cap lost');
 });
