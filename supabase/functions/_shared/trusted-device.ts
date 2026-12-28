@@ -1,8 +1,10 @@
 // Trusted geo/device context injected by the Cloudflare API gateway
 // (cloudflare/api/worker.js). The gateway strips any client-supplied
 // __trusted body field and x-freeupper-trusted-secret header, then injects
-// values read from the real incoming request (request.cf, CF-Connecting-IP,
-// User-Agent) plus the shared secret. Edge Functions must only trust the
+// values read from the real incoming request (request.cf geo plus coarse
+// device fields derived from User-Agent at the gateway) plus the shared
+// secret. Raw IP and raw User-Agent are never injected (D3). Edge
+// Functions must only trust the
 // injected values when verifyTrusted() passes; direct calls to
 // *.supabase.co that invent a country/IP/device are rejected.
 
@@ -20,8 +22,7 @@ export interface TrustedContext {
   country_code: string | null;
   region: string | null;
   city: string | null;
-  ip: string | null;
-  user_agent: string | null;
+  device: DeviceInfo;
 }
 
 export const TRUSTED_SECRET_HEADER = "x-freeupper-trusted-secret";
@@ -69,12 +70,25 @@ export function trustedFromBody(body: unknown): TrustedContext | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const trusted = raw as Record<string, unknown>;
   const country = cleanString(trusted.country_code, 8);
+  // D3: ip/user_agent keys are deliberately never read here, even if an
+  // older gateway still sends them during the deploy window. Coarse device
+  // fields are validated against the known enums/labels; a legacy
+  // user_agent is parsed transiently only when device fields are absent
+  // (old gateway + new Edge Function) and is never stored or returned.
+  const deviceType = cleanString(trusted.device_type, 16);
+  const device: DeviceInfo = deviceType && ["ios", "android", "desktop", "other"].includes(deviceType)
+    ? {
+      device_type: deviceType as DeviceInfo["device_type"],
+      device_label: cleanString(trusted.device_label, 80) || "Unknown device",
+      os_name: cleanString(trusted.os_name, 40) || "Unknown",
+      browser_name: cleanString(trusted.browser_name, 40) || "Unknown browser",
+    }
+    : parseDevice(cleanString(trusted.user_agent, 1024));
   return {
     country_code: country && /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : null,
     region: cleanString(trusted.region, 80),
     city: cleanString(trusted.city, 120),
-    ip: cleanString(trusted.ip, 64),
-    user_agent: cleanString(trusted.user_agent, 1024),
+    device,
   };
 }
 

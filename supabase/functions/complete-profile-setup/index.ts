@@ -1,7 +1,8 @@
 // Final step of new-user profile setup (gender screen).
 //
-// The browser only supplies { gender }. Detected country/region/city, IP and
-// user-agent come from the gateway-injected __trusted context, proven by the
+// The browser only supplies { gender }. Detected country/region/city and
+// coarse device fields come from the gateway-injected __trusted context,
+// proven by the
 // shared secret header; any geo/device fields in the client body are ignored.
 // The database RPC performs the atomic completion (private setup record,
 // home location, device summary, profile_setup_completed_at).
@@ -9,7 +10,6 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import {
   corsHeaders,
   jsonResponse,
-  parseDevice,
   readJsonObject,
   serviceClient,
   trustedFromBody,
@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
   const verified = await verifyUser(admin, req);
   if (!verified) return jsonResponse(req, 401, { error: "Authentication required" });
 
-  const device = parseDevice(trusted.user_agent);
+  const device = trusted.device;
   try {
     const { data, error } = await admin.rpc("complete_profile_setup_trusted", {
       p_user_id: verified.userId,

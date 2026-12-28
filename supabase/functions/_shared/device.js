@@ -20,6 +20,8 @@ function androidModel(ua) {
   // "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A...) ..." or
   // "(Linux; Android 13; SM-S911B) ..." — the model is the segment after the
   // Android version, before any Build/ suffix. It is not always present.
+  // D3: model is kept only when reliably present (Active Sessions label);
+  // the raw UA itself is discarded after this extraction.
   const match = ua.match(/Android[^;)]*;\s*([^;)]+?)(?:\s+Build\/[^;)]*)?[;)]/);
   if (!match) return null;
   const model = match[1].trim().replace(/\s+/g, " ").slice(0, 60);

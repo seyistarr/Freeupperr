@@ -1,3 +1,7 @@
+## 2.4.4 — D3 privacy-preserving recommendation signals
+
+Raw IP and user-agent are no longer persisted; derived device attributes + approximate location signals are preserved.
+
 ## 2.4.3 — D10 profiles-exposure security fix
 
 Seller phone via contact RPC, owner-only interests, profiles column-grant model.
@@ -20,4 +24,5 @@ Chat and notification header controls on the homepage are immediate links
 to /messages and /notifications, usable before posts load. Delivered via
 FreeUpper Smart Updates: installed apps download the new version in the
 background and offer an in-app update card; no reinstall needed.
+
 
