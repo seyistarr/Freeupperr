@@ -1,3 +1,7 @@
+## 2.4.6 — Notifications redesign
+
+Bell header with unread badges, pill Activity/System tabs, Likes/Comments/Follows filters, rounded notification cards, mark-read menus, and the privacy banner in dark and light themes.
+
 ## 2.4.5 — Phase 2b Home serving integration (flags off)
 
 Home calls the cohort-aware serving RPC; with flags off and cohort at 0% everyone stays on exact Phase 1. No user-facing ranking change until separately approved activation.
