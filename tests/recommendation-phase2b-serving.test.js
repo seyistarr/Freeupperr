@@ -37,7 +37,7 @@ const blocked = '00000000-0000-4000-8000-000000000004';
 const post = n => `00000000-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`;
 const CATALOG = ['comedy','music','dance','movies_tv','gaming','esports','sports','politics','news_current_events','fashion_beauty','food_drink','food_culture','travel','lifestyle','relationships','family_parenting','health_fitness','education','science_technology','business_finance','careers_jobs','art_creativity','diy_crafts','automotive','pets_animals','religion_spirituality','self_improvement','culture_language','history','books_writing','photography','nature_outdoors','home_garden','shopping_products','celebrity_pop_culture','podcasts'];
 
-async function setup(preMigration='') {
+async function setup(preMigration='', { skipSeenFix = false } = {}) {
   const db = new PGlite();
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
@@ -216,7 +216,7 @@ async function setup(preMigration='') {
     $fn$;
     GRANT EXECUTE ON FUNCTION public.get_home_candidates(int,text,text) TO authenticated;`);
   await db.exec(serving);
-  await db.exec(seenFix);
+  if (!skipSeenFix) await db.exec(seenFix);
   // Shadow execution flag enforced in-path: enable in fixture only.
   await db.exec(`UPDATE public.rec_config SET value='true'::jsonb
     WHERE key='phase2b_shadow_enabled'`);
@@ -625,4 +625,53 @@ test('seen-recycling migration idempotent: double-apply preserves serving', asyn
   await db.exec(seenFix);
   const after = await serve(db, 100);
   assert.deepEqual(after.map(r => r.post_id), before.map(r => r.post_id));
+});
+
+test('isolation: baseline and video ordering exactly pre-fix, Home cap intact', async () => {
+  const db = await setup('', { skipSeenFix: true });
+  // Reviewer fixture shape on both sources: 28 own + 30 other fresh,
+  // 10 own-old + 10 other-old. Composer drives baseline, studio video.
+  const aged = (start, count, author, title, source, days) => db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,tags,source,created_at)
+    SELECT ('00000000-0000-4000-8000-' || lpad((${start} + g)::text, 12, '0'))::uuid,
+      '${author}', '${title} ' || g, 'music', ARRAY['music'], '${source}',
+      now() - ((${days} + g) || ' days')::interval
+    FROM generate_series(1, ${count}) g`);
+  for (const [base, source] of [[5000, 'composer'], [6000, 'studio']]) {
+    await bulkPosts(db, { start: base, count: 28, author: viewer, title: `IsoOwn${base}`, source });
+    await bulkPosts(db, { start: base + 100, count: 30, author: authorNg, title: `IsoOther${base}`, source });
+    await aged(base + 200, 10, viewer, `IsoOwnOld${base}`, source, 100);
+    await aged(base + 300, 10, authorNg, `IsoOtherOld${base}`, source, 100);
+  }
+  await db.exec(`UPDATE public.rec_shadow_profiles SET enabled=true
+    WHERE (surface='home' AND variant='baseline')
+       OR (surface='video' AND tab='foryou' AND variant='candidate')`);
+  const capture = async () => {
+    await db.exec(`SET ROLE service_role`);
+    const base = await db.query(
+      `SELECT post_id, pool, score FROM public.rec_post_candidates_v2($1,'home','',100,'composer','baseline')`,
+      [viewer]);
+    const video = await db.query(
+      `SELECT post_id, pool, score FROM public.rec_post_candidates_v2($1,'video','foryou',100,'studio','candidate')`,
+      [viewer]);
+    await db.exec(`RESET ROLE`);
+    return { base: base.rows, video: video.rows };
+  };
+  const pre = await capture();
+  const ownVideo = new Set(Array.from({ length: 38 }, (_, i) =>
+    uid(i < 28 ? 6001 + i : 6201 + (i - 28))));
+  const preOwnTop20 = pre.video.slice(0, 20).filter(r => ownVideo.has(r.post_id)).length;
+  await db.exec(seenFix);
+  const postFix = await capture();
+  assert.deepEqual(postFix.base, pre.base, 'baseline ordering changed by Home fix');
+  assert.deepEqual(postFix.video, pre.video, 'video ordering changed by Home fix');
+  assert.equal(postFix.video.slice(0, 20).filter(r => ownVideo.has(r.post_id)).length,
+    preOwnTop20, 'video own-post top-20 changed');
+  // Home candidate improvement remains: own capped in top 20.
+  await enableAll(db);
+  const home = await serve(db, 100);
+  const ownHome = new Set(Array.from({ length: 38 }, (_, i) =>
+    uid(i < 28 ? 5001 + i : 5201 + (i - 28))));
+  assert.ok(home.slice(0, 20).filter(r => ownHome.has(r.post_id)).length <= 3,
+    'Home own-post cap lost');
 });

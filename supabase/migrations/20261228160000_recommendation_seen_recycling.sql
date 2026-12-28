@@ -89,12 +89,17 @@ BEGIN
     || '      count(*) FILTER (WHERE NOT own AND NOT is_seen) OVER ()'
     || ' AS unseen_other_count,');
 
-  -- Recycled and own posts must not consume unseen quota slots:
-  -- partition pool rank by own/recycled so healthy-inventory quota
-  -- composition for unseen other-author posts is unchanged.
+  -- Recycled and own posts must not consume unseen quota slots on
+  -- Home candidate: partition pool rank by own/recycled ONLY there.
+  -- The own key is constant-false on baseline/video/other surfaces,
+  -- so their pool composition and ordering are exactly pre-fix.
   v_new := replace(v_new,
     '        PARTITION BY CASE',
-    '        PARTITION BY own,'
+    '        PARTITION BY (p_surface = ''home'' AND COALESCE(p_tab, '''') = '''''
+    || chr(10)
+    || '            AND COALESCE(p_variant, ''candidate'') = ''candidate'''
+    || chr(10)
+    || '            AND v_seen_policy = ''exclude'' AND own),'
     || chr(10)
     || '          (p_surface = ''home'' AND COALESCE(p_tab, '''') = '''''
     || chr(10)
@@ -121,10 +126,20 @@ BEGIN
     || ' last_seen, recycled_preview, unseen_other_count, 1 AS fill FROM scored');
 
   -- Recycled/own old posts must not consume the soft-cap window
-  -- for unseen other-author old posts.
+  -- for unseen other-author old posts (Home candidate only;
+  -- recycled_preview is false elsewhere and the own key is
+  -- constant-false elsewhere, preserving baseline/video order).
   v_new := replace(v_new,
     'row_number() OVER (PARTITION BY (age_days > 90)',
-    'row_number() OVER (PARTITION BY (recycled_preview, own, age_days > 90)');
+    'row_number() OVER (PARTITION BY (recycled_preview,'
+    || chr(10)
+    || '          (p_surface = ''home'' AND COALESCE(p_tab, '''') = '''''
+    || chr(10)
+    || '            AND COALESCE(p_variant, ''candidate'') = ''candidate'''
+    || chr(10)
+    || '            AND v_seen_policy = ''exclude'' AND own),'
+    || chr(10)
+    || '          age_days > 90)');
 
   -- Own-post rank for the top-window cap (max 3 own before demotion).
   v_new := replace(v_new,
@@ -169,6 +184,10 @@ BEGIN
      OR v_new NOT LIKE '%unseen_other_count >= 20%'
      OR v_new NOT LIKE '%own_rank > 3%'
      OR v_new NOT LIKE '%s.seen_strength = ''preview'' AND s.engaged = false%'
+     OR v_new NOT LIKE '%PARTITION BY own%'
+     OR v_new NOT LIKE '%PARTITION BY (p_surface = ''home''%'
+     OR v_new NOT LIKE '%(recycled_preview,%'
+     OR v_new NOT LIKE '%extract(epoch FROM last_seen)%'
      OR v_new NOT LIKE '%round(v_quota_basis%'
      OR v_new LIKE '%round(v_limit%' THEN
     RAISE EXCEPTION 'seen-recycling transform drift: expected core fragments not found';
