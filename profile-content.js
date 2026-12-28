@@ -162,6 +162,12 @@
         ? "gallery"
         : "notes");
     container.replaceChildren();
+    const tabsBar = document.getElementById("tabsBar");
+    if (tabsBar)
+      document.documentElement.style.setProperty(
+        "--profile-tabs-height",
+        tabsBar.offsetHeight + "px",
+      );
     const nav = document.createElement("div");
     nav.className = "profile-content-tabs";
     nav.setAttribute("role", "tablist");
@@ -256,15 +262,33 @@
     if (e.source === notesFrame?.contentWindow) {
       if (e.data?.type === "fu-notes-overlay") {
         const visible = !!e.data.visible;
+        if (notesFrame.dataset.overlay === String(visible)) return;
         notesFrame.dataset.overlay = String(visible);
+        const main = document.getElementById("mainScroll");
+        if (visible) {
+          notesFrame.dataset.scrollTop = String(main?.scrollTop || 0);
+          if (main) main.style.overflow = "hidden";
+          document.body.style.overflow = "hidden";
+        } else {
+          if (main) main.style.overflow = "";
+          document.body.style.overflow = "";
+        }
+        document.querySelectorAll("bottom-nav,side-nav").forEach((n) => {
+          n.inert = visible;
+          n.hidden = visible;
+        });
         Object.assign(notesFrame.style, {
           position: visible ? "fixed" : "",
           inset: visible ? "0" : "",
+          width: visible ? "100%" : "",
           zIndex: visible ? "21000" : "",
+          background: visible ? "#000" : "",
           height: visible
             ? "100dvh"
             : (notesFrame.dataset.height || "180") + "px",
         });
+        if (!visible && main)
+          main.scrollTop = Number(notesFrame.dataset.scrollTop || 0);
         window.FreeUpperScreen?.ensureCoordinator?.().then((c) =>
           c?.setOverlay(window, visible),
         );
