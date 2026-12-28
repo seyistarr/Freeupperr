@@ -757,11 +757,18 @@
     try {
       const user = await getCurrentUser();
       if (!user) return null; // guests: global/fresh, no server history (D9)
-      const { data, error } = await sb.rpc('get_home_candidates', {
+      // Phase 2b serving RPC: server decides Phase 1 vs candidate by
+      // flag + cohort; disabled/non-cohort is exact Phase 1. Until the
+      // serving migration is applied, fall back to the Phase 1 RPC.
+      const rpcArgs = {
         p_limit: Math.min(Math.max(limit, 100), 150),
         p_cursor: String(offset || 0),
         p_source: source || 'composer'
-      });
+      };
+      let { data, error } = await sb.rpc('get_home_candidates_serving', rpcArgs);
+      if (error) {
+        ({ data, error } = await sb.rpc('get_home_candidates', rpcArgs));
+      }
       if (error || !Array.isArray(data)) return null;
       const ids = data.map(row => row.post_id).filter(Boolean);
       if (!ids.length) return [];

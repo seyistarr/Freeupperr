@@ -1,3 +1,7 @@
+## 2.4.5 — Phase 2b Home serving integration (flags off)
+
+Home calls the cohort-aware serving RPC; with flags off and cohort at 0% everyone stays on exact Phase 1. No user-facing ranking change until separately approved activation.
+
 ## 2.4.4 — D3 privacy-preserving recommendation signals
 
 Raw IP and user-agent are no longer persisted; derived device attributes + approximate location signals are preserved.
