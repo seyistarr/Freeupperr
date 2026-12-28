@@ -11,6 +11,9 @@ import { PGlite } from '@electric-sql/pglite';
 const migration = await readFile(
   new URL('../supabase/migrations/20261228060000_recommendation_phase2a_signals.sql', import.meta.url),
   'utf8');
+const shadowFix = await readFile(
+  new URL('../supabase/migrations/20261228070000_phase2a_shadow_viewer_context.sql', import.meta.url),
+  'utf8');
 
 const viewer = '00000000-0000-4000-8000-000000000001';
 const authorNg = '00000000-0000-4000-8000-000000000002';
@@ -35,9 +38,10 @@ async function setup(preMigration='') {
     CREATE TABLE public.profiles(id uuid PRIMARY KEY, is_private boolean DEFAULT false,
       suspended boolean DEFAULT false, hide_all_posts boolean DEFAULT false,
       interests jsonb DEFAULT '{}'::jsonb, onboarding_completed boolean DEFAULT false,
-      profile_country_code text, profile_region text);
+      profile_country_code text, profile_region text, dob date);
     CREATE TABLE public.profile_setup(user_id uuid PRIMARY KEY,
-      home_country_code text, home_region text, detected_country_code text);
+      home_country_code text, home_region text, detected_country_code text,
+      date_of_birth date);
     CREATE TABLE public.user_sessions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id uuid, country_code text, region text, city text, country text,
       last_seen_at timestamptz DEFAULT now());
@@ -72,12 +76,42 @@ async function setup(preMigration='') {
               OR (b.blocker_id=$2 AND b.blocked_id=$1)) $$;
     CREATE FUNCTION public.privacy_v2_approved_edge(uuid,uuid) RETURNS boolean
       LANGUAGE sql STABLE AS $$ SELECT false $$;
-    CREATE FUNCTION public.permanent_post_readable(uuid,uuid) RETURNS boolean
-      LANGUAGE sql STABLE AS $$ SELECT true $$;
-    CREATE FUNCTION public.verification_post_readable(uuid,uuid) RETURNS boolean
-      LANGUAGE sql STABLE AS $$ SELECT true $$;
-    CREATE FUNCTION public.my_age_band() RETURNS text LANGUAGE sql STABLE AS
-      $$ SELECT 'unknown' $$;
+    -- Production-faithful stubs: readable/age helpers key off
+    -- auth.uid() exactly as live (verified 2026-12-28). Under
+    -- service-role execution auth.uid() is NULL and both readable
+    -- gates return false -- the boundary the shadow fix must cross
+    -- via explicit viewer context, not by widening access.
+    CREATE SCHEMA privacy_v2_private;
+    CREATE TABLE privacy_v2_private.post_deletions(
+      post_id uuid, owner_id uuid, permanent boolean DEFAULT false);
+    CREATE TABLE privacy_v2_private.verification_posts(
+      post_id uuid PRIMARY KEY, active boolean DEFAULT true);
+    CREATE FUNCTION privacy_v2_private.verification_post_active(uuid,uuid)
+      RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
+      $$ SELECT COALESCE((SELECT active FROM privacy_v2_private.verification_posts
+                          WHERE post_id=$1), false) $$;
+    CREATE FUNCTION public.permanent_post_readable(p_post uuid,p_owner uuid)
+      RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
+      $$ SELECT auth.uid() IS NOT NULL AND NOT EXISTS(
+           SELECT 1 FROM privacy_v2_private.post_deletions d
+           WHERE d.post_id=p_post AND d.owner_id=auth.uid()
+             AND p_owner=auth.uid() AND d.permanent) $$;
+    CREATE FUNCTION public.verification_post_readable(p_post uuid,p_owner uuid)
+      RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
+      $$ SELECT auth.uid() IS NOT NULL AND (
+           NOT EXISTS(SELECT 1 FROM privacy_v2_private.verification_posts
+                      WHERE post_id=p_post)
+           OR privacy_v2_private.verification_post_active(p_post,p_owner)) $$;
+    CREATE FUNCTION public.my_age_band() RETURNS text
+      LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
+      $$ SELECT CASE WHEN dob IS NULL THEN 'unknown'
+                     WHEN dob > current_date - interval '13 years' THEN 'under_13'
+                     WHEN dob > current_date - interval '18 years' THEN 'teen'
+                     ELSE 'adult' END
+         FROM (SELECT COALESCE(s.date_of_birth, p.dob::date) AS dob
+               FROM public.profiles p
+               LEFT JOIN public.profile_setup s ON s.user_id=p.id
+               WHERE p.id=auth.uid()) x $$;
     -- D10 RPCs (pre-2a shapes the migration rewires)
     CREATE FUNCTION public.get_my_interests()
       RETURNS TABLE(interests jsonb, onboarding_completed boolean)
@@ -114,6 +148,7 @@ async function setup(preMigration='') {
   `);
   if (preMigration) await db.exec(preMigration);
   await db.exec(migration);
+  await db.exec(shadowFix);
   return db;
 }
 const asViewer = db => db.exec(`SET request.jwt.claim.sub = '${viewer}'`);
@@ -282,4 +317,88 @@ test('backfill verification aborts on partial strength loss', async () => {
     INSERT INTO public.user_interests(user_id,interest_key,signup_strength)
     VALUES ('${viewer}','music',0.1);`),
     /interest backfill verification failed/);
+});
+
+test('shadow viewer context: service-role (auth.uid NULL) still evaluates gates for p_viewer_id', async () => {
+  const db = await setup();
+  // Extra gate cases, inserted post-migration (snapshot trigger stamps).
+  await db.exec(`
+    INSERT INTO public.posts(id,user_id,title,content,tags) VALUES
+      ('${post(5)}','${authorNg}','Followers only','music',ARRAY['music']),
+      ('${post(6)}','${authorNg}','Hidden by viewer','music',ARRAY['music']),
+      ('${post(7)}','${viewer}','Own permanently retired','music',ARRAY['music']),
+      ('${post(8)}','${authorNg}','Inactive verification','music',ARRAY['music']),
+      ('${post(10)}','${authorNg}','Active verification','music',ARRAY['music']);
+    UPDATE public.posts SET visibility='followers' WHERE id='${post(5)}';
+    INSERT INTO public.user_hidden_posts VALUES ('${viewer}','${post(6)}');
+    INSERT INTO privacy_v2_private.post_deletions VALUES ('${post(7)}','${viewer}',true);
+    INSERT INTO privacy_v2_private.verification_posts VALUES
+      ('${post(8)}',false), ('${post(10)}',true);`);
+  // Reproduce the production mismatch: no JWT claim, so auth.uid()
+  // is NULL exactly as under service-role execution. The live
+  // readable helpers therefore return false for every post...
+  await db.exec(`SET request.jwt.claim.sub = ''`);
+  const uid = await db.query(`SELECT auth.uid() AS u,
+    public.permanent_post_readable($1,$2) AS perm,
+    public.verification_post_readable($1,$2) AS ver`, [post(1), authorNg]);
+  assert.deepEqual(uid.rows[0], { u: null, perm: false, ver: false },
+    'boundary modelled: auth.uid()-keyed gates fail closed under service role');
+  // ...but shadow, run as service_role with an explicit viewer,
+  // evaluates the same gates in that viewer's context.
+  await db.exec(`SET ROLE service_role`);
+  const { rows } = await db.query(
+    `SELECT * FROM public.get_home_candidates_shadow($1,100)`, [viewer]);
+  await db.exec(`RESET ROLE`);
+  const ids = rows.map(r => r.post_id);
+  assert.ok(ids.includes(post(1)), 'ordinary post returned despite auth.uid NULL');
+  assert.ok(ids.includes(post(10)), 'active verification post returned');
+  assert.ok(!ids.includes(post(5)), 'followers-only post excluded for non-approved viewer');
+  assert.ok(!ids.includes(post(6)), 'viewer-hidden post excluded');
+  assert.ok(!ids.includes(post(7)), 'own permanently-retired post excluded');
+  assert.ok(!ids.includes(post(8)), 'inactive verification post excluded');
+  assert.ok(!ids.includes(post(3)), 'blocked author excluded');
+  const runs = await db.query(
+    `SELECT metrics FROM public.rec_shadow_runs WHERE user_id=$1`, [viewer]);
+  assert.equal(runs.rows.length, 1);
+  assert.ok(runs.rows[0].metrics.shadow_count >= 2, 'shadow evidence non-empty');
+  assert.ok(runs.rows[0].metrics.phase1_count >= 2, 'phase1 replica non-empty');
+  assert.ok(runs.rows[0].metrics.overlap >= 2, 'overlap computed on real sets');
+  assert.ok(!runs.rows[0].metrics.phase1_top10.includes(post(5)));
+  assert.ok(!runs.rows[0].metrics.phase1_top10.includes(post(8)));
+  // No widened client access: authenticated still cannot execute the
+  // shadow RPC or the viewer-scoped helpers.
+  await db.exec(`SET ROLE authenticated`);
+  await assert.rejects(
+    db.query(`SELECT * FROM public.get_home_candidates_shadow($1,100)`, [viewer]),
+    /permission denied/);
+  await assert.rejects(
+    db.query(`SELECT public.rec_permanent_post_readable_for($1,$2,$3)`,
+      [post(1), authorNg, viewer]), /permission denied/);
+  await assert.rejects(
+    db.query(`SELECT public.rec_age_band_for($1)`, [viewer]),
+    /permission denied/);
+  await db.exec(`RESET ROLE`);
+});
+
+test('shadow age gate uses viewer band, not auth.uid band', async () => {
+  const db = await setup();
+  await db.exec(`
+    UPDATE public.profile_setup
+      SET date_of_birth = current_date - interval '15 years'
+      WHERE user_id='${viewer}';
+    UPDATE public.posts SET age_rating='adult' WHERE id='${post(1)}';
+    UPDATE public.posts SET age_rating='general' WHERE id='${post(10)}';
+    INSERT INTO public.posts(id,user_id,title,content,tags,age_rating)
+      VALUES ('${post(10)}','${authorNg}','General post','music',ARRAY['music'],'general')
+      ON CONFLICT (id) DO NOTHING;
+    UPDATE public.rec_config SET value='true'::jsonb
+      WHERE key='age_gate_enforced';
+    SET request.jwt.claim.sub = '';`);
+  await db.exec(`SET ROLE service_role`);
+  const { rows } = await db.query(
+    `SELECT * FROM public.get_home_candidates_shadow($1,100)`, [viewer]);
+  await db.exec(`RESET ROLE`);
+  const ids = rows.map(r => r.post_id);
+  assert.ok(!ids.includes(post(1)), 'teen viewer: adult-rated post excluded in shadow');
+  assert.ok(ids.includes(post(10)), 'teen viewer: general post still returned');
 });
