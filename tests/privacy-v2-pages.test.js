@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-const index = await readFile('index.html', 'utf8');
+const index = await readFile('post-media.js', 'utf8'); // builders extracted Phase 1
 const profile = await readFile('profile.html', 'utf8');
 const create = await readFile('create.html', 'utf8');
 const studio = await readFile('studio.html', 'utf8');

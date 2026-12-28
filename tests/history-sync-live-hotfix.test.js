@@ -19,7 +19,7 @@ test('every encryption-module import is versioned with the release', async () =>
 
 test('service worker precaches versioned encryption modules network-first', async () => {
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.ok(sw.includes("const CACHE_NAME = 'freeupper-pwa-v65-notifications-actor-dedupe-v1'"));
+  assert.ok(sw.includes("const CACHE_NAME = 'freeupper-pwa-v66-post-system-phase1-v1'"));
   const files = (await readdir('.')).filter(f => /^chat-private-.*\.js$/.test(f));
   for (const file of files)
     assert.ok(sw.includes(`'./${file}?v=e2ee-default-v13'`), `precache ${file}`);
