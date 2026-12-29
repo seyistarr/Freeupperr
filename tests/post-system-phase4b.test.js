@@ -204,7 +204,9 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
     assert.equal(await page.locator('#galleryLightboxFooter .bookmark-count').textContent(), '2',
       'bookmark count optimistic, no async lag');
     await page.locator('#galleryLightboxFooter [data-repost-btn]').click();
+    await page.locator('#fuRepostOverlay.open #fuRepostDo').click();
     await page.locator('#galleryLightboxFooter .share-btn').click();
+    await page.locator('#share-modal.open [data-share="native"]').click();
     await page.waitForTimeout(600);
     let calls = await page.evaluate(() => window.__calls.map(c => c[0]));
     for (const kind of ['load', 'like', 'bookmark', 'repost', 'share', 'markRead']) {

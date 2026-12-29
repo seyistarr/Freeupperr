@@ -205,7 +205,9 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
     assert.equal(await page.locator('#galleryLightboxFooter .bookmark-count').textContent(), '2',
       'bookmark optimistic instant');
     await page.locator('#galleryLightboxFooter [data-repost-btn]').click();
+    await page.locator('#fuRepostOverlay.open #fuRepostDo').click();
     await page.locator('#galleryLightboxFooter .share-btn').click();
+    await page.locator('#share-modal.open [data-share="native"]').click();
     await page.waitForTimeout(600);
     let calls = await page.evaluate(() => window.__calls.map(c => c[0]));
     for (const kind of ['load', 'like', 'bookmark', 'repost', 'share']) {
