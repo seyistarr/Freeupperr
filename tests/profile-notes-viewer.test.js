@@ -71,9 +71,22 @@ test('Profile Notes viewer covers full viewport and tabs stick while scrolling',
   // Close restores frame, nav and scroll position.
   await frame.locator('#galleryLightboxClose').click();
   await page.waitForFunction(()=>document.querySelector('iframe.profile-notes-frame')?.dataset.overlay==='false');
-  const restored=await page.evaluate(()=>({navHidden:document.querySelector('bottom-nav').hidden,scrollTop:document.getElementById('mainScroll').scrollTop,position:document.querySelector('iframe.profile-notes-frame').style.position}));
-  assert.equal(restored.navHidden,false);assert.equal(restored.position,'');
+  await page.waitForTimeout(400);
+  const restored=await page.evaluate(()=>{const f=document.querySelector('iframe.profile-notes-frame'),m=document.getElementById('mainScroll'),nav=document.querySelector('bottom-nav');return{navHidden:nav.hidden,navInert:nav.inert,scrollTop:m.scrollTop,position:f.style.position,height:f.style.height,mainOverflow:m.style.overflow,bodyOverflow:document.body.style.overflow,childScrollY:f.contentWindow.scrollY};});
+  assert.equal(restored.navHidden,false);assert.equal(restored.navInert,false);assert.equal(restored.position,'');
+  assert.equal(restored.mainOverflow,'');assert.equal(restored.bodyOverflow,'');assert.equal(restored.childScrollY,0);
   assert.ok(Math.abs(restored.scrollTop-sticky.scrollTop)<=2,'scroll restored '+JSON.stringify(restored));
+  // Regression (Mia iPhone v2.5.2): after exiting the modal, touch scroll was
+  // trapped inside the Notes iframe document and the profile page would not
+  // scroll either way. Real touch swipes over the Notes frame must move the
+  // parent scroller down and back up.
+  const cdp=await page.context().newCDPSession(page);
+  const swipe=async(y1,y2)=>{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:195,y:y1,id:1}]});for(let i=1;i<=10;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:195,y:y1+(y2-y1)*i/10,id:1}]});await page.waitForTimeout(16);}await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await page.waitForTimeout(500);return page.evaluate(()=>document.getElementById('mainScroll').scrollTop);};
+  const scrolledDown=await swipe(650,250);
+  assert.ok(scrolledDown>restored.scrollTop+100,'touch swipe scrolls profile down after modal close '+JSON.stringify({restored,scrolledDown}));
+  const scrolledUp=await swipe(250,650);
+  assert.ok(scrolledUp<scrolledDown-100,'touch swipe scrolls profile up after modal close '+JSON.stringify({scrolledDown,scrolledUp}));
+  assert.equal(await page.evaluate(()=>document.querySelector('iframe.profile-notes-frame').contentWindow.scrollY),0);
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 });

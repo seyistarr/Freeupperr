@@ -4829,7 +4829,7 @@
                     pauseAllVideos(); allPosts = structuredClone(posts); appData.posts=allPosts;
                     let root=document.getElementById('profile-notes-root');
                     if(!root){root=document.createElement('main');root.id='profile-notes-root';document.body.append(root);
-                        const style=document.createElement('style');style.textContent='body{padding:0!important;min-height:0!important}body>header,body>side-nav,body>bottom-nav,#pull-indicator,#category-chips,#user-content,#fu-site-footer,#global-comment-bar,#refresh-spinner{display:none!important}#profile-notes-root{display:block;width:100%}#profile-notes-root .feed-post{content-visibility:auto;contain-intrinsic-size:auto 640px}';document.head.append(style);
+                        const style=document.createElement('style');style.textContent='html,body{overflow:hidden!important}body{padding:0!important;min-height:0!important}body>header,body>side-nav,body>bottom-nav,#pull-indicator,#category-chips,#user-content,#fu-site-footer,#global-comment-bar,#refresh-spinner{display:none!important}#profile-notes-root{display:block;width:100%}#profile-notes-root .feed-post{content-visibility:auto;contain-intrinsic-size:auto 640px}';document.head.append(style);
                         let previousOverlay=false;
                         const sendOverlay=(visible)=>{visible=!!visible;if(visible!==previousOverlay){previousOverlay=visible;parent.postMessage({type:'fu-notes-overlay',visible},location.origin);}};
                         // Explicit viewer signal: class/opacity transitions must not gate the parent overlay.
