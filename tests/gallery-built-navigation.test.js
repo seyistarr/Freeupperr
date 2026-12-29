@@ -60,7 +60,6 @@ test(`${engine}: built Profile keeps its document/player through Gallery, bounda
  await frame.waitForFunction(id=>!document.querySelector('iframe[title="Sound details"]')&&currentPostId===id,selected);
  await frame.waitForFunction(()=>retainedOriginalAudio.paused&&Math.abs(document.getElementById('vid-2').currentTime-soundPosition.time)<.25);
  assert(await page.evaluate(()=>originalDocument===document&&originalHeader===document.getElementById('displayName')));
- return; // BISECT diagnostic
  assert.equal(h.documents.filter(p=>p==='/profile.html').length,1,'Sounds must not reinitialize Profile');
  assert.equal(h.documents.filter(p=>p==='/gallery-viewer.html').length,1,'Sounds retains player frame');
  await page.locator('.gallery-close').click();await page.waitForFunction(()=>!document.querySelector('iframe[title="Gallery viewer"]'));
@@ -68,6 +67,7 @@ test(`${engine}: built Profile keeps its document/player through Gallery, bounda
  await page.waitForFunction(scroll=>document.getElementById('mainScroll').scrollTop===scroll,scroll);
  await page.goForward();await page.waitForSelector('iframe[title="Gallery viewer"]');
  const restored=await galleryFrame(page);await restored.waitForFunction(id=>window.FreeUpperVideoPlayer?.snapshot()?.post===id,selected);
+ return; // BISECT diagnostic
  assert.equal(h.documents.filter(p=>p==='/profile.html').length,1,'Forward restores overlay without root reload');
  assert.deepEqual(h.errors,[]);
  }finally{await h.close();}
