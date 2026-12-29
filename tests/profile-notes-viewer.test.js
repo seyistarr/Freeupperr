@@ -39,7 +39,7 @@ test('Profile Notes viewer covers full viewport and tabs stick while scrolling',
   await page.route(url=>url.origin!==origin,r=>r.abort());
   await page.goto(origin+'/profile-test',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('iframe.profile-notes-frame')?.contentWindow?.document.querySelectorAll('.feed-post').length>=6);
-  await page.waitForTimeout(600);
+  await page.waitForFunction(()=>{const f=document.querySelector('iframe.profile-notes-frame');return f&&f.getBoundingClientRect().height>400;});
   // Sticky: scroll deep into Notes; profile tabs pin to top, Notes/Gallery under them.
   const sticky=await page.evaluate(async()=>{
     const main=document.getElementById('mainScroll');main.style.scrollBehavior='auto';main.scrollTop=1400;
@@ -55,7 +55,7 @@ test('Profile Notes viewer covers full viewport and tabs stick while scrolling',
   const frame=page.frames().find(f=>f.url().includes('/index.html'));
   await frame.evaluate(()=>document.querySelector('[data-gallery-post]').click());
   await page.waitForFunction(()=>document.querySelector('iframe.profile-notes-frame')?.dataset.overlay==='true');
-  await page.waitForTimeout(400);
+  await page.waitForFunction(()=>{const f=document.querySelector('iframe.profile-notes-frame');const r=f.getBoundingClientRect();return Math.abs(r.height-innerHeight)<=2;});
   const overlay=await page.evaluate(()=>{
     const f=document.querySelector('iframe.profile-notes-frame');const r=f.getBoundingClientRect();
     const nav=document.querySelector('bottom-nav');

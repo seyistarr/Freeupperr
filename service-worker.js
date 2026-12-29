@@ -17,7 +17,7 @@ const URLS_TO_CACHE = [
   './post-viewer.js?v=profile-notes-viewer-v1',
   './post-card.css?v=profile-notes-viewer-v1',
   './post-viewer.css?v=profile-notes-viewer-v1',
-  './profile-content.js?v=profile-notes-viewer-v1',
+  './profile-content.js?v=profile-notes-viewer-v2',
   './gallery-api.js?v=gallery-v1',
   './gallery-preview.js?v=gallery-v1',
   './inline-video.js',

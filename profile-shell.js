@@ -25,6 +25,7 @@
   let status = null;
   const user = () => window.AuthUser?.getCurrentUser?.();
   const valid = () => !resetting && !!session && session.viewer === user()?.id && !!user()?.isLoggedIn && session.expiresAt > Date.now();
+  const sessionValid = () => !resetting && !!session && session.expiresAt > Date.now();
   const winFor = kind => kind === host ? window : frames.get(kind)?.contentWindow;
   const stateFor = kind => {
     if (!screens.has(kind)) screens.set(kind, {state:'Uninitialized', visits:0});
@@ -304,17 +305,21 @@
     },250);
   }
   function expireLease() {
-    if(!valid()){clear(true);return;}
+    if(!sessionValid()){clear(true);return;}
     expiry=setTimeout(expireLease,Math.min(2147483647,Math.max(1,Math.ceil(session.expiresAt-Date.now()))));
   }
-  function accept(next) {
+  function accept(next,event) {
     if(resetting)return;
     authKnown=true;
     const nextSession=next?.user?.id && Number.isFinite(next.expires_at)?{viewer:next.user.id,expiresAt:next.expires_at*1000}:null;
     const boundary=!!session && (session.viewer!==nextSession?.viewer || nextSession.expiresAt<=Date.now());
-    if (boundary) clear(true);
+    // A real sign-out / account switch resets the launch heap. A session
+    // that merely becomes unavailable (refresh failure, expiry) clears
+    // private screens without reloading the public document or losing
+    // native history (gallery Forward restore).
+    if (boundary) clear(event==='SIGNED_OUT' || (!!nextSession && session.viewer!==nextSession.viewer));
     session=nextSession; clearTimeout(expiry);
-    if (!valid()) { if (frames.size) clear(true); return; }
+    if (!sessionValid()) { if (frames.size) clear(true); return; }
     expiry=setTimeout(expireLease,Math.min(2147483647,Math.max(1,Math.ceil(session.expiresAt-Date.now()))));
     rootVisible(active===host);
     if (host==='profile' && !window.__freeupperProfileLoading && !window.ProfileMounted?.status().loaded) window.ProfileMounted?.prepareVisible(session,{own:false});
@@ -324,8 +329,8 @@
   async function bind() {
     if(resetting)return;
     const sb=window.sb; if (!sb?.auth?.getSession) return;
-    if (bound!==sb) { bound=sb; sb.auth.onAuthStateChange((_event,next) => queueMicrotask(() => accept(next))); }
-    try { const result=await sb.auth.getSession(); if (bound===sb) accept(result.data?.session); } catch (_) { if (!valid()) clear(true); }
+    if (bound!==sb) { bound=sb; sb.auth.onAuthStateChange((event,next) => queueMicrotask(() => accept(next,event))); }
+    try { const result=await sb.auth.getSession(); if (bound===sb) accept(result.data?.session); } catch (_) { if (!sessionValid()) clear(true); }
   }
   window.FreeUpperProfileShell={
     request, clear, ready,
@@ -351,7 +356,7 @@
     cancelTabHistory();
     const state=e.state?.fuMountedView;
     if (!state) return; // Profile/modal/detail keeps its native history
-    if (!valid() || state.viewer!==session.viewer) { e.stopImmediatePropagation(); clear(true); return; }
+    if (!sessionValid() || state.viewer!==session.viewer) { e.stopImmediatePropagation(); clear(true); return; }
     // A Profile relationship/modal entry may also carry a shell marker.
     // Let the existing Profile listener restore it when already on that screen.
     if (state.kind===active && desired===active) return;
@@ -359,7 +364,7 @@
   },true);
   window.addEventListener('pageshow',event=>{
     if(event.persisted && window.FreeUpperScreen?.isDisposed()){location.replace(baseURL);return;}
-    if(session && !valid())clear(true);else bind();
+    if(session && !sessionValid())clear(true);else bind();
   });
   document.addEventListener('themeChanged',() => { for (const frame of frames.values()) syncTheme(frame); });
   const resize=()=>{for(const frame of frames.values())syncLayout(frame);};
@@ -369,8 +374,12 @@
   document.addEventListener('profileUpdated',bind); document.addEventListener('userRefreshed',bind);
   // Owned guest renderers refresh the local profile mirror too. With no
   // authenticated lease/screens, that is not an account boundary to reset.
-  window.addEventListener('storage',e => { if (e.key==='freeupper_user_profile' || /auth-token/.test(e.key||'')) { if (!valid() && (session || frames.size)) clear(true); bind(); } });
-  document.addEventListener('visibilitychange',() => { if (!valid() && session) clear(true); });
-  window.AuthUser?.onChange?.(() => { if (!valid() && session) clear(true); bind(); });
+  // The profile mirror can refresh independently of the authenticated
+  // session (owned frames rewrite it). Only the Supabase session decides
+  // an account boundary via accept(); a mirror mismatch alone must never
+  // reset/reload the launch document. Rebind to recheck the real session.
+  window.addEventListener('storage',e => { if (e.key==='freeupper_user_profile' || /auth-token/.test(e.key||'')) bind(); });
+  document.addEventListener('visibilitychange',() => { if (!valid() && session) bind(); });
+  window.AuthUser?.onChange?.(() => bind());
   if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',bind,{once:true}); else bind();
 })();

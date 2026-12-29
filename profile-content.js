@@ -51,12 +51,25 @@
     url.searchParams.delete("post");
     history.replaceState({ ...history.state, fuGallery: undefined }, "", url);
     if (context)
-      render(context).then(() =>
-        requestAnimationFrame(() => {
+      render(context).then(() => {
+        // Grid height settles over several frames (sticky tabs,
+        // content-visibility, poster layout); a single rAF restore can be
+        // clamped to 0 before the content regains its height. Retry
+        // briefly until the captured position sticks.
+        let attempts = 0;
+        const restore = () => {
           const main = document.getElementById("mainScroll");
-          if (main) main.scrollTop = scroll;
-        }),
-      );
+          if (!main) return;
+          main.style.overflowAnchor = "none";
+          main.scrollTop = scroll;
+          if (main.scrollTop === scroll || ++attempts > 20) {
+            main.style.overflowAnchor = "";
+            return;
+          }
+          requestAnimationFrame(restore);
+        };
+        requestAnimationFrame(restore);
+      });
   }
   function open(owner, tab, post, push = true) {
     pause();
@@ -349,9 +362,10 @@
   let contentViewer = scope();
   window.sb?.auth?.onAuthStateChange((event, session) => {
     const nextViewer = session?.user?.id || "guest";
-    // Owned frames can announce SIGNED_IN for the already active account.
-    // Keep those viewers alive; all other auth events retain existing cleanup.
-    if (nextViewer === contentViewer && ["INITIAL_SESSION", "SIGNED_IN"].includes(event)) return;
+    // Owned frames can announce auth events for the already active account
+    // (including token refresh). Identity is unchanged, so keep viewers and
+    // content alive; only a real viewer change is an auth boundary.
+    if (nextViewer === contentViewer) return;
     contentViewer = nextViewer;
     ++generation;
     context = null;
