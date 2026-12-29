@@ -5,8 +5,12 @@ import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 
 // Phase 4c acceptance: Search is a standalone Post System consumer.
-// Compact tiles keep their design; taps (text/image/video/protected)
-// open the shared viewer/single mode in place over Search with
+// Trending Posts render as full reusable fu-post-card instances
+// inline (Home appearance/attributes/behaviour, engagement row,
+// counts at first paint, no duplicated title/content, no compact
+// row or single-overlay substitute); compact tiles remain for
+// videos/photos. Media taps open the shared viewer in place over
+// Search with
 // instant engagements/comments/share/bookmark/repost/follow, close
 // returns to the exact Search scroll, legacy /search?post= opens in
 // place, share emits Router URLs, and Search's duplicate
@@ -31,7 +35,7 @@ window.ListingsAPI = { getListings: async () => ({ data: [] }) };
 const creator = { id: 'creator', display_name: 'Creator', username: 'creator', verified_status: 'verified', avatar_url: '' };
 const now = new Date().toISOString();
 const rawPosts = [
-  { id: 'post-text', title: 'Text <b>post</b>', content: 'hello search text', media_url: null, media_type: 'text', media: [], views: 5, like_count: 3, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] },
+  { id: 'post-text', title: 'hello search text', content: 'hello search text', media_url: null, media_type: 'text', media: [], views: 5, like_count: 3, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] },
   { id: 'post-img', title: 'Image post', content: 'img caption', media_url: '/freeupper.png', media_type: 'image', media: [{ url: '/freeupper.png', type: 'image' }], views: 9, like_count: 3, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] },
   { id: 'post-prot', title: 'Protected post', content: 'secret caption', media_url: '', media_type: 'image', media: [{ asset_id: 'asset-secret-1', type: 'image' }], views: 7, like_count: 2, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] },
   { id: 'post-vid', title: 'Video post', content: 'vid caption', media_url: '/clip.mp4', media_type: 'video', media: [{ url: '/clip.mp4', type: 'video' }], views: 11, like_count: 4, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] }
@@ -68,7 +72,7 @@ const base = { user_id: 'creator', profile: creator, likes: 3, comments: 1,
   likedByMe: false, bookmarkedByMe: false, sharedByMe: false, repostedByMe: false,
   timestamp: now };
 window.__full = {
-  'post-text': { ...base, id: 'post-text', title: 'Text post', content: 'hello <b>search</b> text', media: [] },
+  'post-text': { ...base, id: 'post-text', title: 'hello search text', content: 'hello search text', media: [] },
   'post-img': { ...base, id: 'post-img', title: 'Image post', content: 'img caption', media: [{ type: 'image', url: '/freeupper.png' }] },
   'post-prot': { ...base, id: 'post-prot', title: 'Protected post', content: 'secret caption',
     media: [{ type: 'image', protected: true, assetId: 'asset-secret-1', url: '' }] },
@@ -78,6 +82,7 @@ window.__comments = { 'post-text': [], 'post-img': [], 'post-prot': [], 'post-vi
 window.PostsAPI = {
   getFeedContext: () => null,
   loadPostById: async id => { window.__calls.push(['load', id]); return window.__full[id] || null; },
+  loadPostIds: async ids => { window.__calls.push(['loadIds', ids.join(',')]); return ids.map(id => window.__full[id]).filter(Boolean); },
   loadComments: async id => window.__comments[id] || [],
   addComment: async (postId, parentId, message) => {
     window.__calls.push(['addComment', postId, message]);
@@ -110,8 +115,8 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
             /src=["']\/?(?:js\/freeupper-time|post-media|post-card|post-data|post-engagement|post-viewer|post-runtime|search)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
-          .replace('<script src="search.js?v=post-system-phase4c-v1" defer></script>',
-            `<script>${mockScript}</script><script src="search.js?v=post-system-phase4c-v1" defer></script>`);
+          .replace('<script src="search.js?v=search-trending-parity-v1" defer></script>',
+            `<script>${mockScript}</script><script src="search.js?v=search-trending-parity-v1" defer></script>`);
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript'
         : path.endsWith('.css') ? 'text/css' : 'text/html');
@@ -133,14 +138,42 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
     page.on('pageerror', e => errors.push(e.message));
     await page.route(url => url.origin !== origin, r => r.abort());
     await page.goto(origin + '/search.html', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-search-post="post-img"]');
+    await page.waitForSelector('[data-search-card="post-img"] fu-post-card article.feed-post');
+    // Trending Posts = full Home post cards inline: engagement row,
+    // counts + bookmark at first paint, no compact .tpost rows, and
+    // title==content renders once (no duplicated text).
+    const parity = await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('.search-trending-posts fu-post-card article.feed-post')];
+      const img = document.querySelector('[data-search-card="post-img"]');
+      const text = document.querySelector('[data-search-card="post-text"]');
+      const vid = document.querySelector('[data-search-card="post-vid"] video');
+      return {
+        cardCount: cards.length,
+        compactRows: document.querySelectorAll('.tpost').length,
+        imgCounts: ['.reaction-count', '.comment-count', '.repost-count-num', '.share-count', '.bookmark-count']
+          .map(sel => img.querySelector(sel)?.textContent),
+        bookmarkIcon: !!img.querySelector('.bookmark-badge svg'),
+        engagements: !!img.querySelector('fu-post-engagements'),
+        dupOccurrences: (text.textContent.match(/hello search text/g) || []).length,
+        videoPreload: vid ? vid.preload : null,
+        contentVisibility: getComputedStyle(document.querySelector('[data-search-card="post-img"]')).contentVisibility
+      };
+    });
+    assert.equal(parity.cardCount, 4, 'all trending posts are full fu-post-cards');
+    assert.equal(parity.compactRows, 0, 'no compact trending rows remain');
+    assert.deepEqual(parity.imgCounts, ['3', '1', '1', '1', '1'], 'card counts at first paint');
+    assert.equal(parity.bookmarkIcon, true, 'bookmark visible at first paint');
+    assert.equal(parity.engagements, true, 'shared engagements element present');
+    assert.equal(parity.dupOccurrences, 1, 'title==content renders once, not duplicated');
+    assert.equal(parity.videoPreload, 'none', 'inline video does not preload while scrolling');
+    assert.equal(parity.contentVisibility, 'auto', 'offscreen cards skip layout/paint');
     await page.waitForFunction(() => window.FreeUpperPostSystem && window.Search);
     const urlBefore = page.url();
 
     // Protected tile: no raw asset URL anywhere in Search DOM.
     const domHtml = await page.evaluate(() => document.getElementById('resultsContainer').innerHTML);
     assert.ok(!domHtml.includes('asset-secret-1'), 'protected asset id not exposed in tiles');
-    assert.ok(await page.locator('[data-search-post="post-prot"]').count(), 'protected tile renders preview');
+    assert.ok(await page.locator('[data-search-card="post-prot"] fu-post-card').count(), 'protected trending post renders full card');
 
     // Image tile: viewer in place, counts first paint, instant engagements.
     await page.evaluate(() => {
@@ -152,7 +185,7 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
     });
     const scrollBefore = await page.evaluate(() => document.getElementById('mainScroll').scrollTop);
     assert.ok(scrollBefore > 0, 'search scrolled before tap');
-    await page.evaluate(() => document.querySelector('.tpost[data-search-post="post-img"]').click());
+    await page.evaluate(() => document.querySelector('[data-search-card="post-img"] [data-gallery-post="post-img"]').click());
     await page.waitForSelector('#lightbox.show');
     assert.equal(page.url(), urlBefore, 'no navigation on image tap');
     const footer = await page.evaluate(() => {
@@ -181,9 +214,9 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
     const shareUrls = await page.evaluate(() => window.__shareUrls);
     assert.ok(shareUrls.length && shareUrls.every(u => u.includes('/p/post-img')),
       'share emits Router URL, never /search?post=: ' + shareUrls.join(','));
-    const tileLikes = await page.evaluate(() =>
-      document.querySelector('[data-search-likes="post-img"]')?.textContent || '');
-    assert.match(tileLikes, /5/, 'compact tile like count syncs from viewer');
+    const cardLikes = await page.evaluate(() =>
+      document.querySelector('[data-search-card="post-img"] .reaction-count')?.textContent || '');
+    assert.match(cardLikes, /5/, 'inline trending card like count syncs from viewer');
     const followBtn = page.locator('#galleryLightboxFooter .follow-btn[data-user-id="creator"]');
     if (await followBtn.count()) {
       await followBtn.click();
@@ -198,24 +231,24 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
       scrollBefore, 'exact Search scroll restored');
     assert.equal(page.url(), urlBefore);
 
-    // Text post: single mode + comment in place, hostile text escaped.
-    await page.evaluate(() => document.querySelector('.tpost[data-search-post="post-text"]').click());
-    await page.waitForSelector('#fuSinglePostOverlay.show');
-    assert.match(await page.locator('#fuSinglePostBody').textContent(), /hello/);
+    // Text trending post: already a full card inline — comment button
+    // opens comments in place, no white single overlay, no duplicate.
+    await page.evaluate(() => document.querySelector('[data-search-card="post-text"] .comment-btn').click());
+    await page.waitForTimeout(400);
     assert.equal(await page.evaluate(() =>
-      document.querySelector('#fuSinglePostBody b') === null), true, 'hostile markup escaped');
+      !!document.querySelector('#fuSinglePostOverlay.show')), false, 'no single overlay for trending text post');
     await page.evaluate(() => window.FreeUpperPostSystem.close());
-    await page.waitForFunction(() => !document.querySelector('#fuSinglePostOverlay.show'));
+    await page.waitForTimeout(200);
 
     // Video tile: viewer in place.
-    await page.evaluate(() => document.querySelector('[data-search-post="post-vid"]').click());
+    await page.evaluate(() => document.querySelector('[data-search-card="post-vid"] [data-gallery-post="post-vid"]').click());
     await page.waitForSelector('#lightbox.show');
     assert.equal(page.url(), urlBefore, 'no navigation on video tap');
     await page.evaluate(() => window.FreeUpperPostSystem.close());
     await page.waitForFunction(() => !document.querySelector('#lightbox.show'));
 
     // Protected tile: viewer hydrates via authorized client only.
-    await page.evaluate(() => document.querySelector('[data-search-post="post-prot"]').click());
+    await page.evaluate(() => window.Search._openPost('post-prot'));
     await page.waitForSelector('#lightbox.show');
     await page.waitForTimeout(300);
     calls = await page.evaluate(() => window.__calls.map(c => c.join(':')));
@@ -223,6 +256,28 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
       'protected media hydrated via client: ' + calls.join(','));
     await page.evaluate(() => window.FreeUpperPostSystem.close());
     await page.waitForFunction(() => !document.querySelector('#lightbox.show'));
+
+    // Scroll performance proxy: programmatic scroll through Search
+    // must not produce long main-thread stalls (no layout thrash /
+    // observer storms). Generous bound for CI; the structural fixes
+    // (content-visibility, preload=none, decoding=async, passive
+    // scroll listener) are asserted above/in boundaries.
+    const scrollPerf = await page.evaluate(async () => {
+      const main = document.getElementById('mainScroll');
+      const filler = document.createElement('div');
+      filler.style.height = '3000px';
+      document.getElementById('resultsContainer').appendChild(filler);
+      let worst = 0;
+      for (let y = 0; y <= 2400; y += 240) {
+        const t0 = performance.now();
+        main.scrollTop = y;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        worst = Math.max(worst, performance.now() - t0);
+      }
+      filler.remove();
+      return worst;
+    });
+    assert.ok(scrollPerf < 500, 'scroll frames stay responsive, worst ' + Math.round(scrollPerf) + 'ms');
 
     // Legacy /search?post= deep link opens in place over Search.
     await page.goto(origin + '/search.html?post=post-img', { waitUntil: 'domcontentloaded' });
@@ -243,15 +298,24 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
     readFile('service-worker.js', 'utf8'), readFile('settings.html', 'utf8'),
     readFile('profile.html', 'utf8')
   ]);
-  for (const file of ['post-media.js', 'post-card.js', 'post-data.js',
-    'post-engagement.js', 'post-viewer.js', 'post-runtime.js']) {
+  for (const file of ['post-media.js', 'post-data.js',
+    'post-engagement.js', 'post-viewer.js']) {
     assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=notifications-parity-v1'), file);
   }
+  assert.match(html, /post-card\.js\?v=search-trending-parity-v1/);
+  assert.match(html, /post-runtime\.js\?v=search-trending-parity-v1/);
+  // Trending parity + scroll performance structure.
+  assert.match(js, /data-search-card/, 'trending posts mount full cards');
+  assert.match(js, /createCard\(post, \{ mode: 'full' \}\)/, 'same full card as Home');
+  assert.ok(!js.includes('class="tpost"'), 'compact trending row deleted');
+  assert.match(html, /\.search-post-card\{content-visibility:auto/);
+  assert.match(js, /vid\.preload = 'none'/, 'inline video preload off while scrolling');
+  assert.match(js, /\{ passive: true \}\)/, 'passive scroll listener');
   assert.match(html, /post-card\.css\?v=notifications-parity-v1/);
   assert.match(html, /post-viewer\.css\?v=notifications-parity-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
   assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
-  assert.match(html, /search\.js\?v=post-system-phase4c-v1/);
+  assert.match(html, /search\.js\?v=search-trending-parity-v1/);
   assert.match(js, /FreeUpperPostSystem\.init\(\{\s*surface: 'search'/);
   assert.match(js, /FreeUpperPostSystem\.open\(id/);
   assert.match(js, /params\.get\('post'\)/, 'legacy deep link handled in place');
@@ -265,8 +329,8 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   }
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   assert.doesNotMatch(profile, /post-runtime\.js/, 'Profile migration is 4d');
-  assert.match(sw, /APP_VERSION = '2\.5\.7'/);
-  assert.match(sw, /freeupper-pwa-v74-post-system-phase4c-v1/);
-  assert.match(sw, /search\.js\?v=post-system-phase4c-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.7</);
+  assert.match(sw, /APP_VERSION = '2\.5\.8'/);
+  assert.match(sw, /freeupper-pwa-v75-search-trending-parity-v1/);
+  assert.match(sw, /search\.js\?v=search-trending-parity-v1/);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.8</);
 });

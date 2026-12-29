@@ -52,7 +52,7 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSyst
 body.fu-modal-open{overflow:hidden;}
 
 .layout{display:flex;height:100vh;width:100%;overflow:hidden;}
-.main{flex:1;overflow-y:auto;overflow-x:hidden;}
+.main{flex:1;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;}
 .main::-webkit-scrollbar{width:0;}
 .col{width:100%;max-width:640px;margin:0 auto;padding:20px 18px 40px;}
 
@@ -123,22 +123,18 @@ body.fu-modal-open{overflow:hidden;}
 [data-theme="dark"] .follow-btn.rel-following{background:rgba(139,92,246,.18);color:#C4B5FD;border-color:rgba(139,92,246,.4);}
 [data-theme="dark"] .follow-btn.rel-friends{background:rgba(139,92,246,.15);color:#C4B5FD;border-color:rgba(139,92,246,.35);}
 
-/* ── Trending post feed ── */
-.tpost{padding:18px 0;border-bottom:8px solid #F7F7F9;}
-[data-theme="dark"] .tpost{border-color:#0a0a0a;}
-.tpost .head{display:flex;align-items:center;gap:10px;margin-bottom:11px;}
-.tpost .head img{width:40px;height:40px;border-radius:50%;object-fit:cover;background:#eee;flex-shrink:0;cursor:pointer;}
-.tpost .head .meta{flex:1;min-width:0;cursor:pointer;}
-.tpost .head .nm{display:flex;align-items:center;gap:5px;font-weight:800;font-size:14.5px;}
-.tpost .head .time{color:#9CA3AF;font-size:12.5px;margin-top:1px;}
-.tpost .cap{font-size:14.5px;font-weight:500;margin-bottom:11px;line-height:1.4;}
-.tpost .media{position:relative;width:100%;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:16/11;}
-.tpost .media img{width:100%;height:100%;object-fit:cover;}
-.tpost .page-badge{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;font-weight:700;padding:3px 9px;border-radius:100px;}
-.tpost .stat-badge{position:absolute;bottom:10px;left:10px;display:flex;align-items:center;gap:5px;color:#fff;font-size:13px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.6);}
-.tpost .stat-badge svg{width:15px;height:15px;fill:#fff;stroke:none;}
-.tpost .play-c{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:52px;height:52px;border-radius:50%;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;}
-.tpost .play-c svg{width:20px;height:20px;fill:#fff;stroke:none;margin-left:3px;}
+/* ── Trending Posts: full reusable fu-post-card, Home parity ── */
+/* Full-bleed like Home (the Search column pads 18px; the card pads
+   its own header/actions 16px, media edge-to-edge). */
+.search-trending-posts{margin-left:-18px;margin-right:-18px;}
+.search-trending-posts .section-title{padding:0 18px;}
+/* Scroll performance: offscreen cards/tiles skip layout+paint.
+   contain-intrinsic-size reserves space so the scrollbar and
+   scroll position stay stable while scrolling fast. */
+.search-post-card{content-visibility:auto;contain-intrinsic-size:auto 480px;}
+.sq-item,.vid-card,.pcard,.market-card,.sugg-card,.trend-tag-card{content-visibility:auto;contain-intrinsic-size:auto 220px;}
+.discovery-block{content-visibility:auto;contain-intrinsic-size:auto 600px;}
+.search-trending-posts{content-visibility:visible;}
 
 /* ── User row ── */
 .user-row{display:flex;align-items:center;gap:14px;padding:15px 0;border-bottom:1px solid #F0F1F4;}
@@ -310,17 +306,17 @@ body.fu-modal-open{overflow:hidden;}
 <script src="posts.js?v=notes-gallery-v1" data-fu-quotes defer></script>
 <script src="protected-media-client.js?v=clean-urls-v1" defer></script>
 <script src="post-media.js?v=notifications-parity-v1" defer></script>
-<script src="post-card.js?v=notifications-parity-v1" defer></script>
+<script src="post-card.js?v=search-trending-parity-v1" defer></script>
 <script src="post-data.js?v=notifications-parity-v1" defer></script>
 <script src="post-engagement.js?v=notifications-parity-v1" defer></script>
 <script src="post-viewer.js?v=notifications-parity-v1" defer></script>
-<script src="post-runtime.js?v=notifications-parity-v1" defer></script>
+<script src="post-runtime.js?v=search-trending-parity-v1" defer></script>
 <script src="listings.js"></script>
 <script src="hashtags.js?v=clean-urls-v1"></script>
 <script src="router.js?v=clean-urls-v1" defer></script>
 <script src="bottom-nav.js?v=interaction-sounds-v4" defer></script>
 <script src="side-nav.js?v=interaction-sounds-v4" defer></script>
-<script src="search.js?v=post-system-phase4c-v1" defer></script>
+<script src="search.js?v=search-trending-parity-v1" defer></script>
 
 </body>
 </html>
