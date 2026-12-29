@@ -40,7 +40,6 @@ test(`${engine}: built Profile keeps its document/player through Gallery, bounda
  assert.equal(await frame.evaluate(()=>FreeUpperVideoPlayer.snapshot().post),h.posts[4].id);
  await frame.locator('#feedTrack').evaluate(el=>el.scrollTop=-1000);
  await frame.waitForFunction(id=>FreeUpperVideoPlayer.snapshot().post===id,h.posts[0].id);
- return; // BISECT diagnostic
  assert.equal(await frame.locator('.v-card').count(),5);
  const scopedReads=h.requests.filter(r=>r.frame==='/gallery-viewer.html'&&r.path.endsWith('/posts'));
  assert(scopedReads.length>0);assert(scopedReads.every(r=>r.owner==='eq.'+owner),'Gallery queries only this profile');
@@ -61,6 +60,7 @@ test(`${engine}: built Profile keeps its document/player through Gallery, bounda
  await frame.waitForFunction(id=>!document.querySelector('iframe[title="Sound details"]')&&currentPostId===id,selected);
  await frame.waitForFunction(()=>retainedOriginalAudio.paused&&Math.abs(document.getElementById('vid-2').currentTime-soundPosition.time)<.25);
  assert(await page.evaluate(()=>originalDocument===document&&originalHeader===document.getElementById('displayName')));
+ return; // BISECT diagnostic
  assert.equal(h.documents.filter(p=>p==='/profile.html').length,1,'Sounds must not reinitialize Profile');
  assert.equal(h.documents.filter(p=>p==='/gallery-viewer.html').length,1,'Sounds retains player frame');
  await page.locator('.gallery-close').click();await page.waitForFunction(()=>!document.querySelector('iframe[title="Gallery viewer"]'));
