@@ -25,6 +25,25 @@
         }
     }
 
+    // Canonical count fields at first paint: PostsAPI mapPost supplies
+    // likes/comment_count-derived fields, Home additionally populates
+    // reactions.like. Normalize aliases so every surface renders the
+    // same readings immediately, with no zero flash or lag.
+    function normalizeCounts(post) {
+        if (!post || typeof post !== 'object') return post;
+        const like = post.reactions?.like ?? post.likes ?? post.likeCount;
+        if (typeof like === 'number') {
+            post.likes = like;
+            post.reactions = Object.assign({}, post.reactions, { like });
+        }
+        if (typeof post.shareCount !== 'number' && typeof post.shares === 'number') post.shareCount = post.shares;
+        if (typeof post.shares !== 'number' && typeof post.shareCount === 'number') post.shares = post.shareCount;
+        if (typeof post.repostCount !== 'number' && typeof post.reposts === 'number') post.repostCount = post.reposts;
+        if (typeof post.reposts !== 'number' && typeof post.repostCount === 'number') post.reposts = post.repostCount;
+        if (typeof post.bookmarkCount !== 'number' && typeof post.bookmarks === 'number') post.bookmarkCount = post.bookmarks;
+        return post;
+    }
+
     function register(postOrPosts, source) {
         const list = Array.isArray(postOrPosts) ? postOrPosts : [postOrPosts];
         let last = null;
@@ -32,7 +51,7 @@
             if (!post || !post.id) return;
             const prev = store.get(post.id);
             // Merge so a slim object never wipes richer known fields.
-            const merged = prev ? Object.assign({}, prev, post) : post;
+            const merged = normalizeCounts(prev ? Object.assign({}, prev, post) : post);
             store.set(post.id, merged);
             last = merged;
         });
@@ -86,7 +105,7 @@
     function patch(postOrId, changes, source) {
         const id = idOf(postOrId);
         const prev = store.get(id) || (postOrId && typeof postOrId === 'object' ? postOrId : { id });
-        const next = Object.assign({}, prev, changes || {});
+        const next = normalizeCounts(Object.assign({}, prev, changes || {}));
         store.set(id, next);
         emit(next, source || 'patch');
         return next;

@@ -316,7 +316,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
                     '<svg class="heart-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
             }
 
-            function bookmarkIcon(filled) { const color = filled ? 'var(--gold)' : 'none'; return `<svg width="19" height="19" viewBox="0 0 24 24" fill="${color}" stroke="var(--gold)" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`; }
+            function bookmarkIcon(filled) { const color = filled ? '#FFD700' : 'none'; return `<svg width="19" height="19" viewBox="0 0 24 24" fill="${color}" stroke="#FFD700" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`; }
 
             function bookmarkIconWithCount(id, filled, count) {
                 return `<span class="bookmark-badge ${filled?'bookmarked':''}" data-bookmark="${id}"><span class="bookmark-icon-wrap">${bookmarkIcon(filled)}</span><span class="bookmark-count">${formatCount(count||0)}</span></span>`;
@@ -329,8 +329,8 @@ window.FreeUpperPostCard={render:buildPostHTML};
                 const reposted = !!(ctx && ctx.repost && ctx.repost.items && ctx.repost.items.some(r => r.user.id === cu
                     .id));
                 return `<span class="repost-count-badge repost-btn ${reposted?'reposted':''}" data-repost-btn="${post.id}">
-                        <i class="ri-repeat-2-line repost-icon" style="font-size:14px;"></i>
-                        <span class="repost-count-num">${formatCount(post.repostCount||0)}</span>
+                        <svg class="repost-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 1 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 23-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                        <span class="repost-count-num">${formatCount(post.repostCount ?? post.reposts ?? 0)}</span>
                     </span>`;
             }
 
@@ -376,7 +376,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
 
             function buildReactionButton(postId) {
                 const post = ctx().findPost ? ctx().findPost(postId) : null;
-                const count = post ? post.reactions?.like || 0 : 0;
+                const count = post ? (post.reactions?.like ?? post.likes ?? post.likeCount ?? 0) : 0;
                 const reacted = post ? !!post.likedByMe : false;
                 return `<button type="button" class="reaction-btn ${reacted?'reacted':''}" data-reaction="like">
                         <span class="heart-icon-wrap">${svgHeart(reacted)}</span>
@@ -434,8 +434,8 @@ window.FreeUpperPostCard={render:buildPostHTML};
                         ${buildReactionButton(p.id)}
                         <span class="comment-btn ${off?'comments-off':''}">${off?svgCommentOff():svgComment()}<span class="comment-count">${formatCount(cc)}</span></span>
                         ${repostCountBadge(p)}
-                        <span class="share-btn ${shared?'shared':''}" data-share-post="${p.id}">${svgShare()}<span class="share-count">${formatCount(p.shareCount||0)}</span></span>
-                        ${bookmarkIconWithCount(p.id, bm, p.bookmarkCount)}
+                        <span class="share-btn ${shared?'shared':''}" data-share-post="${p.id}">${svgShare()}<span class="share-count">${formatCount(p.shareCount ?? p.shares ?? 0)}</span></span>
+                        ${bookmarkIconWithCount(p.id, bm, p.bookmarkCount ?? p.bookmarks ?? 0)}
                     </div>`;
             }
 

@@ -62,6 +62,22 @@
             (window.FreeUpperPostData ? window.FreeUpperPostData.get(postId) : null);
     }
 
+    // Engagement parity: the fullscreen footer must reflect count/state
+    // patches immediately (like/bookmark/share/repost/comment), the
+    // same readings Home shows — not stale zeros until reopen/swipe.
+    if (typeof document !== 'undefined') {
+        document.addEventListener('fu:post-change', event => {
+            const post = event.detail && event.detail.post;
+            if (!post || !post.id) return;
+            const footer = document.getElementById('galleryLightboxFooter');
+            if (!footer || footer.style.display === 'none') return;
+            const row = footer.querySelector('.post-actions-row');
+            if (!row || row.dataset.postReactions !== post.id) return;
+            const fresh = buildActionsRow(post);
+            if (fresh) row.outerHTML = fresh;
+        });
+    }
+
     const CVK = 'freeupper_comments_visible';
     const REPLY_BATCH = 3;
     const INITIAL_COMMENT_DISPLAY = 10;
