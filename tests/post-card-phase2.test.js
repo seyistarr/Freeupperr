@@ -57,7 +57,20 @@ window.__posts = [
 </script>
 <script src="/post-media.js"></script>
 <script src="/post-card.js"></script>
+<script src="/post-data.js"></script>
+<script src="/post-engagement.js"></script>
+<script src="/post-viewer.js"></script>
+<script src="/post-runtime.js"></script>
 <script src="/foryou.js"></script>
+<script>
+FreeUpperPostSystem.init({ surface: 'home', engagements: {
+  toggleLike: id => __calls.push(['like', id]),
+  share: id => __calls.push(['share', id]),
+  commentOpen: id => __calls.push(['comment', id, true]),
+  mediaOpen: (id, idx) => __calls.push(['media', id, idx]),
+  follow: (authorId, source) => __calls.push(['follow', authorId, !!source]),
+} });
+</script>
 </body></html>`;
 
 test('fu-post-card element: registration, wrappers, shim parity, events, update, destroy', { timeout: 60000 }, async () => {
@@ -185,11 +198,11 @@ test('Home and Notes create elements; search/notifications untouched, viewer ext
   const foryou = await readFile('foryou.js', 'utf8');
   assert.match(foryou, /FreeUpperPostCard\.create\(post, index/);
   assert.match(foryou, /replaceWithCards\(container, posts\)/);
-  assert.match(foryou, /'fu:like':/);
+  assert.doesNotMatch(foryou, /FU_EVENT_HANDLERS/);
   const index = await readFile('index.html', 'utf8');
   assert.match(index, /FreeUpperPostCard\.updateById\(row\.id, post/);
-  assert.match(index, /post-card\.js\?v=profile-notes-viewer-v1/);
-  assert.match(index, /post-viewer\.js\?v=profile-notes-viewer-v1/);
+  assert.match(index, /post-card\.js\?v=post-system-phase4a-v1/);
+  assert.match(index, /post-viewer\.js\?v=post-system-phase4a-v1/);
   const search = await readFile('search.js', 'utf8');
   assert.doesNotMatch(search, /fu-post-card/);
 });

@@ -319,48 +319,12 @@
     // here to the same existing handlers, so optimistic UI, animations
     // and PostsAPI calls are unchanged. The click handler below keeps
     // ripple, double-tap-to-like and tap-to-open behaviour.
-    const FU_EVENT_HANDLERS = {
-        'fu:like': d => window.toggleReaction(d.postId),
-        'fu:bookmark': d => window.toggleBookmarkUI(d.article),
-        'fu:share': d => {
-            d.source.classList.add('share-bounce');
-            setTimeout(() => d.source.classList.remove('share-bounce'), 450);
-            window.haptic(6);
-            window.openShareModal(d.postId);
-        },
-        'fu:repost': d => window.triggerRepostFromFeed(d.source, d.postId),
-        'fu:comment-open': d => {
-            d.source.classList.add('comment-pop');
-            setTimeout(() => d.source.classList.remove('comment-pop'), 260);
-            window.haptic(6);
-            const p = window.getAllPosts().find(x => x.id === d.postId);
-            window.openExplorePost(d.postId, 'home', !(p && p.commentsHidden));
-        },
-        'fu:follow': d => window.toggleFollowPlusHandler(
-            { stopPropagation() {}, currentTarget: d.source }, d.authorId),
-        'fu:author-open': d => { if (d.authorId) window.Router.openProfile(d.authorId); },
-        'fu:repost-open': d => window.openRepostersSheet(d.postId),
-        'fu:media-open': d => {
-            const post = window.getAllPosts().find(x => x.id === d.postId);
-            if (!post) return;
-            // Phase 3: Home/Notes media taps open the singleton viewer.
-            if (window.FreeUpperPostViewer) window.FreeUpperPostViewer.open(window.getMediaItems(post), d.mediaIndex, post.id);
-            else window.openGalleryLightbox(window.getMediaItems(post), d.mediaIndex, post.id);
-        },
-        'fu:link-open': d => window.openInAppWebView(d.url),
-        'fu:hashtag-open': d => { if (d.hashtag) window.Router.openHashtag(d.hashtag); },
-        'fu:content-toggle': d => toggleReadMore(d.article),
-    };
-    const fuListeners = Object.entries(FU_EVENT_HANDLERS).map(([type, handler]) => [
-        type, event => handler(event.detail || {}),
-    ]);
+    // Phase 4a: fu:* intents are handled once by the standalone
+    // engagement controller (post-engagement.js, attached by the
+    // runtime); Home only injects policy hooks via consumer config.
     function setupPostEventDelegation(container) {
         container.removeEventListener('click', handlePostClick);
         container.addEventListener('click', handlePostClick);
-        fuListeners.forEach(([type, listener]) => {
-            container.removeEventListener(type, listener);
-            container.addEventListener(type, listener);
-        });
     }
 
     function handlePostClick(e) {

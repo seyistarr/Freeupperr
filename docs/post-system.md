@@ -1,0 +1,61 @@
+# FreeUpper Post System (standalone)
+
+The Post System is an independent application component, not a Home
+feature. Any page installs it; `index.html` is just another consumer.
+If `index.html` were removed tomorrow, the system would still work on
+every other page.
+
+## Install (any page, root files)
+
+```html
+<link rel="stylesheet" href="/post-card.css?v=post-system-phase4a-v1">
+<link rel="stylesheet" href="/post-viewer.css?v=post-system-phase4a-v1">
+<script src="/posts.js" data-fu-quotes defer></script>
+<script src="/protected-media-client.js" defer></script>
+<script src="/post-media.js?v=post-system-phase4a-v1" defer></script>
+<script src="/post-card.js?v=post-system-phase4a-v1" defer></script>
+<script src="/post-data.js?v=post-system-phase4a-v1" defer></script>
+<script src="/post-engagement.js?v=post-system-phase4a-v1" defer></script>
+<script src="/post-viewer.js?v=post-system-phase4a-v1" defer></script>
+<script src="/post-runtime.js?v=post-system-phase4a-v1" defer></script>
+```
+
+## Public API
+
+```js
+FreeUpperPostSystem.init({ surface: 'notifications' }); // options optional
+const card = FreeUpperPostSystem.createCard(postOrId, { mode: 'full' });
+await FreeUpperPostSystem.open(postOrId, { mediaIndex, commentId, refresh: 'if-stale' });
+FreeUpperPostSystem.close();
+await FreeUpperPostSystem.update(postOrId);   // refresh + sync all instances
+FreeUpperPostSystem.on('fu:post-change', ({ post }) => {});
+FreeUpperPostSystem.registerPosts(posts);     // seed the shared store
+```
+
+- Supplied post objects render immediately; stale objects (no
+  interaction state, or `_fuStale: true`) refresh through PostsAPI and
+  every mounted instance syncs counts/state.
+- Engagements (like, bookmark, share, repost, follow, comment/media
+  open, author, hashtag, link) are handled by the shared controller
+  over PostsAPI/AuthUser/Router by default. A host may inject policy
+  hooks via `init({ engagements: { share, commentOpen, ... } })` —
+  optional, never required.
+- Protected media never exposes raw URLs: placeholders hydrate only
+  through the authorized protected-media client.
+- `init` options: `surface`, `data`, `auth`, `navigation`, `notify`,
+  `engagements`, `getPosts`/`getAppPosts`/`getUiPage` (host feed
+  views), `relationship`. A host whose inline code runs before the
+  deferred runtime may queue `window.FreeUpperPostSystemConfig`.
+
+## Ownership
+
+| Concern | Owner |
+|---|---|
+| Card / media / engagements elements | `post-card.js`, `post-media.js` |
+| Fullscreen viewer + comments | `post-viewer.js` |
+| Data store, resolve/refresh/sync | `post-data.js` |
+| Engagement controller | `post-engagement.js` |
+| Utils, scroll-lock, toast, contexts, public API | `post-runtime.js` |
+
+Phase 4b integrates Notifications in place; 4c replaces Search's
+duplicate; 4d removes the Profile Notes iframe; 4e cleanup + grep gate.
