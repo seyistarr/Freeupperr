@@ -73,7 +73,7 @@
     if(window.FreeUpperScreen?.ensureCoordinator)return window.FreeUpperScreen.ensureCoordinator();
     if(window.FreeUpperProfileShell)return Promise.resolve(window.FreeUpperProfileShell);
     if(!shellLoading)shellLoading=new Promise((resolve,reject)=>{
-      const script=document.createElement('script');script.src='/profile-shell.js?v=sidebar-v2';
+      const script=document.createElement('script');script.src='/profile-shell.js?v=sidebar-v3';
       script.onload=()=>resolve(window.FreeUpperProfileShell);script.onerror=()=>{shellLoading=null;reject(new Error('Profile navigation unavailable'));};
       document.head.appendChild(script);
     });
