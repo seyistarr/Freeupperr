@@ -1,0 +1,272 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { chromium } from '@playwright/test';
+
+// Phase 4c acceptance: Search is a standalone Post System consumer.
+// Compact tiles keep their design; taps (text/image/video/protected)
+// open the shared viewer/single mode in place over Search with
+// instant engagements/comments/share/bookmark/repost/follow, close
+// returns to the exact Search scroll, legacy /search?post= opens in
+// place, share emits Router URLs, and Search's duplicate
+// lightbox/actions/comments implementation is deleted.
+const mockScript = `
+window.__calls = [];
+window.__shareUrls = [];
+window.fuT = key => key;
+window.Router = {
+  openProfile: id => window.__calls.push(['profile', id]),
+  openListing: id => window.__calls.push(['listing', id]),
+  getPostShareUrl: post => { const u = location.origin + '/p/' + post.id; window.__shareUrls.push(u); return u; }
+};
+window.AuthUser = {
+  getCurrentUser: () => ({ id: 'me', isLoggedIn: true }),
+  requireAuth: fn => fn(),
+  openModal: () => {},
+  onChange: () => {},
+  uploadCommentMedia: async () => ''
+};
+window.ListingsAPI = { getListings: async () => ({ data: [] }) };
+const creator = { id: 'creator', display_name: 'Creator', username: 'creator', verified_status: 'verified', avatar_url: '' };
+const now = new Date().toISOString();
+const rawPosts = [
+  { id: 'post-text', title: 'Text <b>post</b>', content: 'hello search text', media_url: null, media_type: 'text', media: [], views: 5, like_count: 3, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] },
+  { id: 'post-img', title: 'Image post', content: 'img caption', media_url: '/freeupper.png', media_type: 'image', media: [{ url: '/freeupper.png', type: 'image' }], views: 9, like_count: 3, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] },
+  { id: 'post-prot', title: 'Protected post', content: 'secret caption', media_url: '', media_type: 'image', media: [{ asset_id: 'asset-secret-1', type: 'image' }], views: 7, like_count: 2, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] },
+  { id: 'post-vid', title: 'Video post', content: 'vid caption', media_url: '/clip.mp4', media_type: 'video', media: [{ url: '/clip.mp4', type: 'video' }], views: 11, like_count: 4, created_at: now, user_id: 'creator', profiles: creator, tags: ['search'] }
+];
+class Query {
+  constructor(table) { this.table = table; this.filters = []; this.sel = ''; }
+  select(sel) { this.sel = sel || ''; return this; }
+  is() { return this; } not() { return this; } order() { return this; }
+  or() { return this; } contains() { return this; } range() { return this; }
+  eq(col, val) { this.filters.push([col, val]); return this; }
+  limit() { return Promise.resolve({ data: this.rows(), error: null }); }
+  single() { return Promise.resolve({ data: rawPosts[0], error: null }); }
+  insert(row) { window.__calls.push(['follow-insert', row.following_id]); return Promise.resolve({ error: null }); }
+  delete() { return { eq: () => ({ eq: () => Promise.resolve({ error: null }) }) }; }
+  rows() {
+    if (this.table === 'profiles') return [creator];
+    if (this.table !== 'posts') return [];
+    if (this.sel === 'tags') return rawPosts;
+    const type = (this.filters.find(f => f[0] === 'media_type') || [])[1];
+    if (type === 'video') return rawPosts.filter(p => p.media_type === 'video');
+    if (type === 'image') return rawPosts.filter(p => p.media_type === 'image');
+    return rawPosts;
+  }
+  then(resolve) { resolve({ data: this.rows(), error: null }); }
+}
+window.sb = {
+  auth: { getSession: async () => ({ data: { session: null } }) },
+  from: table => new Query(table),
+  channel: () => { const ch = { on: () => ch, subscribe: cb => { cb('SUBSCRIBED'); return ch; } }; return ch; },
+  removeChannel: () => {}
+};
+const base = { user_id: 'creator', profile: creator, likes: 3, comments: 1,
+  repostCount: 1, shareCount: 1, bookmarkCount: 1, views: 9,
+  likedByMe: false, bookmarkedByMe: false, sharedByMe: false, repostedByMe: false,
+  timestamp: now };
+window.__full = {
+  'post-text': { ...base, id: 'post-text', title: 'Text post', content: 'hello <b>search</b> text', media: [] },
+  'post-img': { ...base, id: 'post-img', title: 'Image post', content: 'img caption', media: [{ type: 'image', url: '/freeupper.png' }] },
+  'post-prot': { ...base, id: 'post-prot', title: 'Protected post', content: 'secret caption',
+    media: [{ type: 'image', protected: true, assetId: 'asset-secret-1', url: '' }] },
+  'post-vid': { ...base, id: 'post-vid', title: 'Video post', content: 'vid caption', likes: 4, views: 11, media: [{ type: 'video', url: '/clip.mp4' }] }
+};
+window.__comments = { 'post-text': [], 'post-img': [], 'post-prot': [], 'post-vid': [] };
+window.PostsAPI = {
+  getFeedContext: () => null,
+  loadPostById: async id => { window.__calls.push(['load', id]); return window.__full[id] || null; },
+  loadComments: async id => window.__comments[id] || [],
+  addComment: async (postId, parentId, message) => {
+    window.__calls.push(['addComment', postId, message]);
+    const c = { id: 'c-new-' + Date.now(), message, parentId: null, userId: 'me',
+      profile: { id: 'me', display_name: 'Me', username: 'me', avatar_url: '' },
+      time: new Date().toISOString(), likeCount: 0, likedByMe: false };
+    (window.__comments[postId] = window.__comments[postId] || []).push(c);
+    return c;
+  },
+  toggleLike: async id => { window.__calls.push(['like', id]); await new Promise(r => setTimeout(r, 400)); return { liked: true, count: 5 }; },
+  toggleBookmark: async id => { window.__calls.push(['bookmark', id]); await new Promise(r => setTimeout(r, 400)); return { bookmarked: true, count: 2 }; },
+  toggleRepostAPI: async id => { window.__calls.push(['repost', id]); return { reposted: true, count: 2 }; },
+  recordShare: async id => { window.__calls.push(['share', id]); return { count: 2 }; },
+  toggleFollow: async id => { window.__calls.push(['follow', id]); return { following: true }; },
+  incrementView: async () => ({ success: true, counted: true })
+};
+window.FreeUpperProtectedMedia = {
+  asset: async assetId => { window.__calls.push(['protected-asset', assetId]); return '/freeupper.png'; },
+  release: () => {}
+};
+`;
+
+test('Phase 4c: Search taps open Post System in place, exact scroll return, no Home routing', { timeout: 120000 }, async () => {
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url, 'http://local').pathname;
+    try {
+      let body = await readFile('.' + path, 'utf8');
+      if (path === '/search.html') {
+        body = body
+          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
+            /src=["']\/?(?:js\/freeupper-time|post-media|post-card|post-data|post-engagement|post-viewer|post-runtime|search)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
+          .replace(/<link\b[^>]*https:[^>]*>/gi, '')
+          .replace('<script src="search.js?v=post-system-phase4c-v1" defer></script>',
+            `<script>${mockScript}</script><script src="search.js?v=post-system-phase4c-v1" defer></script>`);
+      }
+      res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript'
+        : path.endsWith('.css') ? 'text/css' : 'text/html');
+      res.end(body);
+    } catch {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch({
+    executablePath: process.env.FREEUPPER_CHROMIUM || '/usr/bin/chromium',
+    args: ['--no-sandbox']
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.route(url => url.origin !== origin, r => r.abort());
+    await page.goto(origin + '/search.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-search-post="post-img"]');
+    await page.waitForFunction(() => window.FreeUpperPostSystem && window.Search);
+    const urlBefore = page.url();
+
+    // Protected tile: no raw asset URL anywhere in Search DOM.
+    const domHtml = await page.evaluate(() => document.getElementById('resultsContainer').innerHTML);
+    assert.ok(!domHtml.includes('asset-secret-1'), 'protected asset id not exposed in tiles');
+    assert.ok(await page.locator('[data-search-post="post-prot"]').count(), 'protected tile renders preview');
+
+    // Image tile: viewer in place, counts first paint, instant engagements.
+    await page.evaluate(() => {
+      const main = document.getElementById('mainScroll');
+      const filler = document.createElement('div');
+      filler.style.height = '900px';
+      document.getElementById('resultsContainer').appendChild(filler);
+      main.scrollTop = 240;
+    });
+    const scrollBefore = await page.evaluate(() => document.getElementById('mainScroll').scrollTop);
+    assert.ok(scrollBefore > 0, 'search scrolled before tap');
+    await page.evaluate(() => document.querySelector('.tpost[data-search-post="post-img"]').click());
+    await page.waitForSelector('#lightbox.show');
+    assert.equal(page.url(), urlBefore, 'no navigation on image tap');
+    const footer = await page.evaluate(() => {
+      const f = document.getElementById('galleryLightboxFooter');
+      return [f.querySelector('.reaction-count').textContent,
+        f.querySelector('.comment-count').textContent,
+        f.querySelector('.repost-count-num').textContent,
+        f.querySelector('.share-count').textContent,
+        f.querySelector('.bookmark-count').textContent,
+        !!f.querySelector('.bookmark-badge svg')];
+    });
+    assert.deepEqual(footer, ['3', '1', '1', '1', '1', true], 'counts + bookmark at first paint');
+    await page.locator('#galleryLightboxFooter .reaction-btn').click();
+    assert.equal(await page.locator('#galleryLightboxFooter .reaction-count').textContent(), '4',
+      'like optimistic instant, API still in flight');
+    await page.locator('#galleryLightboxFooter .bookmark-badge').click();
+    assert.equal(await page.locator('#galleryLightboxFooter .bookmark-count').textContent(), '2',
+      'bookmark optimistic instant');
+    await page.locator('#galleryLightboxFooter [data-repost-btn]').click();
+    await page.locator('#galleryLightboxFooter .share-btn').click();
+    await page.waitForTimeout(600);
+    let calls = await page.evaluate(() => window.__calls.map(c => c[0]));
+    for (const kind of ['load', 'like', 'bookmark', 'repost', 'share']) {
+      assert.ok(calls.includes(kind), kind + ' called: ' + calls.join(','));
+    }
+    const shareUrls = await page.evaluate(() => window.__shareUrls);
+    assert.ok(shareUrls.length && shareUrls.every(u => u.includes('/p/post-img')),
+      'share emits Router URL, never /search?post=: ' + shareUrls.join(','));
+    const tileLikes = await page.evaluate(() =>
+      document.querySelector('[data-search-likes="post-img"]')?.textContent || '');
+    assert.match(tileLikes, /5/, 'compact tile like count syncs from viewer');
+    const followBtn = page.locator('#galleryLightboxFooter .follow-btn[data-user-id="creator"]');
+    if (await followBtn.count()) {
+      await followBtn.click();
+      await page.waitForTimeout(200);
+      calls = await page.evaluate(() => window.__calls.map(c => c.join(':')));
+      assert.ok(calls.includes('follow-insert:creator'), 'viewer follow flips relationship: ' + calls.join(','));
+    }
+    await page.locator('#galleryLightboxClose').click();
+    await page.waitForFunction(() => !document.querySelector('#lightbox.show'));
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => document.getElementById('mainScroll').scrollTop),
+      scrollBefore, 'exact Search scroll restored');
+    assert.equal(page.url(), urlBefore);
+
+    // Text post: single mode + comment in place, hostile text escaped.
+    await page.evaluate(() => document.querySelector('.tpost[data-search-post="post-text"]').click());
+    await page.waitForSelector('#fuSinglePostOverlay.show');
+    assert.match(await page.locator('#fuSinglePostBody').textContent(), /hello/);
+    assert.equal(await page.evaluate(() =>
+      document.querySelector('#fuSinglePostBody b') === null), true, 'hostile markup escaped');
+    await page.evaluate(() => window.FreeUpperPostSystem.close());
+    await page.waitForFunction(() => !document.querySelector('#fuSinglePostOverlay.show'));
+
+    // Video tile: viewer in place.
+    await page.evaluate(() => document.querySelector('[data-search-post="post-vid"]').click());
+    await page.waitForSelector('#lightbox.show');
+    assert.equal(page.url(), urlBefore, 'no navigation on video tap');
+    await page.evaluate(() => window.FreeUpperPostSystem.close());
+    await page.waitForFunction(() => !document.querySelector('#lightbox.show'));
+
+    // Protected tile: viewer hydrates via authorized client only.
+    await page.evaluate(() => document.querySelector('[data-search-post="post-prot"]').click());
+    await page.waitForSelector('#lightbox.show');
+    await page.waitForTimeout(300);
+    calls = await page.evaluate(() => window.__calls.map(c => c.join(':')));
+    assert.ok(calls.includes('protected-asset:asset-secret-1'),
+      'protected media hydrated via client: ' + calls.join(','));
+    await page.evaluate(() => window.FreeUpperPostSystem.close());
+    await page.waitForFunction(() => !document.querySelector('#lightbox.show'));
+
+    // Legacy /search?post= deep link opens in place over Search.
+    await page.goto(origin + '/search.html?post=post-img', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#lightbox.show');
+    assert.match(page.url(), /\/search\.html\?post=post-img$/, 'deep link stays on Search');
+    await page.evaluate(() => window.FreeUpperPostSystem.close());
+
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await new Promise(r => server.close(r));
+  }
+});
+
+test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profile untouched, pins', async () => {
+  const [html, js, sw, settings, profile] = await Promise.all([
+    readFile('search.html', 'utf8'), readFile('search.js', 'utf8'),
+    readFile('service-worker.js', 'utf8'), readFile('settings.html', 'utf8'),
+    readFile('profile.html', 'utf8')
+  ]);
+  for (const file of ['post-media.js', 'post-card.js', 'post-data.js',
+    'post-engagement.js', 'post-viewer.js', 'post-runtime.js']) {
+    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=notifications-parity-v1'), file);
+  }
+  assert.match(html, /post-card\.css\?v=notifications-parity-v1/);
+  assert.match(html, /post-viewer\.css\?v=notifications-parity-v1/);
+  assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
+  assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
+  assert.match(html, /search\.js\?v=post-system-phase4c-v1/);
+  assert.match(js, /FreeUpperPostSystem\.init\(\{\s*surface: 'search'/);
+  assert.match(js, /FreeUpperPostSystem\.open\(id/);
+  assert.match(js, /params\.get\('post'\)/, 'legacy deep link handled in place');
+  // Duplicate Search post system deleted (grep gate for this surface).
+  for (const dup of ['function buildActionsRow', 'function getMediaItems',
+    'function openGalleryLightbox', 'function toggleReaction',
+    'function openShareModal', 'function renderCommentsHTML',
+    'function openLightboxCommentsSheet', 'searchPeek', 'lightboxComments',
+    'No media to show']) {
+    assert.ok(!js.includes(dup) && !html.includes(dup), 'duplicate removed: ' + dup);
+  }
+  assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
+  assert.doesNotMatch(profile, /post-runtime\.js/, 'Profile migration is 4d');
+  assert.match(sw, /APP_VERSION = '2\.5\.7'/);
+  assert.match(sw, /freeupper-pwa-v74-post-system-phase4c-v1/);
+  assert.match(sw, /search\.js\?v=post-system-phase4c-v1/);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.7</);
+});

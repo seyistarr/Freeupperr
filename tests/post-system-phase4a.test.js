@@ -173,14 +173,14 @@ test('Phase 4a boundaries: runtime owns context, Home is consumer, Search untouc
   assert.match(runtime, /FreeUpperPostSystem\.init/);
   assert.match(runtime, /createCard/);
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.6'/);
-  assert.match(sw, /freeupper-pwa-v73-notifications-parity-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.7'/);
+  assert.match(sw, /freeupper-pwa-v74-post-system-phase4c-v1/);
   for (const file of ['post-data.js', 'post-engagement.js', 'post-runtime.js']) {
     assert.match(sw, new RegExp(file.replace('.', '\\.') + '\\?v=notifications-parity-v1'));
   }
-  // 4c surface not migrated yet (4b Notifications migrated in v2.5.6).
+  // 4c Search migrated in v2.5.7 (consumer, no duplicate viewer).
   const search = await readFile('search.js', 'utf8');
-  assert.doesNotMatch(search, /FreeUpperPostSystem/);
+  assert.match(search, /FreeUpperPostSystem\.open/);
   const notification = await readFile('notification.js', 'utf8');
   assert.match(notification, /FreeUpperPostSystem\.open/);
 });

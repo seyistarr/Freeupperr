@@ -300,9 +300,9 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
   assert.match(js, /commentId/);
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   const search = await readFile('search.js', 'utf8');
-  assert.doesNotMatch(search, /FreeUpperPostSystem/, 'Search migration is 4c');
-  assert.match(sw, /APP_VERSION = '2\.5\.6'/);
-  assert.match(sw, /freeupper-pwa-v73-notifications-parity-v1/);
+  assert.match(search, /FreeUpperPostSystem\.open/, 'Search migrated in 4c');
+  assert.match(sw, /APP_VERSION = '2\.5\.7'/);
+  assert.match(sw, /freeupper-pwa-v74-post-system-phase4c-v1/);
   assert.match(sw, /notification\.js\?v=notifications-parity-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.6</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.7</);
 });
