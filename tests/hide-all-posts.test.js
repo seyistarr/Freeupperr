@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import {PGlite} from '@electric-sql/pglite';
 const owner='00000000-0000-4000-8000-000000000001', follower='00000000-0000-4000-8000-000000000002', stranger='00000000-0000-4000-8000-000000000003', mutual='00000000-0000-4000-8000-000000000004', pending='00000000-0000-4000-8000-000000000005';
-test.skip('protected asset authorization preserves every production predicate except the added hide condition',async()=>{
+test('protected asset authorization preserves every production predicate except the added hide condition',async()=>{
  const baseline=await readFile('tests/fixtures/hide-all-posts.sql','utf8');
  const migration=await readFile('docs/cloudflare/hide-all-posts.REVIEW.sql','utf8');
  const extract=source=>source.match(/CREATE OR REPLACE FUNCTION public.authorize_protected_asset[\s\S]*?\$function\$\s*;/)[0];
@@ -12,7 +12,7 @@ test.skip('protected asset authorization preserves every production predicate ex
  const reviewed=extract(migration).replace('-- hide-all-posts-v2\n','').replace('   AND (p.user_id=p_viewer OR NOT coalesce(owner_profile.hide_all_posts,false))\n','');
  assert.equal(normalize(reviewed),normalize(extract(baseline)));
 });
-test.skip('reviewed migration enforces production authorization and can be reapplied and safely rolled back',async t=>{
+test('reviewed migration enforces production authorization and can be reapplied and safely rolled back',async t=>{
  const db=new PGlite();
  try {
  await db.exec(await readFile('tests/fixtures/hide-all-posts.sql','utf8'));
@@ -161,7 +161,7 @@ test.skip('reviewed migration enforces production authorization and can be reapp
  });
  } finally {await db.close();}
 });
-test.skip('settings cache only changes after a confirmed owner row; switch waits and reverts on failure',async()=>{
+test('settings cache only changes after a confirmed owner row; switch waits and reverts on failure',async()=>{
  const source=await readFile('settings.js','utf8');
  for(const result of [{data:null,error:null},{data:null,error:{message:'denied'}},{data:{id:owner},error:null}]){
   let release, cached=0;

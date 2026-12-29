@@ -20,7 +20,7 @@ async function plan(db){
  if(posts.length)sql=sql.replace('-- APPROVED_POST_MANIFEST','insert into approved_mention_posts values '+posts.map(x=>'('+quote(x.post_id)+','+quote(x.guard_token)+','+x.expected_references+')').join(',')+';');
  return {sql:sql.replace(/ROLLBACK;\s*$/,'COMMIT;'),fields,posts};
 }
-test.skip('Stage 1 creates no email aliases, rejects email lookups and preserves custom presentation on normal updates',async()=>{
+test('Stage 1 creates no email aliases, rejects email lookups and preserves custom presentation on normal updates',async()=>{
  const db=await setup();try{
  const id=await register(db);await db.query("update profiles set username='custom',display_name='Custom Name',display_username='PersonalLabel' where id=$1",[id]);
  await db.query("update profiles set username='another' where id=$1",[id]);assert.equal((await profile(db,id)).display_username,'PersonalLabel');
@@ -30,7 +30,7 @@ test.skip('Stage 1 creates no email aliases, rejects email lookups and preserves
  await assert.rejects(db.query("update profiles set display_username='private@example.test' where id=$1",[id]),/Invalid presentation/);
  }finally{await db.close();}
 });
-test.skip('verified-email equality classifies each field independently; custom, different-email and unverified values are excluded',async()=>{
+test('verified-email equality classifies each field independently; custom, different-email and unverified values are excluded',async()=>{
  const db=await setup();try{
  const a=await register(db),b=await register(db),c=await register(db),d=await register(db);
  await legacy(db,a,{username:'private@example.test',display_name:'Genuine Custom',display_username:'PersonalLabel'});
@@ -49,7 +49,7 @@ test.skip('verified-email equality classifies each field independently; custom, 
  assert.equal(after.id,a);assert.equal(after.freeupper_id,before.freeupper_id);assert.deepEqual(after.created_at,before.created_at);assert.equal(after.profile_setup_completed_at,null);
  }finally{await db.close();}
 });
-test.skip('Stage 2 rewrites only UUID-proven mention spans including UTF-16 offsets and retains posts/relationships',async()=>{
+test('Stage 2 rewrites only UUID-proven mention spans including UTF-16 offsets and retains posts/relationships',async()=>{
  const db=await setup();try{
  const a=await register(db),b=await register(db);await legacy(db,a,{username:'private@example.test',display_name:'private@example.test',display_username:'private@example.test'});
  await db.exec('create table follows(follower_id uuid references profiles(id),following_id uuid references profiles(id));');await db.query('insert into follows values($1,$2)',[a,b]);
@@ -66,7 +66,7 @@ test.skip('Stage 2 rewrites only UUID-proven mention spans including UTF-16 offs
  for(const role of ['anon','authenticated']){await db.exec('set role '+role);await assert.rejects(db.query('select * from identity_private.stage2_profile_backup'),/permission/);await assert.rejects(db.query('select * from identity_private.stage2_post_backup'),/permission/);await db.exec('reset role');}
  }finally{await db.close();}
 });
-test.skip('stale field/verification evidence and unsafe reference text abort without partial changes',async()=>{
+test('stale field/verification evidence and unsafe reference text abort without partial changes',async()=>{
  for(const mode of ['customized','unverified','unsafe_text']){
  const db=await setup();try{
  const id=await register(db);await legacy(db,id,{username:'private@example.test',display_name:'Custom'});
@@ -80,7 +80,7 @@ test.skip('stale field/verification evidence and unsafe reference text abort wit
  }finally{await db.close();}
  }
 });
-test.skip('collision guards reject the batch; presentation custom values never get overwritten',async()=>{
+test('collision guards reject the batch; presentation custom values never get overwritten',async()=>{
  const db=await setup();try{
  const a=await register(db),b=await register(db);await legacy(db,a,{username:'private@example.test',display_name:'Personal',display_username:'PersonalHandle'});
  const id=(await profile(db,a)).freeupper_id;
@@ -88,7 +88,7 @@ test.skip('collision guards reject the batch; presentation custom values never g
  const pf=await plan(db);await assert.rejects(db.exec(pf.sql),/conflict/);await db.exec('rollback');assert.equal((await profile(db,a)).display_username,'PersonalHandle');
  }finally{await db.close();}
 });
-test.skip('rollback requires explicit email-reexposure approval and refuses later customization',async()=>{
+test('rollback requires explicit email-reexposure approval and refuses later customization',async()=>{
  const db=await setup();try{
  const id=await register(db);await legacy(db,id,{username:'private@example.test',display_name:'Original Custom'});const old=await profile(db,id);
  const pf=await plan(db);await db.exec(pf.sql);const rollback=(await readFile('docs/identity/stage2-rollback.sql','utf8')).replace(/ROLLBACK;\s*$/,'COMMIT;');
@@ -100,7 +100,7 @@ test.skip('rollback requires explicit email-reexposure approval and refuses late
  }finally{await db.close();}
 });
 
-test.skip('stale-offset mention metadata is scrubbed without rewriting unrelated post text',async()=>{
+test('stale-offset mention metadata is scrubbed without rewriting unrelated post text',async()=>{
  const db=await setup();try{
  const id=await register(db);await legacy(db,id,{username:'private@example.test',display_name:'private@example.test'});
  const p=(await db.query('insert into posts(content,mentions) values($1,$2) returning *',['safe',[{userId:id,username:'private@example.test',displayName:'private@example.test',start:10,end:35,type:'user'}]])).rows[0];
@@ -109,7 +109,7 @@ test.skip('stale-offset mention metadata is scrubbed without rewriting unrelated
  }finally{await db.close();}
 });
 
-test.skip('newly confirmed fields and nested identity snapshots cannot be silently left outside the approved plan',async()=>{
+test('newly confirmed fields and nested identity snapshots cannot be silently left outside the approved plan',async()=>{
  for(const mode of ['new_field','nested']){
  const db=await setup();try{
  const a=await register(db),b=await register(db);await legacy(db,a,{username:'private@example.test',display_name:'Custom'});
