@@ -10,7 +10,7 @@ for(const scenario of [
  {name:'anonymous cannot see private profile',viewer:null,private:true,expected:0},
  {name:'blocked backend-empty result remains empty without fallback',viewer:'blocked',denied:true,expected:0},
  {name:'blocked backend error remains an error',viewer:'blocked',error:true},
-])test.skip(scenario.name,async()=>{
+])test(scenario.name,async()=>{
  let reads=0;
  const window={AuthUser:{getCurrentUser:()=>({id:scenario.viewer,isLoggedIn:!!scenario.viewer})},sb:{rpc:async(name)=>({data:name==='get_profile_identity_by_id'?[{freeupper_id:'FU1'}]:name==='get_profile_by_freeupper_id'?[{id:'owner',is_private:!!scenario.private}]:!!scenario.approved})},PostsAPI:{loadProfilePage:async()=>{reads++;if(scenario.error)throw Error('Forbidden');return {posts:scenario.denied?[]:[{id:'canonical-post',user_id:'owner',mediaType:'video'}],total:scenario.denied?0:1}}}};
  vm.runInNewContext(script,{window,addEventListener(){}});
