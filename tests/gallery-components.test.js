@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import vm f
 const card=await readFile('post-card.js','utf8');
 test('Home and Notes share the full card, original author, quote and formatting dependencies',async()=>{
  const host={escapeHtml:s=>String(s||''),getAuthorFromProfile:p=>({id:p.id,name:p.display_name,avatar:p.avatar_url,verified_status:p.verified_status}),truncateName:s=>s,buildRepostBanner:p=>p.repost?'REPOST':'',getMediaItems:p=>p.media||[],buildMediaHTML:p=>'<media>'+p.id+'</media>',buildFollowButton(){},buildFollowPlusButton:()=>'',getVerifiedBadgeHTML:s=>s==='verified'?'VERIFIED':'',getCurrentUser:()=>({id:'viewer'}),formatRelativeTime:()=> '1m',renderPostTitle:t=>'<title>'+t+'</title>',buildContentBlockHTML:(id,text)=>'<content>'+text+'</content>',buildQuotedPostCard:p=>p.quotedPost?'ORIGINAL QUOTE AUTHOR':'',buildPublishedLinkCard:()=>'',buildActionsRow:()=> 'LOVE COMMENT REPOST SHARE SAVE'};
- const context=vm.createContext({window:host});vm.runInContext(card,context);
+ host.FreeUpperPostContext=host;const context=vm.createContext({window:host});vm.runInContext(card,context);Object.assign(host.FreeUpperPostBuilders,host);
  const post={id:'p',user_id:'creator',profile:{id:'creator',display_name:'Original Creator',verified_status:'verified',avatar_url:'avatar'},title:'Title',content:'Text',media:[{type:'image',url:'image'}],quotedPost:{id:'q'}};
  const markup=host.FreeUpperPostCard.render(post,0);for(const text of ['Original Creator','VERIFIED','<title>Title','<content>Text','<media>p','ORIGINAL QUOTE AUTHOR','LOVE COMMENT REPOST SHARE SAVE'])assert(markup.includes(text));
  assert(markup.startsWith('<article'));assert(!markup.includes('grid-card'));assert(markup.includes('data-author-id="creator"'));

@@ -2,7 +2,8 @@
 (function(){
     function buildPostHTML(p, index) {
         const ctx = window.FreeUpperPostContext || {};
-        const B = window.FreeUpperPostBuilders || {};
+        const _builders = window.FreeUpperPostBuilders || {};
+        const B = new Proxy(_builders, { get: (t, k) => t[k] || window[k] });
         const escapeHtml = ctx.escapeHtml || window.escapeHtml;
         const truncateName = ctx.truncateName || window.truncateName;
         const getAuthor = ctx.getAuthorFromProfile || window.getAuthorFromProfile;
