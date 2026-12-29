@@ -51,12 +51,25 @@
     url.searchParams.delete("post");
     history.replaceState({ ...history.state, fuGallery: undefined }, "", url);
     if (context)
-      render(context).then(() =>
-        requestAnimationFrame(() => {
+      render(context).then(() => {
+        // Grid height settles over several frames (sticky tabs,
+        // content-visibility, poster layout); a single rAF restore can be
+        // clamped to 0 before the content regains its height. Retry
+        // briefly until the captured position sticks.
+        let attempts = 0;
+        const restore = () => {
           const main = document.getElementById("mainScroll");
-          if (main) main.scrollTop = scroll;
-        }),
-      );
+          if (!main) return;
+          main.style.overflowAnchor = "none";
+          main.scrollTop = scroll;
+          if (main.scrollTop === scroll || ++attempts > 20) {
+            main.style.overflowAnchor = "";
+            return;
+          }
+          requestAnimationFrame(restore);
+        };
+        requestAnimationFrame(restore);
+      });
   }
   function open(owner, tab, post, push = true) {
     pause();
