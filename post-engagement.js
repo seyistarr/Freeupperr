@@ -73,26 +73,253 @@
         });
     }
 
-    async function share(postId) {
-        if (hooks.share) return hooks.share(postId);
-        const post = data().get(postId);
-        const url = (window.Router && window.Router.getPostShareUrl)
-            ? window.Router.getPostShareUrl(post || { id: postId })
-            : location.origin + '/home?post=' + encodeURIComponent(postId);
-        try {
-            if (navigator.share) await navigator.share({ url });
-            else if (navigator.clipboard) { await navigator.clipboard.writeText(url); notify('Link copied'); }
-            if (api() && api().recordShare) {
-                const res = await api().recordShare(postId);
+    // ─── STANDALONE SHARE SHEET (Home modal parity) ─────────────────
+    // Share icon opens the FreeUpper modal sheet on every consumer;
+    // the native iOS/Android sheet appears only via "Share via
+    // device". Home keeps its host modal through hooks.share.
+    let _sharePostId = null;
+    let _shareUrl = '';
+    function ensureShareSheet() {
+        let modal = document.getElementById('share-modal');
+        if (modal) return modal;
+        modal = document.createElement('div');
+        modal.id = 'share-modal';
+        modal.innerHTML = `<div class="share-sheet">
+            <h3>Share post</h3>
+            <p class="share-sub">Choose how you'd like to share this</p>
+            <div class="share-options">
+                <button class="share-option share-notinterested" data-share="notinterested">
+                    <span class="share-icon-circle"><svg viewBox="0 0 24 24"><path d="M17.32 4.68A9 9 0 105.32 16.68M4.68 5.32a9 9 0 0012 12"/><line x1="3" y1="3" x2="21" y2="21"/></svg></span>
+                    <span>Not interested</span>
+                </button>
+                <button class="share-option share-copy" data-share="copy">
+                    <span class="share-icon-circle"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+                    <span>Copy Link</span>
+                </button>
+                <button class="share-option share-native" data-share="native">
+                    <span class="share-icon-circle"><svg viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></span>
+                    <span>Share via device</span>
+                </button>
+            </div>
+            <button class="share-lock-btn" id="share-edit-btn" style="display:none;">
+                <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/></svg>
+                <span>Edit post</span>
+            </button>
+            <button class="share-delete-btn" id="share-delete-btn" style="display:none;">
+                <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                Delete post
+            </button>
+            <button class="share-lock-btn" id="share-lock-btn" style="display:none;">
+                <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span id="share-lock-lbl">Hide Post</span>
+            </button>
+            <button class="share-lock-btn" id="share-comments-btn" style="display:none;">
+                <svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                <span id="share-comments-lbl">Turn Off Comments</span>
+            </button>
+            <button class="share-report-btn" id="share-report-btn">
+                <svg viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                Report this post
+            </button>
+            <button class="share-close-btn" id="share-close-btn">Cancel</button>
+        </div>`;
+        document.body.appendChild(modal);
+        modal.addEventListener('click', e => { if (e.target === modal) closeShareSheet(); });
+        modal.querySelector('#share-close-btn').addEventListener('click', closeShareSheet);
+        modal.querySelectorAll('.share-option').forEach(btn =>
+            btn.addEventListener('click', () => handleShareAction(btn.dataset.share)));
+        modal.querySelector('#share-report-btn').addEventListener('click', () => reportFromShare(_sharePostId));
+        modal.querySelector('#share-edit-btn').addEventListener('click', () => {
+            const id = _sharePostId; closeShareSheet();
+            (window.FreeUpperScreen?.navigationWindow || window).location.href =
+                '/create?edit=' + encodeURIComponent(id);
+        });
+        modal.querySelector('#share-delete-btn').addEventListener('click', () => deleteFromShare(_sharePostId));
+        modal.querySelector('#share-lock-btn').addEventListener('click', () => toggleHideFromShare(_sharePostId));
+        modal.querySelector('#share-comments-btn').addEventListener('click', () => toggleCommentsFromShare(_sharePostId));
+        return modal;
+    }
+    function closeShareSheet() {
+        const modal = document.getElementById('share-modal');
+        if (modal) modal.classList.remove('open');
+        document.body.style.overflow = '';
+        _sharePostId = null;
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
+    }
+    function recordShare(postId) {
+        if (api() && api().recordShare) {
+            api().recordShare(postId).then(res => {
                 if (res && typeof res.count === 'number') {
                     data().patch(postId, { shares: res.count, shareCount: res.count, sharedByMe: true }, 'share');
                 }
-            }
-        } catch (e) { /* user dismissed share sheet */ }
+            }).catch(() => {});
+        }
+    }
+    function removeCard(postId) {
+        document.querySelectorAll('fu-post-card').forEach(card => {
+            if (card.postId === postId) { if (card.destroy) card.destroy(); card.remove(); }
+        });
+    }
+    function handleShareAction(action) {
+        const postId = _sharePostId;
+        if (!postId) return;
+        const post = data().get(postId) || { id: postId };
+        if (action === 'notinterested') {
+            try {
+                const hidden = JSON.parse(localStorage.getItem('freeupper_hidden_posts') || '[]');
+                if (!hidden.includes(postId)) hidden.push(postId);
+                localStorage.setItem('freeupper_hidden_posts', JSON.stringify(hidden));
+            } catch (_) {}
+            if (window.FreeUpperImpressions?.hide) window.FreeUpperImpressions.hide(postId);
+            removeCard(postId);
+            closeShareSheet();
+            notify('Post removed from your feed');
+            return;
+        }
+        if (action === 'copy') {
+            recordShare(postId);
+            const done = () => { closeShareSheet(); notify('Link copied to clipboard 📋'); };
+            if (navigator.clipboard) navigator.clipboard.writeText(_shareUrl).then(done).catch(done);
+            else done();
+            return;
+        }
+        if (action === 'native') {
+            recordShare(postId);
+            const title = post.title || 'FreeUpper post';
+            if (navigator.share) navigator.share({ title, text: title, url: _shareUrl }).catch(() => {});
+            else if (navigator.clipboard) navigator.clipboard.writeText(_shareUrl).then(() => notify('Link copied to clipboard 📋'));
+            closeShareSheet();
+        }
+    }
+    function reportFromShare(postId) {
+        if (!postId) return;
+        closeShareSheet();
+        const reasons = ['Spam', 'Harassment or bullying', 'Hate speech', 'Inappropriate content', 'False information', 'Something else'];
+        let selected = null;
+        const backdrop = document.createElement('div');
+        backdrop.className = 'report-modal-backdrop';
+        backdrop.innerHTML = `<div class="report-modal"><h3>Report post</h3>${
+            reasons.map(r => `<div class="report-reason-option" data-reason="${r}"><span>${r}</span><span class="dot"></span></div>`).join('')
+        }<button class="report-modal-submit" disabled>Submit report</button></div>`;
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add('open'));
+        const close = () => { backdrop.classList.remove('open'); setTimeout(() => backdrop.remove(), 200); };
+        backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
+        const submit = backdrop.querySelector('.report-modal-submit');
+        backdrop.querySelectorAll('.report-reason-option').forEach(opt => {
+            opt.onclick = () => {
+                backdrop.querySelectorAll('.report-reason-option').forEach(o => o.classList.remove('selected'));
+                opt.classList.add('selected'); selected = opt.dataset.reason; submit.disabled = false;
+            };
+        });
+        submit.onclick = () => {
+            if (!selected || !api() || !api().reportPost) return;
+            close();
+            api().reportPost(postId, selected)
+                .then(() => notify('Report submitted. Thank you for helping keep FreeUpper safe.', 'g'))
+                .catch(err => notify(err.message || 'Failed to report post', 'r'));
+        };
+    }
+    function deleteFromShare(postId) {
+        if (!postId || !api() || !api().deletePost) { notify('Delete is unavailable right now', 'r'); return; }
+        if (!confirm('Move this post to Recently Deleted for 7 days? You can restore it or delete it permanently at /recently-deleted.html.')) return;
+        api().deletePost(postId).then(() => {
+            removeCard(postId); closeShareSheet(); notify('Post moved to Recently Deleted');
+        }).catch(err => notify(err.message || 'Failed to delete post', 'r'));
+    }
+    function toggleHideFromShare(postId) {
+        const post = data().get(postId);
+        if (!post || !window.sb) { notify('Unavailable right now', 'r'); return; }
+        const newVal = !post.is_hidden;
+        window.sb.from('posts').update({ is_hidden: newVal }).eq('id', postId).then(({ error }) => {
+            if (error) { notify(error.message, 'r'); return; }
+            data().patch(postId, { is_hidden: newVal }, 'hide');
+            notify(newVal ? 'Post hidden — only you can see it' : 'Post is visible again', 'g');
+            closeShareSheet();
+        }).catch(err => notify(err.message || 'Failed to update', 'r'));
+    }
+    async function toggleCommentsFromShare(postId) {
+        const post = data().get(postId);
+        if (!post || !api() || !api().toggleCommentsHidden) { notify('Unavailable right now', 'r'); return; }
+        try {
+            const res = await api().toggleCommentsHidden(postId, !post.commentsHidden);
+            const hidden = res && typeof res.commentsHidden === 'boolean' ? res.commentsHidden : !post.commentsHidden;
+            data().patch(postId, { commentsHidden: hidden }, 'comments-hidden');
+            notify(hidden ? 'Comments turned off' : 'Comments turned on', 'g');
+            closeShareSheet();
+        } catch (err) { notify(err.message || 'Failed to update', 'r'); }
+    }
+    function openShareSheet(postId) {
+        const modal = ensureShareSheet();
+        _sharePostId = postId;
+        const post = data().get(postId) || { id: postId };
+        _shareUrl = (window.Router && window.Router.getPostShareUrl)
+            ? window.Router.getPostShareUrl(post)
+            : location.origin + '/home?post=' + encodeURIComponent(postId);
+        if (window.Router && window.Router.resolvePostShareUrl) {
+            Promise.resolve(window.Router.resolvePostShareUrl(post, '/home'))
+                .then(url => { if (url && _sharePostId === postId) _shareUrl = url; }).catch(() => {});
+        }
+        const cu = window.AuthUser && window.AuthUser.getCurrentUser ? window.AuthUser.getCurrentUser() : null;
+        const isOwner = !!(cu && cu.isLoggedIn && post.user_id === cu.id);
+        const show = (id, on) => { const el = modal.querySelector(id); if (el) el.style.display = on ? 'flex' : 'none'; };
+        show('#share-edit-btn', isOwner && post.visibility === 'public' && !post.protectedMedia && !post.is_hidden && !post.is_deleted);
+        show('#share-delete-btn', isOwner);
+        show('#share-report-btn', !isOwner);
+        show('#share-lock-btn', isOwner);
+        show('#share-comments-btn', isOwner);
+        const lockLbl = modal.querySelector('#share-lock-lbl');
+        if (lockLbl) lockLbl.textContent = post.is_hidden ? 'Unhide Post' : 'Hide Post';
+        const commentsLbl = modal.querySelector('#share-comments-lbl');
+        if (commentsLbl) commentsLbl.textContent = post.commentsHidden ? 'Turn On Comments' : 'Turn Off Comments';
+        modal.classList.add('open');
+        document.body.style.overflow = 'hidden';
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
+    }
+    function share(postId) {
+        if (hooks.share) return hooks.share(postId);
+        openShareSheet(postId);
     }
 
-    async function repost(postId, source) {
+    let _repostPostId = null;
+    function ensureRepostSheet() {
+        let overlay = document.getElementById('fuRepostOverlay');
+        if (overlay) return overlay;
+        overlay = document.createElement('div');
+        overlay.id = 'fuRepostOverlay';
+        overlay.className = 'repost-modal-overlay';
+        overlay.innerHTML = `<div class="repost-sheet" role="dialog" aria-modal="true" aria-label="Repost options">
+          <div class="repost-sheet-body">
+            <button type="button" id="fuRepostDo" class="fu-repost-choice"><span id="fuRepostLabel">Repost</span></button>
+            <button type="button" id="fuRepostQuote" class="fu-repost-choice">Quote</button>
+            <button type="button" id="fuRepostCancel" class="fu-repost-choice">Cancel</button>
+          </div></div>`;
+        document.body.appendChild(overlay);
+        const close = () => { overlay.classList.remove('open'); document.body.style.overflow = '';
+            window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } })); };
+        overlay._close = close;
+        overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+        overlay.querySelector('#fuRepostCancel').addEventListener('click', close);
+        overlay.querySelector('#fuRepostDo').addEventListener('click', () => { const id = _repostPostId; close(); toggleRepost(id); });
+        overlay.querySelector('#fuRepostQuote').addEventListener('click', () => {
+            const id = _repostPostId; close();
+            requireAuth(() => { (window.FreeUpperScreen?.navigationWindow || window).location.href =
+                '/create?quote=' + encodeURIComponent(id); });
+        });
+        return overlay;
+    }
+    function repost(postId, source) {
         if (hooks.repost) return hooks.repost(postId, source);
+        const overlay = ensureRepostSheet();
+        _repostPostId = postId;
+        const post = data().get(postId) || {};
+        const label = overlay.querySelector('#fuRepostLabel');
+        if (label) label.textContent = (post.repostedByMe ?? post.myRepost) ? 'Undo repost' : 'Repost';
+        overlay.classList.add('open');
+        document.body.style.overflow = 'hidden';
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
+    }
+    async function toggleRepost(postId) {
         requireAuth(async () => {
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.repostCount ?? before.reposts ?? 0;

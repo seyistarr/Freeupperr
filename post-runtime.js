@@ -258,14 +258,17 @@
         const builders = window.FreeUpperPostBuilders || {};
         const media = builders.getMediaItems ? builders.getMediaItems(post) : [];
         const viewer = window.FreeUpperPostViewer;
-        if (viewer && media.length && options.mode !== 'single') {
-            viewer.open(media, options.mediaIndex || 0, post.id);
-        } else if (viewer && options.comments && !options.commentId && viewer.openComments) {
-            // Comment tap on an inline card (e.g. Search trending):
-            // comments sheet directly over the page, no single-post
-            // overlay duplicating the card already on screen.
-            viewer.openComments(post.id);
+        if (viewer && options.comments && viewer.openPostComments) {
+            // Comment-icon tap (any consumer): fullscreen post +
+            // comments modal, exactly like Home explore — not the
+            // black media viewer, not a bare comments sheet.
+            viewer.openPostComments(post);
+            if (options.commentId && viewer.focusComment) {
+                await viewer.focusComment(options.commentId, post.id);
+            }
             return { post, close };
+        } else if (viewer && media.length && options.mode !== 'single') {
+            viewer.open(media, options.mediaIndex || 0, post.id);
         } else if (viewer && viewer.openSingle) {
             // Text post (or explicit single mode): full card overlay
             // owned by the Post System, over the current page.
@@ -273,13 +276,15 @@
         }
         if (viewer && options.commentId && viewer.focusComment) {
             await viewer.focusComment(options.commentId, post.id);
-        } else if (viewer && options.comments && viewer.openComments) {
-            viewer.openComments(post.id);
         }
         return { post, close };
     }
     function close() {
-        if (window.FreeUpperPostViewer) window.FreeUpperPostViewer.close();
+        if (window.FreeUpperPostViewer) {
+            window.FreeUpperPostViewer.close();
+            if (window.FreeUpperPostViewer.closeComments) window.FreeUpperPostViewer.closeComments();
+            if (window.FreeUpperPostViewer.closeSingle) window.FreeUpperPostViewer.closeSingle();
+        }
     }
     async function update(postOrId) {
         init();

@@ -204,6 +204,8 @@
         ensureViewer();
         S._galleryState = { items: mediaItems || [], index: startIndex || 0, postId: postId || null, resumeState: resumeState || null };
         renderGalleryTrack();
+        document.documentElement.style.background = '#000';
+        document.body.style.background = '#000';
         document.getElementById('lightbox').classList.add('show');
         window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
         if (!S._lightboxScrollLocked) {
@@ -558,6 +560,8 @@
         if (!track || !modal) { closeLightboxCommentsSheet(); return; }
         releaseGalleryVideos(track);
         modal.classList.remove('show');
+        document.documentElement.style.background = '';
+        document.body.style.background = '';
         window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
         modal.classList.remove('ui-hidden');
         modal.classList.remove('lb-split');
@@ -590,6 +594,25 @@
         if (!S._singleScrollLocked) { lockBodyScroll(); S._singleScrollLocked = true; }
         pauseAllVideos();
         registerPostView(post.id);
+        return true;
+    }
+
+    // ─── FULLSCREEN POST + COMMENTS (Home explore parity) ──────────
+    // Comment-icon tap on any consumer opens the post itself with its
+    // comments in one fullscreen modal — not the black media viewer
+    // and not a bare comments sheet. The sheet goes full-height and
+    // carries the full reusable post card above the comment list.
+    function openPostComments(post) {
+        if (!post || !post.id) return false;
+        ensureViewer();
+        S._postCommentsFull = true;
+        const overlay = document.getElementById('lightboxCommentsOverlay');
+        if (overlay) overlay.classList.add('fu-post-comments-full');
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
+        if (!S._singleScrollLocked) { lockBodyScroll(); S._singleScrollLocked = true; }
+        pauseAllVideos();
+        registerPostView(post.id);
+        openLightboxCommentsSheet(post.id);
         return true;
     }
 
@@ -1033,7 +1056,12 @@
         if (lbCount) lbCount.textContent = post ? formatCount(getCommentCount(post)) : '';
 
         const header = document.getElementById('lightbox-comments-post-header');
-        if (header) {
+        if (header && S._postCommentsFull && post) {
+            header.innerHTML = '';
+            const card = document.createElement('fu-post-card');
+            card.post = post;
+            header.appendChild(card);
+        } else if (header) {
             header.innerHTML = buildLbSheetHeaderHTML(post);
             const sortBtn = header.querySelector('#lightboxCommentSortBtn');
             if (sortBtn) sortBtn.onclick = () => openCommentSortModal(postId, 'lightbox-comments-list', 'lightboxCommentSortLabel');
@@ -1095,6 +1123,12 @@
     function closeLightboxCommentsSheet() {
         const overlay = document.getElementById('lightboxCommentsOverlay');
         if (overlay) overlay.classList.remove('open');
+        if (S._postCommentsFull) {
+            S._postCommentsFull = false;
+            if (overlay) overlay.classList.remove('fu-post-comments-full');
+            if (S._singleScrollLocked) { unlockBodyScroll(); S._singleScrollLocked = false; }
+            window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
+        }
         const lbEl = document.getElementById('lightbox');
         if (lbEl) lbEl.classList.remove('lb-split');
         S._lightboxCommentsPostId = null;
@@ -2109,6 +2143,7 @@
         handleKeydown, registerPostView,
         openComments: openLightboxCommentsSheet,
         openSingle: openSinglePost,
+        openPostComments,
         closeSingle: closeSinglePost,
         focusComment,
         closeComments: closeLightboxCommentsSheet,

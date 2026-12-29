@@ -511,15 +511,12 @@
         ? window.FreeUpperPostSystem.createCard(post, { mode: 'full' })
         : null;
       if (!card) return;
-      slot.appendChild(card); // renders on connect; tune media after
-      // Scroll performance: inline video must not preload/decode while
-      // scrolling Search — poster (when known) + preload="none"; tap
-      // opens the fullscreen viewer. Images decode off the main path.
+      slot.appendChild(card); // renders on connect
+      // Inline video plays like Home (standalone controller in
+      // post-media.js, started by the card itself): muted autoplay
+      // when visible, pause offscreen. Images decode off main path.
       card.querySelectorAll('video').forEach(vid => {
-        vid.preload = 'none';
         if (!vid.poster && post.thumbnailUrl) vid.poster = post.thumbnailUrl;
-        const overlay = vid.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay');
-        if (overlay) overlay.classList.add('hide');
       });
       card.querySelectorAll('img').forEach(img => { img.decoding = 'async'; });
     });

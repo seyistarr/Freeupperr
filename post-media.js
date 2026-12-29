@@ -229,12 +229,67 @@
             }
 
 
+    // ─── INLINE VIDEO CONTROLLER (standalone completeness) ──────────
+    // Home originally owned Plyr setup + IntersectionObserver autoplay
+    // in index.html, so Search/Notifications cards never played inline.
+    // The Post System now owns it: every consumer card autoplays muted
+    // when mostly visible, pauses offscreen, one video at a time.
+    let _inlineObserver = null;
+    let _inlinePlaying = null;
+    function _inlinePause(vid) {
+        if (!vid) return;
+        vid.dataset.shouldPlay = '0';
+        try { (vid.plyr || vid).pause(); } catch (_) {}
+        if (_inlinePlaying === vid) _inlinePlaying = null;
+    }
+    function _inlinePlay(vid) {
+        if (!vid) return;
+        vid.muted = true;
+        vid.dataset.shouldPlay = '1';
+        if (vid.preload === 'none') vid.preload = 'metadata';
+        const p = (vid.plyr || vid).play();
+        if (p && p.catch) p.catch(() => {});
+        _inlinePlaying = vid;
+    }
+    function initInlineMedia(root) {
+        const scope = root || document;
+        if (!scope.querySelectorAll) return;
+        initAllMediaScrollRows(scope);
+        const videos = scope.querySelectorAll(
+            '.ig-video-wrap video, .video-container video, .media-scroll-row video');
+        videos.forEach(vid => {
+            if (vid.preload === 'none') vid.preload = 'metadata';
+            if (!vid.dataset.plyrInit) { vid.dataset.plyrInit = 'true'; setupPlyrPlayer(vid); }
+        });
+        if (typeof IntersectionObserver === 'undefined') return;
+        if (!_inlineObserver) {
+            _inlineObserver = new IntersectionObserver(entries => {
+                entries.forEach(entry => {
+                    const vid = entry.target;
+                    if (!vid.isConnected) { _inlinePause(vid); return; }
+                    const visible = entry.isIntersecting && entry.intersectionRatio >= 0.6;
+                    if (visible) {
+                        if (_inlinePlaying && _inlinePlaying !== vid) _inlinePause(_inlinePlaying);
+                        if (_inlinePlaying !== vid) _inlinePlay(vid);
+                    } else if (!entry.isIntersecting || entry.intersectionRatio === 0) {
+                        _inlinePause(vid);
+                    }
+                });
+            }, { threshold: [0, 0.6, 1], rootMargin: '0px 0px -10% 0px' });
+        }
+        videos.forEach(vid => { if (!vid._fuInlineObserved) { vid._fuInlineObserved = true; _inlineObserver.observe(vid); } });
+    }
+    function pauseInlineMedia(root) {
+        (root || document).querySelectorAll('video').forEach(_inlinePause);
+    }
+
     window.FreeUpperPostBuilders = Object.assign(window.FreeUpperPostBuilders || {}, {
         ytState, ytInfo, ytWindows, ytPostMessage, updateYtProgressUI, _updateMuteBadge,
         _showYtPauseIcon, toggleYtControls, initYtListener, seekYoutube, setupPlyrPlayer,
         isYouTubeUrl, extractYouTubeId, getMediaItems, buildMediaHTML,
-        initMediaScrollRow, initAllMediaScrollRows
+        initMediaScrollRow, initAllMediaScrollRows, initInlineMedia, pauseInlineMedia
     });
+    window.FreeUpperPostMedia = { initInline: initInlineMedia, pauseInline: pauseInlineMedia };
     for (const [name, fn] of Object.entries({ toggleYtControls, initYtListener, seekYoutube,
         isYouTubeUrl, extractYouTubeId, getMediaItems, buildMediaHTML })) if (typeof window[name] !== 'function') window[name] = fn;
 })();
