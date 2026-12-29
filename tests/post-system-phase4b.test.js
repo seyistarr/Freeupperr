@@ -74,7 +74,7 @@ window.sb = {
   removeChannel: () => {}
 };
 const creator = { id: 'creator', display_name: 'Creator', username: 'creator', verified_status: 'verified', avatar_url: '' };
-const base = { user_id: 'creator', profile: creator, reactions: { like: 3 }, comments: 2,
+const base = { user_id: 'creator', profile: creator, likes: 3, comments: 2,
   repostCount: 1, shareCount: 1, bookmarkCount: 1, views: 9,
   likedByMe: false, bookmarkedByMe: false, sharedByMe: false, repostedByMe: false };
 window.__full = {
@@ -114,8 +114,8 @@ window.PostsAPI = {
     (window.__comments[postId] = window.__comments[postId] || []).push(c);
     return c;
   },
-  toggleLike: async id => { window.__calls.push(['like', id]); return { liked: true, count: 4 }; },
-  toggleBookmark: async id => { window.__calls.push(['bookmark', id]); return { bookmarked: true }; },
+  toggleLike: async id => { window.__calls.push(['like', id]); await new Promise(r => setTimeout(r, 400)); return { liked: true, count: 4 }; },
+  toggleBookmark: async id => { window.__calls.push(['bookmark', id]); await new Promise(r => setTimeout(r, 400)); return { bookmarked: true, count: 2 }; },
   toggleRepostAPI: async id => { window.__calls.push(['repost', id]); return { reposted: true, count: 2 }; },
   recordShare: async id => { window.__calls.push(['share', id]); return { count: 2 }; },
   toggleFollow: async id => { window.__calls.push(['follow', id]); return { following: true }; },
@@ -134,8 +134,8 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
             /src=["']\/?(?:js\/freeupper-routes|theme|js\/freeupper-time|post-media|post-card|post-data|post-engagement|post-viewer|post-runtime|notification)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
-          .replace('<script src="notification.js?v=post-system-phase4b-v1" defer></script>',
-            `<script>${mockScript}</script><script src="notification.js?v=post-system-phase4b-v1" defer></script>`);
+          .replace('<script src="notification.js?v=notifications-parity-v1" defer></script>',
+            `<script>${mockScript}</script><script src="notification.js?v=notifications-parity-v1" defer></script>`);
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript'
         : path.endsWith('.css') ? 'text/css' : 'text/html');
@@ -169,15 +169,56 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
     await page.waitForSelector('#lightbox.show');
     assert.equal(page.url(), urlBefore, 'no navigation on like tap');
     assert.ok(await page.locator('#galleryLightboxFooter .reaction-btn').count(), 'viewer engagements render');
+    // Engagement parity at first paint (Mia 2026-12-29): original
+    // buttons, bookmark + repost icons visible without Home's inline
+    // --gold / icon font, counts present immediately (mapPost likes).
+    const footerState = await page.evaluate(() => {
+      const f = document.getElementById('galleryLightboxFooter');
+      const bm = f.querySelector('.bookmark-badge svg');
+      const rp = f.querySelector('[data-repost-btn] svg');
+      const cs = el => el ? getComputedStyle(el) : null;
+      return {
+        like: f.querySelector('.reaction-count').textContent,
+        comment: f.querySelector('.comment-count').textContent,
+        repost: f.querySelector('.repost-count-num').textContent,
+        share: f.querySelector('.share-count').textContent,
+        bookmark: f.querySelector('.bookmark-count').textContent,
+        bookmarkStroke: bm && bm.getAttribute('stroke'),
+        bookmarkVisible: !!(bm && bm.getBoundingClientRect().width > 0),
+        repostVisible: !!(rp && rp.getBoundingClientRect().width > 0),
+        gold: getComputedStyle(document.documentElement).getPropertyValue('--gold').trim()
+      };
+    });
+    assert.deepEqual(
+      [footerState.like, footerState.comment, footerState.repost, footerState.share, footerState.bookmark],
+      ['3', '2', '1', '1', '1'], 'counts at first paint, no zero flash');
+    assert.equal(footerState.bookmarkStroke, '#FFD700', 'bookmark icon gold immediately');
+    assert.equal(footerState.bookmarkVisible, true, 'bookmark icon visible');
+    assert.equal(footerState.repostVisible, true, 'repost icon visible without icon font');
+    assert.equal(footerState.gold, '#FFD700', 'standalone --gold token');
     await page.locator('#galleryLightboxFooter .reaction-btn').click();
+    // Optimistic: count/state move immediately, API still in flight (400ms).
+    assert.equal(await page.locator('#galleryLightboxFooter .reaction-count').textContent(), '4',
+      'like count optimistic, no async lag');
     await page.locator('#galleryLightboxFooter .bookmark-badge').click();
+    assert.equal(await page.locator('#galleryLightboxFooter .bookmark-count').textContent(), '2',
+      'bookmark count optimistic, no async lag');
     await page.locator('#galleryLightboxFooter [data-repost-btn]').click();
     await page.locator('#galleryLightboxFooter .share-btn').click();
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(600);
     let calls = await page.evaluate(() => window.__calls.map(c => c[0]));
     for (const kind of ['load', 'like', 'bookmark', 'repost', 'share', 'markRead']) {
       assert.ok(calls.includes(kind), kind + ' called: ' + calls.join(','));
     }
+    const synced = await page.evaluate(() => {
+      const f = document.getElementById('galleryLightboxFooter');
+      return [f.querySelector('.reaction-count').textContent,
+        f.querySelector('.repost-count-num').textContent,
+        f.querySelector('.share-count').textContent,
+        f.querySelector('.bookmark-count').textContent,
+        f.querySelector('.bookmark-badge').classList.contains('bookmarked')];
+    });
+    assert.deepEqual(synced, ['4', '2', '2', '2', true], 'footer counts sync in place, no lag/reopen');
     const followBtn = page.locator('#galleryLightboxFooter .follow-btn[data-user-id="creator"]');
     if (await followBtn.count()) {
       await followBtn.click();
@@ -248,10 +289,10 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
   ]);
   for (const file of ['post-media.js', 'post-card.js', 'post-data.js',
     'post-engagement.js', 'post-viewer.js', 'post-runtime.js']) {
-    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=post-system-phase4b-v1'), file);
+    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=notifications-parity-v1'), file);
   }
-  assert.match(html, /post-card\.css\?v=post-system-phase4b-v1/);
-  assert.match(html, /post-viewer\.css\?v=post-system-phase4b-v1/);
+  assert.match(html, /post-card\.css\?v=notifications-parity-v1/);
+  assert.match(html, /post-viewer\.css\?v=notifications-parity-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
   assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
   assert.match(js, /FreeUpperPostSystem\.init\(\{\s*surface: 'notifications'/);
@@ -260,8 +301,8 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   const search = await readFile('search.js', 'utf8');
   assert.doesNotMatch(search, /FreeUpperPostSystem/, 'Search migration is 4c');
-  assert.match(sw, /APP_VERSION = '2\.5\.5'/);
-  assert.match(sw, /freeupper-pwa-v72-post-system-phase4b-v1/);
-  assert.match(sw, /notification\.js\?v=post-system-phase4b-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.5</);
+  assert.match(sw, /APP_VERSION = '2\.5\.6'/);
+  assert.match(sw, /freeupper-pwa-v73-notifications-parity-v1/);
+  assert.match(sw, /notification\.js\?v=notifications-parity-v1/);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.6</);
 });

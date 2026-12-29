@@ -27,12 +27,24 @@
         if (hooks.toggleLike) return hooks.toggleLike(postId);
         requireAuth(async () => {
             pending.add('like:' + postId);
+            const before = data().get(postId) || { id: postId };
+            const beforeCount = before.reactions?.like ?? before.likes ?? 0;
+            const optimisticLiked = !before.likedByMe;
+            // Immediate optimistic count/state — no network lag.
+            data().patch(postId, { likedByMe: optimisticLiked,
+                likes: Math.max(0, beforeCount + (optimisticLiked ? 1 : -1)),
+                reactions: Object.assign({}, before.reactions,
+                    { like: Math.max(0, beforeCount + (optimisticLiked ? 1 : -1)) }) }, 'like-optimistic');
             try {
                 const { liked, count } = await api().toggleLike(postId);
                 const post = data().get(postId) || { id: postId, reactions: {} };
                 const reactions = Object.assign({}, post.reactions, { like: count });
                 data().patch(postId, { likedByMe: liked, reactions, likes: count }, 'like');
-            } catch (err) { notify(err && err.message, 'r'); }
+            } catch (err) {
+                data().patch(postId, { likedByMe: !!before.likedByMe, likes: beforeCount,
+                    reactions: Object.assign({}, before.reactions, { like: beforeCount }) }, 'like-rollback');
+                notify(err && err.message, 'r');
+            }
             finally { pending.delete('like:' + postId); }
         });
     }
@@ -42,11 +54,21 @@
         if (hooks.toggleBookmark) return hooks.toggleBookmark(postId, article);
         requireAuth(async () => {
             pending.add('bm:' + postId);
+            const before = data().get(postId) || { id: postId };
+            const beforeCount = before.bookmarkCount ?? before.bookmarks ?? 0;
+            const optimistic = !before.bookmarkedByMe;
+            data().patch(postId, { bookmarkedByMe: optimistic,
+                bookmarkCount: Math.max(0, beforeCount + (optimistic ? 1 : -1)) }, 'bookmark-optimistic');
             try {
                 const res = await api().toggleBookmark(postId);
                 const bookmarked = typeof res === 'boolean' ? res : !!(res && res.bookmarked);
-                data().patch(postId, { bookmarkedByMe: bookmarked }, 'bookmark');
-            } catch (err) { notify(err && err.message, 'r'); }
+                const serverCount = res && typeof res.count === 'number' ? res.count
+                    : Math.max(0, beforeCount + (bookmarked === !!before.bookmarkedByMe ? 0 : (bookmarked ? 1 : -1)));
+                data().patch(postId, { bookmarkedByMe: bookmarked, bookmarkCount: serverCount }, 'bookmark');
+            } catch (err) {
+                data().patch(postId, { bookmarkedByMe: !!before.bookmarkedByMe, bookmarkCount: beforeCount }, 'bookmark-rollback');
+                notify(err && err.message, 'r');
+            }
             finally { pending.delete('bm:' + postId); }
         });
     }
@@ -63,7 +85,7 @@
             if (api() && api().recordShare) {
                 const res = await api().recordShare(postId);
                 if (res && typeof res.count === 'number') {
-                    data().patch(postId, { shares: res.count, sharedByMe: true }, 'share');
+                    data().patch(postId, { shares: res.count, shareCount: res.count, sharedByMe: true }, 'share');
                 }
             }
         } catch (e) { /* user dismissed share sheet */ }
@@ -72,13 +94,29 @@
     async function repost(postId, source) {
         if (hooks.repost) return hooks.repost(postId, source);
         requireAuth(async () => {
+            const before = data().get(postId) || { id: postId };
+            const beforeCount = before.repostCount ?? before.reposts ?? 0;
+            const optimistic = !(before.repostedByMe ?? before.myRepost);
+            data().patch(postId, { repostedByMe: optimistic, myRepost: optimistic,
+                repostCount: Math.max(0, beforeCount + (optimistic ? 1 : -1)),
+                reposts: Math.max(0, beforeCount + (optimistic ? 1 : -1)) }, 'repost-optimistic');
             try {
                 const res = await api().toggleRepostAPI(postId);
                 const reposted = typeof res === 'boolean' ? res : !!(res && (res.reposted ?? res.active));
                 const patch = { repostedByMe: reposted };
-                if (res && typeof res.count === 'number') patch.reposts = res.count;
+                if (res && typeof res.count === 'number') { patch.reposts = res.count; patch.repostCount = res.count; }
+                if (typeof patch.repostCount !== 'number') {
+                    patch.repostCount = Math.max(0, beforeCount + (reposted === !!(before.repostedByMe ?? before.myRepost) ? 0 : (reposted ? 1 : -1)));
+                    patch.reposts = patch.repostCount;
+                }
+                patch.myRepost = reposted;
                 data().patch(postId, patch, 'repost');
-            } catch (err) { notify(err && err.message, 'r'); }
+            } catch (err) {
+                data().patch(postId, { repostedByMe: !!(before.repostedByMe ?? before.myRepost),
+                    myRepost: !!(before.repostedByMe ?? before.myRepost),
+                    repostCount: beforeCount, reposts: beforeCount }, 'repost-rollback');
+                notify(err && err.message, 'r');
+            }
         });
     }
 

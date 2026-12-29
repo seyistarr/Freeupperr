@@ -8,16 +8,16 @@ every other page.
 ## Install (any page, root files)
 
 ```html
-<link rel="stylesheet" href="/post-card.css?v=post-system-phase4b-v1">
-<link rel="stylesheet" href="/post-viewer.css?v=post-system-phase4b-v1">
+<link rel="stylesheet" href="/post-card.css?v=notifications-parity-v1">
+<link rel="stylesheet" href="/post-viewer.css?v=notifications-parity-v1">
 <script src="/posts.js" data-fu-quotes defer></script>
 <script src="/protected-media-client.js" defer></script>
-<script src="/post-media.js?v=post-system-phase4b-v1" defer></script>
-<script src="/post-card.js?v=post-system-phase4b-v1" defer></script>
-<script src="/post-data.js?v=post-system-phase4b-v1" defer></script>
-<script src="/post-engagement.js?v=post-system-phase4b-v1" defer></script>
-<script src="/post-viewer.js?v=post-system-phase4b-v1" defer></script>
-<script src="/post-runtime.js?v=post-system-phase4b-v1" defer></script>
+<script src="/post-media.js?v=notifications-parity-v1" defer></script>
+<script src="/post-card.js?v=notifications-parity-v1" defer></script>
+<script src="/post-data.js?v=notifications-parity-v1" defer></script>
+<script src="/post-engagement.js?v=notifications-parity-v1" defer></script>
+<script src="/post-viewer.js?v=notifications-parity-v1" defer></script>
+<script src="/post-runtime.js?v=notifications-parity-v1" defer></script>
 ```
 
 ## Public API
@@ -57,7 +57,7 @@ FreeUpperPostSystem.registerPosts(posts);     // seed the shared store
 | Engagement controller | `post-engagement.js` |
 | Utils, scroll-lock, toast, contexts, public API | `post-runtime.js` |
 
-Phase 4b (v2.5.5) integrates Notifications in place: post taps open
+Phase 4b (v2.5.6) integrates Notifications in place: post taps open
 the viewer/single mode over Notifications, comment focused, exact
 scroll/focus return, no Home routing. 4c replaces Search's
 duplicate; 4d removes the Profile Notes iframe; 4e cleanup + grep gate.

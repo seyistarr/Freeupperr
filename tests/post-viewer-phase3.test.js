@@ -327,7 +327,7 @@ test('viewer/comments extracted; Phase 4 surfaces untouched', async () => {
   assert.doesNotMatch(index, /id="lightbox"/);
   assert.doesNotMatch(index, /function openGalleryLightbox/);
   assert.doesNotMatch(index, /function renderCommentThread/);
-  assert.match(index, /post-viewer\.js\?v=post-system-phase4b-v1/);
+  assert.match(index, /post-viewer\.js\?v=notifications-parity-v1/);
   assert.doesNotMatch(index, /window\.FreeUpperPostViewerContext =/);
   assert.match(index, /FreeUpperPostSystemConfig/);
   const viewer = await readFile('post-viewer.js', 'utf8');
@@ -345,7 +345,7 @@ test('viewer/comments extracted; Phase 4 surfaces untouched', async () => {
     assert.doesNotMatch(src, /fu-post-viewer|FreeUpperPostViewer/, file);
   }
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.5'/);
-  assert.match(sw, /freeupper-pwa-v72-post-system-phase4b-v1/);
-  assert.match(sw, /post-viewer\.js\?v=post-system-phase4b-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.6'/);
+  assert.match(sw, /freeupper-pwa-v73-notifications-parity-v1/);
+  assert.match(sw, /post-viewer\.js\?v=notifications-parity-v1/);
 });
