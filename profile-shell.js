@@ -369,8 +369,12 @@
   document.addEventListener('profileUpdated',bind); document.addEventListener('userRefreshed',bind);
   // Owned guest renderers refresh the local profile mirror too. With no
   // authenticated lease/screens, that is not an account boundary to reset.
-  window.addEventListener('storage',e => { if (e.key==='freeupper_user_profile' || /auth-token/.test(e.key||'')) { if (!valid() && (session || frames.size)) clear(true); bind(); } });
-  document.addEventListener('visibilitychange',() => { if (!valid() && session) clear(true); });
-  window.AuthUser?.onChange?.(() => { if (!valid() && session) clear(true); bind(); });
+  // The profile mirror can refresh independently of the authenticated
+  // session (owned frames rewrite it). Only the Supabase session decides
+  // an account boundary via accept(); a mirror mismatch alone must never
+  // reset/reload the launch document. Rebind to recheck the real session.
+  window.addEventListener('storage',e => { if (e.key==='freeupper_user_profile' || /auth-token/.test(e.key||'')) bind(); });
+  document.addEventListener('visibilitychange',() => { if (!valid() && session) bind(); });
+  window.AuthUser?.onChange?.(() => bind());
   if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',bind,{once:true}); else bind();
 })();

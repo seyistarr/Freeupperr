@@ -101,7 +101,7 @@
     if(mounted)return Promise.resolve(shell);
     if(window.FreeUpperProfileShell)return Promise.resolve(window.FreeUpperProfileShell);
     if(!coordinatorLoading)coordinatorLoading=new Promise((resolve,reject)=>{
-      const script=document.createElement('script');script.src='/profile-shell.js?v=sidebar-v1';
+      const script=document.createElement('script');script.src='/profile-shell.js?v=sidebar-v2';
       script.onload=()=>resolve(window.FreeUpperProfileShell);
       script.onerror=()=>{coordinatorLoading=null;script.remove();reject(new Error('Navigation unavailable'));};
       document.head.append(script);
