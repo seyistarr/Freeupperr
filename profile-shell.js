@@ -308,12 +308,16 @@
     if(!sessionValid()){clear(true);return;}
     expiry=setTimeout(expireLease,Math.min(2147483647,Math.max(1,Math.ceil(session.expiresAt-Date.now()))));
   }
-  function accept(next) {
+  function accept(next,event) {
     if(resetting)return;
     authKnown=true;
     const nextSession=next?.user?.id && Number.isFinite(next.expires_at)?{viewer:next.user.id,expiresAt:next.expires_at*1000}:null;
     const boundary=!!session && (session.viewer!==nextSession?.viewer || nextSession.expiresAt<=Date.now());
-    if (boundary) clear(true);
+    // A real sign-out / account switch resets the launch heap. A session
+    // that merely becomes unavailable (refresh failure, expiry) clears
+    // private screens without reloading the public document or losing
+    // native history (gallery Forward restore).
+    if (boundary) clear(event==='SIGNED_OUT' || (!!nextSession && session.viewer!==nextSession.viewer));
     session=nextSession; clearTimeout(expiry);
     if (!sessionValid()) { if (frames.size) clear(true); return; }
     expiry=setTimeout(expireLease,Math.min(2147483647,Math.max(1,Math.ceil(session.expiresAt-Date.now()))));
@@ -325,7 +329,7 @@
   async function bind() {
     if(resetting)return;
     const sb=window.sb; if (!sb?.auth?.getSession) return;
-    if (bound!==sb) { bound=sb; sb.auth.onAuthStateChange((_event,next) => queueMicrotask(() => accept(next))); }
+    if (bound!==sb) { bound=sb; sb.auth.onAuthStateChange((event,next) => queueMicrotask(() => accept(next,event))); }
     try { const result=await sb.auth.getSession(); if (bound===sb) accept(result.data?.session); } catch (_) { if (!sessionValid()) clear(true); }
   }
   window.FreeUpperProfileShell={

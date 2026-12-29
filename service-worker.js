@@ -80,7 +80,7 @@ const URLS_TO_CACHE = [
   './side-nav.css?v=sidebar-v1',
   './side-nav.js?v=interaction-sounds-v4',
 
-  './profile-shell.js?v=sidebar-v3',
+  './profile-shell.js?v=sidebar-v4',
   './js/screen-lifecycle.js?v=sidebar-v1',
   './bottom-nav.js?v=interaction-sounds-v4',
   './global.css',
