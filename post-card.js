@@ -586,6 +586,9 @@ window.FreeUpperPostCard={render:buildPostHTML};
                         .forEach(el => el.removeAttribute('onclick'));
                 }
                 this._rendered = true;
+                // Standalone inline video: Plyr + autoplay observer are
+                // owned by the Post System, identical on every surface.
+                if (window.FreeUpperPostMedia) window.FreeUpperPostMedia.initInline(this);
             }
 
             // Patch counts/state in place; media elements are never

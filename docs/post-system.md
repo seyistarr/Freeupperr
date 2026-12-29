@@ -8,16 +8,16 @@ every other page.
 ## Install (any page, root files)
 
 ```html
-<link rel="stylesheet" href="/post-card.css?v=notifications-parity-v1">
-<link rel="stylesheet" href="/post-viewer.css?v=notifications-parity-v1">
+<link rel="stylesheet" href="/post-card.css?v=post-completeness-v1">
+<link rel="stylesheet" href="/post-viewer.css?v=post-completeness-v1">
 <script src="/posts.js" data-fu-quotes defer></script>
 <script src="/protected-media-client.js" defer></script>
-<script src="/post-media.js?v=notifications-parity-v1" defer></script>
-<script src="/post-card.js?v=notifications-parity-v1" defer></script>
-<script src="/post-data.js?v=notifications-parity-v1" defer></script>
-<script src="/post-engagement.js?v=notifications-parity-v1" defer></script>
-<script src="/post-viewer.js?v=notifications-parity-v1" defer></script>
-<script src="/post-runtime.js?v=notifications-parity-v1" defer></script>
+<script src="/post-media.js?v=post-completeness-v1" defer></script>
+<script src="/post-card.js?v=post-completeness-v1" defer></script>
+<script src="/post-data.js?v=post-completeness-v1" defer></script>
+<script src="/post-engagement.js?v=post-completeness-v1" defer></script>
+<script src="/post-viewer.js?v=post-completeness-v1" defer></script>
+<script src="/post-runtime.js?v=post-completeness-v1" defer></script>
 ```
 
 ## Public API
@@ -57,11 +57,11 @@ FreeUpperPostSystem.registerPosts(posts);     // seed the shared store
 | Engagement controller | `post-engagement.js` |
 | Utils, scroll-lock, toast, contexts, public API | `post-runtime.js` |
 
-Phase 4b (v2.5.6) integrates Notifications in place: post taps open
+Phase 4b (v2.5.5) integrates Notifications in place: post taps open
 the viewer/single mode over Notifications, comment focused, exact
 scroll/focus return, no Home routing. Phase 4c (v2.5.7) migrates
 Search: Trending Posts and Top post results render as full
-reusable fu-post-card instances inline (Home parity, v2.5.9);
+reusable fu-post-card instances inline (Home parity, v2.5.8/v2.5.9);
 compact tiles remain for videos/photos. Media taps open the
 shared viewer in place over Search, duplicate
 lightbox/actions/comments deleted, legacy `/search?post=` opens in
@@ -69,4 +69,28 @@ place and share emits Router URLs. 4d removes the Profile Notes
 iframe; 4e cleanup + grep gate.
 
 
-CI retrigger note: cache pins updated to v2.5.9/cache v76.
+## Completeness checklist (v2.5.10)
+
+The standalone card carries the complete Home original; every
+consumer (Home, Search, Notifications, Profile Notes, future pages)
+inherits all of it by installing the system — no per-page rebuilds:
+
+- [x] Header: avatar, name, verified badge, handle, time, follow
+- [x] Text rules: Inter/Poppins typography, title/content dedupe,
+      hashtags, mentions, links, quoted post, published link card
+- [x] Media: single/grid/scroll-row, inline video Plyr controls +
+      muted autoplay when visible / pause offscreen (one at a time)
+- [x] Engagements: like, comment, repost, share, bookmark, views —
+      instant optimistic counts, multi-instance sync
+- [x] Comment icon: fullscreen post + comments modal (Home explore
+      parity), composer, replies, sort, focus-comment
+- [x] Media tap: black-background fullscreen viewer, swipe, scrubber
+- [x] Text-only post: fullscreen single-post modal
+- [x] Share icon: FreeUpper modal sheet (Not interested / Copy Link /
+      Share via device / owner Edit, Delete, Hide, Turn off comments /
+      Report); native sheet only via "Share via device"
+- [x] Repost icon: Repost / Quote / Cancel menu sheet
+- [x] Author, hashtag and link navigation via Router defaults
+- [x] Protected media: no raw URLs, authorized hydration only
+- [x] Cleanup: disconnect/destroy releases video, Plyr, YouTube,
+      observers and blob URLs; close restores exact scroll/focus

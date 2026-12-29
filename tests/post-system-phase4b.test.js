@@ -134,8 +134,8 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
             /src=["']\/?(?:js\/freeupper-routes|theme|js\/freeupper-time|post-media|post-card|post-data|post-engagement|post-viewer|post-runtime|notification)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
-          .replace('<script src="notification.js?v=notifications-parity-v1" defer></script>',
-            `<script>${mockScript}</script><script src="notification.js?v=notifications-parity-v1" defer></script>`);
+          .replace('<script src="notification.js?v=post-completeness-v1" defer></script>',
+            `<script>${mockScript}</script><script src="notification.js?v=post-completeness-v1" defer></script>`);
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript'
         : path.endsWith('.css') ? 'text/css' : 'text/html');
@@ -204,7 +204,9 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
     assert.equal(await page.locator('#galleryLightboxFooter .bookmark-count').textContent(), '2',
       'bookmark count optimistic, no async lag');
     await page.locator('#galleryLightboxFooter [data-repost-btn]').click();
+    await page.locator('#fuRepostOverlay.open #fuRepostDo').click();
     await page.locator('#galleryLightboxFooter .share-btn').click();
+    await page.locator('#share-modal.open [data-share="native"]').click();
     await page.waitForTimeout(600);
     let calls = await page.evaluate(() => window.__calls.map(c => c[0]));
     for (const kind of ['load', 'like', 'bookmark', 'repost', 'share', 'markRead']) {
@@ -289,12 +291,12 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
   ]);
   for (const file of ['post-media.js', 'post-data.js',
     'post-engagement.js', 'post-viewer.js']) {
-    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=notifications-parity-v1'), file);
+    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=post-completeness-v1'), file);
   }
-  assert.match(html, /post-card\.js\?v=search-trending-parity-v1/);
-  assert.match(html, /post-runtime\.js\?v=search-trending-parity-v1/);
-  assert.match(html, /post-card\.css\?v=search-attributes-v1/);
-  assert.match(html, /post-viewer\.css\?v=search-attributes-v1/);
+  assert.match(html, /post-card\.js\?v=post-completeness-v1/);
+  assert.match(html, /post-runtime\.js\?v=post-completeness-v1/);
+  assert.match(html, /post-card\.css\?v=post-completeness-v1/);
+  assert.match(html, /post-viewer\.css\?v=post-completeness-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
   assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
   assert.match(js, /FreeUpperPostSystem\.init\(\{\s*surface: 'notifications'/);
@@ -303,8 +305,8 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   const search = await readFile('search.js', 'utf8');
   assert.match(search, /FreeUpperPostSystem\.open/, 'Search migrated in 4c');
-  assert.match(sw, /APP_VERSION = '2\.5\.9'/);
-  assert.match(sw, /freeupper-pwa-v76-search-attributes-v1/);
-  assert.match(sw, /notification\.js\?v=notifications-parity-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.9</);
+  assert.match(sw, /APP_VERSION = '2\.5\.10'/);
+  assert.match(sw, /freeupper-pwa-v77-post-completeness-v1/);
+  assert.match(sw, /notification\.js\?v=post-completeness-v1/);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.10</);
 });
