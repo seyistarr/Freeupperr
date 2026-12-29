@@ -94,7 +94,7 @@ const rpcs = {
   e2ee_history_wraps_put: async () => ({ data: { inserted: 1 }, error: null })
 };
 
-test.skip('participant can get and put history wraps via RPCs', async () => {
+test('participant can get and put history wraps via RPCs', async () => {
   const handler = handlerFor(tables(), uid(1), rpcs);
   const got = await call(handler, { action: 'history-wraps-get',
     conversationId: cid(1), messageIds: [mid(1), mid(1)] });
@@ -111,7 +111,7 @@ test.skip('participant can get and put history wraps via RPCs', async () => {
   assert.deepEqual(handler.rpcCalls[0][1].p_message_ids, [mid(1)]);
 });
 
-test.skip('non-participant, group and malformed batches are rejected', async () => {
+test('non-participant, group and malformed batches are rejected', async () => {
   const outsider = handlerFor(tables(), uid(3), rpcs);
   assert.equal((await call(outsider, { action: 'history-wraps-get',
     conversationId: cid(1), messageIds: [mid(1)] })).status, 404);
@@ -130,7 +130,7 @@ test.skip('non-participant, group and malformed batches are rejected', async () 
   assert.deepEqual(caller.rpcCalls, []);
 });
 
-test.skip('block stops new wraps but not reading existing ones', async () => {
+test('block stops new wraps but not reading existing ones', async () => {
   const handler = handlerFor(tables(true), uid(1), rpcs);
   assert.equal((await call(handler, { action: 'history-wraps-put',
     conversationId: cid(1), actorDeviceId: deviceId(1),

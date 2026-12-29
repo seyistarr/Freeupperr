@@ -101,7 +101,7 @@ async function setup() {
 }
 const one = async (db, sql, params) => (await db.query(sql, params)).rows[0];
 
-test.skip('registration auto-trusts bound and legacy devices, even with existing or revoked rows', async () => {
+test('registration auto-trusts bound and legacy devices, even with existing or revoked rows', async () => {
   const db = await setup();
   try {
     // Account 1 already has trusted+pending devices; new bound device trusts.
@@ -134,7 +134,7 @@ test.skip('registration auto-trusts bound and legacy devices, even with existing
   } finally { await db.close(); }
 });
 
-test.skip('pending bound devices are promoted with audit; unbound pending stays pending', async () => {
+test('pending bound devices are promoted with audit; unbound pending stays pending', async () => {
   const db = await setup();
   try {
     const promoted = await one(db,
@@ -157,7 +157,7 @@ test.skip('pending bound devices are promoted with audit; unbound pending stays 
   } finally { await db.close(); }
 });
 
-test.skip('backfill enables existing 1:1 only; new 1:1 auto-enables; group/note creation never breaks', async () => {
+test('backfill enables existing 1:1 only; new 1:1 auto-enables; group/note creation never breaks', async () => {
   const db = await setup();
   try {
     const flags = {};
@@ -199,7 +199,7 @@ test.skip('backfill enables existing 1:1 only; new 1:1 auto-enables; group/note 
   } finally { await db.close(); }
 });
 
-test.skip('message guard: 1:1 text must be encrypted; media/group/note keep existing paths', async () => {
+test('message guard: 1:1 text must be encrypted; media/group/note keep existing paths', async () => {
   const db = await setup();
   try {
     const insert = (n, conv, type, text, extra = '', params = []) => db.query(
@@ -237,7 +237,7 @@ test.skip('message guard: 1:1 text must be encrypted; media/group/note keep exis
   } finally { await db.close(); }
 });
 
-test.skip('message guard updates: legacy rows readable, downgrade and plaintext edit rejected', async () => {
+test('message guard updates: legacy rows readable, downgrade and plaintext edit rejected', async () => {
   const db = await setup();
   try {
     // Legacy plaintext history is still there and readable.
@@ -270,7 +270,7 @@ test.skip('message guard updates: legacy rows readable, downgrade and plaintext 
   } finally { await db.close(); }
 });
 
-test.skip('consent RPC is a stub and rollout/consent tables are dropped', async () => {
+test('consent RPC is a stub and rollout/consent tables are dropped', async () => {
   const db = await setup();
   try {
     await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [uid(1)]);

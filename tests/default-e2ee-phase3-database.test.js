@@ -141,7 +141,7 @@ const insert = (db, n, conv, type, extra = '', params = []) => db.query(
   [mid(n), conv, uid(1), type, ...params]);
 const encrypted = ',encryption_version,encrypted_payload';
 
-test.skip('constraint validates existing exact v1/v2 rows; loose legacy v1 blocks it', async () => {
+test('constraint validates existing exact v1/v2 rows; loose legacy v1 blocks it', async () => {
   const db = await setup();
   try {
     assert.equal((await one(db,
@@ -159,7 +159,7 @@ test.skip('constraint validates existing exact v1/v2 rows; loose legacy v1 block
   } finally { await bad.close(); }
 });
 
-test.skip('plaintext listed types rejected on insert in 1:1 and group; notes exempt', async () => {
+test('plaintext listed types rejected on insert in 1:1 and group; notes exempt', async () => {
   const db = await setup();
   try {
     let n = 100;
@@ -190,7 +190,7 @@ test.skip('plaintext listed types rejected on insert in 1:1 and group; notes exe
   } finally { await db.close(); }
 });
 
-test.skip('encrypted listed types accepted in 1:1 (v1) and group (v2); wrong version rejected', async () => {
+test('encrypted listed types accepted in 1:1 (v1) and group (v2); wrong version rejected', async () => {
   const db = await setup();
   try {
     let n = 200;
@@ -211,7 +211,7 @@ test.skip('encrypted listed types accepted in 1:1 (v1) and group (v2); wrong ver
   } finally { await db.close(); }
 });
 
-test.skip('no plaintext column alongside ciphertext, either version', async () => {
+test('no plaintext column alongside ciphertext, either version', async () => {
   const db = await setup();
   try {
     let n = 300;
@@ -238,7 +238,7 @@ test.skip('no plaintext column alongside ciphertext, either version', async () =
   } finally { await db.close(); }
 });
 
-test.skip('exact payload keys: extra/missing top-level and signature keys rejected', async () => {
+test('exact payload keys: extra/missing top-level and signature keys rejected', async () => {
   const db = await setup();
   try {
     let n = 400;
@@ -265,7 +265,7 @@ test.skip('exact payload keys: extra/missing top-level and signature keys reject
   } finally { await db.close(); }
 });
 
-test.skip('v1 envelopes exact on new writes; legacy JWK extras allowed, private key rejected', async () => {
+test('v1 envelopes exact on new writes; legacy JWK extras allowed, private key rejected', async () => {
   const db = await setup();
   try {
     let n = 500;
@@ -311,7 +311,7 @@ test.skip('v1 envelopes exact on new writes; legacy JWK extras allowed, private 
   } finally { await db.close(); }
 });
 
-test.skip('legacy plaintext readable; unrelated updates allowed; plaintext edits rejected; upgrade works', async () => {
+test('legacy plaintext readable; unrelated updates allowed; plaintext edits rejected; upgrade works', async () => {
   const db = await setup();
   try {
     assert.equal((await one(db, 'SELECT text FROM messages WHERE id=$1',
@@ -360,7 +360,7 @@ test.skip('legacy plaintext readable; unrelated updates allowed; plaintext edits
   } finally { await db.close(); }
 });
 
-test.skip('downgrade and sideways moves of encrypted media rejected', async () => {
+test('downgrade and sideways moves of encrypted media rejected', async () => {
   const db = await setup();
   try {
     await insert(db, 600, cid(1), 'image', encrypted, [1, v1payload()]);
@@ -403,7 +403,7 @@ test.skip('downgrade and sideways moves of encrypted media rejected', async () =
   } finally { await db.close(); }
 });
 
-test.skip('service_role SELECT grants on blocks and conversation_members', async () => {
+test('service_role SELECT grants on blocks and conversation_members', async () => {
   const db = await setup();
   try {
     for (const table of ['public.blocks', 'public.conversation_members'])

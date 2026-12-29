@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 
-test.skip('auth UI: email registration/login and Google redirect retain normal authentication without email identity writes', {timeout:45000},async()=>{
+test('auth UI: email registration/login and Google redirect retain normal authentication without email identity writes', {timeout:45000},async()=>{
  const source=await readFile('auth.js','utf8');
  const server=createServer((req,res)=>{
   if(req.url==='/auth.js'){res.setHeader('content-type','application/javascript');return res.end(source);}
@@ -43,7 +43,7 @@ test.skip('auth UI: email registration/login and Google redirect retain normal a
  }finally{await browser?.close();await new Promise(r=>server.close(r));}
 });
 
-test.skip('email handle routes are rejected while permanent UUID and FreeUpper-ID links remain stable',async()=>{
+test('email handle routes are rejected while permanent UUID and FreeUpper-ID links remain stable',async()=>{
  const {runInNewContext}=await import('node:vm');
  const html=await readFile('profile.html','utf8');
  const fn=html.slice(html.indexOf('            function getTargetUserFromUrl()'),html.indexOf('            // ─── SKELETON'));
@@ -58,7 +58,7 @@ test.skip('email handle routes are rejected while permanent UUID and FreeUpper-I
  assert.throws(()=>runInNewContext(fn+';getTargetUserFromUrl()', {URLSearchParams,window:{location:{pathname:'/@old%40example.test',search:''}}}),/Profile not found/);
 });
 
-test.skip('preview rejects email handles without querying or redirecting to an account',async()=>{
+test('preview rejects email handles without querying or redirecting to an account',async()=>{
  const previousKey=process.env.SUPABASE_ANON_KEY;process.env.SUPABASE_ANON_KEY='test-anon-key';
  const {default:handler}=await import('../api/profile-preview.js?identity-compat');
  const originalFetch=globalThis.fetch;const calls=[];

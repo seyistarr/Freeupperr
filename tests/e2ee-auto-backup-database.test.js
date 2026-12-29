@@ -56,7 +56,7 @@ const snapshots = async db => (await db.query(
   'SELECT backup_id,snapshot_version FROM e2ee_auto_backup_snapshots WHERE account_id=$1 ORDER BY backup_id,snapshot_version',
   [account])).rows;
 
-test.skip('atomic snapshots: interrupted setup keeps prior recovery point, flip then retains previous version', async () => {
+test('atomic snapshots: interrupted setup keeps prior recovery point, flip then retains previous version', async () => {
   const db = await setup();
   try {
     // First generation: store without flip (setup interrupted here would
@@ -110,7 +110,7 @@ test.skip('atomic snapshots: interrupted setup keeps prior recovery point, flip 
   } finally { await db.close(); }
 });
 
-test.skip('revoked/pending writer, account substitution and smuggled fields are rejected', async () => {
+test('revoked/pending writer, account substitution and smuggled fields are rejected', async () => {
   const db = await setup();
   try {
     await store(db, envelope({ snapshotVersion: 1 }), { flip: false });
@@ -142,7 +142,7 @@ test.skip('revoked/pending writer, account substitution and smuggled fields are 
   } finally { await db.close(); }
 });
 
-test.skip('restore attempts are rate-limited server-side and tables are service-role only', async () => {
+test('restore attempts are rate-limited server-side and tables are service-role only', async () => {
   const db = await setup();
   try {
     for (let i = 0; i < 10; i++) {
@@ -176,7 +176,7 @@ test.skip('restore attempts are rate-limited server-side and tables are service-
   } finally { await db.close(); }
 });
 
-test.skip('trust reset destroys automatic backup material so the old code dies', async () => {
+test('trust reset destroys automatic backup material so the old code dies', async () => {
   const db = await setup();
   try {
     await db.query('SELECT e2ee_register_device_bound($1,$2,$3,$4,$5,$6,$7)',
@@ -201,7 +201,7 @@ test.skip('trust reset destroys automatic backup material so the old code dies',
   } finally { await db.close(); }
 });
 
-test.skip('empty snapshot never replaces non-empty recovery point', async () => {
+test('empty snapshot never replaces non-empty recovery point', async () => {
   const db = await setup();
   try {
     await store(db, envelope({ snapshotVersion: 1, messageKeyCount: 4, groupKeyCount: 0 }),

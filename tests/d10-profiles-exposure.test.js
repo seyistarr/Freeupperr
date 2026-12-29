@@ -72,7 +72,7 @@ const as = async (db, role, uid, sql) => {
   finally { await db.exec(`RESET ROLE; SELECT set_config('request.jwt.claim.sub','',false)`); }
 };
 
-test.skip('sensitive columns unreadable by anon and authenticated peers', async () => {
+test('sensitive columns unreadable by anon and authenticated peers', async () => {
   const db = await setup();
   for (const role of ['anon', 'authenticated']) {
     for (const col of ['phone','gender','dob','is_admin','suspended_reason',
@@ -91,7 +91,7 @@ test.skip('sensitive columns unreadable by anon and authenticated peers', async 
   assert.deepEqual(priv.rows[0], { t: false, i: false });
 });
 
-test.skip('realtime publication no longer carries profiles', async () => {
+test('realtime publication no longer carries profiles', async () => {
   const db = await setup();
   const r = await db.query(
     `SELECT count(*)::int AS n FROM pg_publication_tables
@@ -102,7 +102,7 @@ test.skip('realtime publication no longer carries profiles', async () => {
   assert.equal(id.rows[0].relreplident, 'd');
 });
 
-test.skip('contact RPC: active listing only, block-checked, rate-limited', async () => {
+test('contact RPC: active listing only, block-checked, rate-limited', async () => {
   const db = await setup();
   let r = await as(db, 'authenticated', me,
     `SELECT * FROM public.get_listing_contact('${listing}')`);
@@ -123,7 +123,7 @@ test.skip('contact RPC: active listing only, block-checked, rate-limited', async
     `SELECT * FROM public.get_listing_contact('${listing}')`), /rate limit/);
 });
 
-test.skip('own phone and interests only via RPC', async () => {
+test('own phone and interests only via RPC', async () => {
   const db = await setup();
   let r = await as(db, 'authenticated', me, `SELECT * FROM public.get_my_interests()`);
   assert.deepEqual(Object.keys(r.rows[0].interests), ['football']);
@@ -139,7 +139,7 @@ test.skip('own phone and interests only via RPC', async () => {
     `SELECT public.update_my_phone('abc')`), /invalid phone/);
 });
 
-test.skip('client wiring: no phone embeds, RPC paths used', async () => {
+test('client wiring: no phone embeds, RPC paths used', async () => {
   const listings = await readFile(new URL('../listings.js', import.meta.url), 'utf8');
   const market = await readFile(new URL('../market.js', import.meta.url), 'utf8');
   const feed = await readFile(new URL('../index-feed.js', import.meta.url), 'utf8');

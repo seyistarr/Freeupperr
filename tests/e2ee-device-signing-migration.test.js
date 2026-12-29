@@ -24,7 +24,7 @@ async function database() {
   return db;
 }
 
-test.skip('both device migrations apply cleanly to a disposable PostgreSQL database', async () => {
+test('both device migrations apply cleanly to a disposable PostgreSQL database', async () => {
   const db = await database();
   try {
     const columns = await db.query(`
@@ -46,7 +46,7 @@ test.skip('both device migrations apply cleanly to a disposable PostgreSQL datab
   } finally { await db.close(); }
 });
 
-test.skip('bound registration is atomic and rejects private or incomplete signing keys', async () => {
+test('bound registration is atomic and rejects private or incomplete signing keys', async () => {
   const db = await database();
   try {
     await assert.rejects(db.query(`
@@ -72,7 +72,7 @@ test.skip('bound registration is atomic and rejects private or incomplete signin
   } finally { await db.close(); }
 });
 
-test.skip('legacy binding is one-time and anchored to the existing ECDH fingerprint', async () => {
+test('legacy binding is one-time and anchored to the existing ECDH fingerprint', async () => {
   const db = await database();
   try {
     await db.query('SELECT e2ee_register_device($1,$2,$3,$4,$5)',
@@ -92,7 +92,7 @@ test.skip('legacy binding is one-time and anchored to the existing ECDH fingerpr
   } finally { await db.close(); }
 });
 
-test.skip('approval requires a bound actor and a target with a signing binding', async () => {
+test('approval requires a bound actor and a target with a signing binding', async () => {
   const db = await database();
   try {
     await db.query('SELECT e2ee_register_device_bound($1,$2,$3,$4,$5,$6,$7)',
@@ -115,7 +115,7 @@ test.skip('approval requires a bound actor and a target with a signing binding',
   } finally { await db.close(); }
 });
 
-test.skip('rotation preserves both old public keys and rejects stale snapshots', async () => {
+test('rotation preserves both old public keys and rejects stale snapshots', async () => {
   const db = await database();
   try {
     await db.query('SELECT e2ee_register_device_bound($1,$2,$3,$4,$5,$6,$7)',
@@ -144,7 +144,7 @@ test.skip('rotation preserves both old public keys and rejects stale snapshots',
   } finally { await db.close(); }
 });
 
-test.skip('revocation requires a bound actor and cannot revoke the final trusted device', async () => {
+test('revocation requires a bound actor and cannot revoke the final trusted device', async () => {
   const db = await database();
   try {
     await db.query('SELECT e2ee_register_device_bound($1,$2,$3,$4,$5,$6,$7)',
