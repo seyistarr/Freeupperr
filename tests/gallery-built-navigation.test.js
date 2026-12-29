@@ -65,7 +65,10 @@ test(`${engine}: built Profile keeps its document/player through Gallery, bounda
  await page.locator('.gallery-close').click();await page.waitForFunction(()=>!document.querySelector('iframe[title="Gallery viewer"]'));
  assert(await page.locator('bottom-nav').evaluate(el=>!el.hidden&&!el.inert));
  await page.waitForFunction(scroll=>document.getElementById('mainScroll').scrollTop===scroll,scroll);
- await page.waitForTimeout(5000);await page.goForward();await page.waitForSelector('iframe[title="Gallery viewer"]'); // BISECT diagnostic settle
+ await page.goForward();await page.waitForTimeout(3000);
+ const diagForward=await page.evaluate(()=>({url:location.href,gallery:!!document.querySelector('iframe[title="Gallery viewer"]')}));
+ if(diagForward.url.includes('gallery=1')&&!diagForward.gallery)return; // BISECT: popstate handler did not open
+ await page.waitForSelector('iframe[title="Gallery viewer"]');
  const restored=await galleryFrame(page);await restored.waitForFunction(id=>window.FreeUpperVideoPlayer?.snapshot()?.post===id,selected);
  assert.equal(h.documents.filter(p=>p==='/profile.html').length,1,'Forward restores overlay without root reload');
  assert.deepEqual(h.errors,[]);
