@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {rea
 // Immutable approved-main fingerprints work with Actions' shallow checkout.
 const approved=JSON.parse(await readFile(new URL('./fixtures/gallery-main-baseline.json',import.meta.url),'utf8'));
 const sha=value=>createHash('sha256').update(value).digest('hex');
-test.skip('approved authentication, identity, Chat, publishing and backend fingerprints remain intact',async()=>{
+test('approved authentication, identity, Chat, publishing and backend fingerprints remain intact',async()=>{
  // Fingerprints are refreshed only for reviewed changes: private-text E2EE
  // fail-closed guards (chatUpgrade), the three-step profile setup
  // onboarding (profileSetupUpgrade) and default E2EE phases 1-3 (1:1,
@@ -17,16 +17,16 @@ test.skip('approved authentication, identity, Chat, publishing and backend finge
  assert.match(approved.chatUpgrade.files['chat.js'],/^[a-f0-9]{64}$/,'reviewed chat.js fingerprint must be a full SHA-256');
  for(const [file,expected] of Object.entries(approved.files))assert.equal(sha(await readFile(file)),approved.profileNotesViewerUpgrade.files[file] || approved.postSystemPhase3Upgrade.files[file] || approved.postSystemPhase2Upgrade.files[file] || approved.postSystemUpgrade.files[file] || approved.notificationsDedupeUpgrade.files[file] || approved.seenRecyclingUpgrade.files[file] || approved.notificationsUpgrade.files[file] || approved.servingUpgrade.files[file] || approved.d3Upgrade.files[file] || approved.d10Upgrade.files[file] || approved.recommendationUpgrade.files[file] || approved.standaloneHeaderUpgrade.files[file] || approved.smartUpdatesUpgrade.files[file] || approved.defaultE2eeUpgrade.files[file] || approved.profileSetupUpgrade.files[file] || approved.chatUpgrade.files[file] || expected,file);
 });
-test.skip('shared Home renderer is extracted exactly from current main',async()=>{
+test('shared Home renderer is extracted exactly from current main',async()=>{
  const actual={};vm.runInNewContext(await readFile('post-card.js','utf8'),{window:actual});
  assert.equal(sha(actual.FreeUpperPostCard.render.toString()),approved.homeRendererSha256);
 });
-test.skip('shared Video uses latest main CSS and DOM; Gallery changes are a separate context',async()=>{
+test('shared Video uses latest main CSS and DOM; Gallery changes are a separate context',async()=>{
  assert.equal(sha((await readFile('video-player.css','utf8')).trim()),approved.videoCssSha256);
  let markup;vm.runInNewContext(await readFile('video-shell.js','utf8'),{document:{body:{insertAdjacentHTML:(at,s)=>markup=s,hasAttribute:()=>false}}});assert.equal(sha(markup),approved.videoDomSha256);
  const player=await readFile('video-player.js','utf8');assert(player.includes('shortDisplayName'));assert(player.includes('shortUsername'));assert(player.includes("if (!galleryMode) await authorizeVideoMedia(videoEntries)"));
 });
-test.skip('cache manifest preserves unrelated main pins and uses the reviewed cache upgrades',async()=>{
+test('cache manifest preserves unrelated main pins and uses the reviewed cache upgrades',async()=>{
  const source=await readFile('service-worker.js','utf8');
  const replacements={...approved.chatUpgrade.cacheReplacements,...approved.profileSetupUpgrade.cacheReplacements,...approved.defaultE2eeUpgrade.cacheReplacements,...approved.smartUpdatesUpgrade.cacheReplacements};
  const urls=s=>Array.from(s.matchAll(/  '(\.\/[^']+)'/g),m=>m[1]);for(const url of approved.cacheUrls)assert(urls(source).includes(replacements[url] || url),url);

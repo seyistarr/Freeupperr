@@ -23,7 +23,7 @@ async function signup(db,{provider='google',data={full_name:'Samantha Johnson'},
  }catch(e){await db.exec('rollback');throw e;}
 }
 
-test.skip('new Google signup reads the trusted identity after creation, preserves ID defaults and incompleteness',async()=>{
+test('new Google signup reads the trusted identity after creation, preserves ID defaults and incompleteness',async()=>{
  const db=await database();try{
  const id=await signup(db);const p=await profile(db,id);
  assert.equal(p.display_name,'Samantha Johnson');assert.equal(p.id,id);
@@ -34,28 +34,28 @@ test.skip('new Google signup reads the trusted identity after creation, preserve
  assert.equal((await db.query('select * from get_public_profile_by_username($1)',['canary@example.test'])).rows.length,0);
  }finally{await db.close();}
 });
-test.skip('missing, invalid, email and email-local-part Google names retain the private default',async()=>{
+test('missing, invalid, email and email-local-part Google names retain the private default',async()=>{
  const db=await database();try{
  for(const data of [{},{full_name:null},{full_name:123},{full_name:' '},{full_name:'A'},{full_name:'A'.repeat(41)},{full_name:'canary@example.test'},{full_name:'CANARY'},{full_name:'Alternate',email:'alternate@example.test'},{full_name:'<script>Oops</script>'},{full_name:'\u200b\u202e'}]){
  const id=await signup(db,{data});assert.equal((await profile(db,id)).display_name,'FreeUpper User',JSON.stringify(data));
  }
  }finally{await db.close();}
 });
-test.skip('provider name fallback, whitespace, Unicode and control sanitation follow existing name limits',async()=>{
+test('provider name fallback, whitespace, Unicode and control sanitation follow existing name limits',async()=>{
  const db=await database();try{
  for(const [data,expected] of [[{name:'Samantha Johnson'},'Samantha Johnson'],[{full_name:'  Samantha\t Johnson\n '},'Samantha Johnson'],[{full_name:'Zoë 李'},'Zoë 李'],[{full_name:'Sa\u0001mantha \u202eJohnson'},'Samantha Johnson'],[{full_name:'N'.repeat(40)},'N'.repeat(40)]]){
  const id=await signup(db,{data});assert.equal((await profile(db,id)).display_name,expected);
  }
  }finally{await db.close();}
 });
-test.skip('email signup and spoofed browser metadata cannot initialize Google names',async()=>{
+test('email signup and spoofed browser metadata cannot initialize Google names',async()=>{
  const db=await database();try{
  const id=await signup(db,{provider:'email',data:{full_name:'Spoofed Name'}});assert.equal((await profile(db,id)).display_name,'FreeUpper User');
  await db.exec('begin');const missing=(await db.query("insert into auth.users(raw_app_meta_data,raw_user_meta_data) values('{\"provider\":\"google\"}','{\"full_name\":\"Browser Spoof\"}') returning id")).rows[0].id;await db.exec('commit');
  assert.equal((await profile(db,missing)).display_name,'FreeUpper User');
  }finally{await db.close();}
 });
-test.skip('repeat login and provider linking never overwrite a default or customized existing identity',async()=>{
+test('repeat login and provider linking never overwrite a default or customized existing identity',async()=>{
  const db=await database(false);try{
  const old=await signup(db,{data:{full_name:'Old Google Name'}}); // no initializer installed yet
  const before=await profile(db,old);await db.exec(migration);
@@ -69,13 +69,13 @@ test.skip('repeat login and provider linking never overwrite a default or custom
  assert.deepEqual(await profile(db,old),before);assert.deepEqual(await profile(db,id),custom);
  }finally{await db.close();}
 });
-test.skip('custom changes made within signup are preserved by the deferred initializer',async()=>{
+test('custom changes made within signup are preserved by the deferred initializer',async()=>{
  const db=await database();try{
  const id=await signup(db,{beforeCommit:async id=>db.query("update profiles set display_name='Chosen During Signup' where id=$1",[id])});
  assert.equal((await profile(db,id)).display_name,'Chosen During Signup');
  }finally{await db.close();}
 });
-test.skip('same Google full names do not collide with unique usernames; failed signup rolls back',async()=>{
+test('same Google full names do not collide with unique usernames; failed signup rolls back',async()=>{
  const db=await database();try{
  const ids=[];for(let i=0;i<12;i++)ids.push(await signup(db));
  const rows=(await db.query('select * from profiles')).rows;
@@ -84,7 +84,7 @@ test.skip('same Google full names do not collide with unique usernames; failed s
  assert.equal((await db.query('select count(*) n from profiles')).rows[0].n,12);
  }finally{await db.close();}
 });
-test.skip('Auth identities and private initializer cannot be written or invoked by browser database roles',async()=>{
+test('Auth identities and private initializer cannot be written or invoked by browser database roles',async()=>{
  const db=await database();try{
  const fn=(await db.query("select prosecdef,proconfig from pg_proc where oid='identity_private.initialize_google_display_name()'::regprocedure")).rows[0];
  assert.equal(fn.prosecdef,true);assert.ok(fn.proconfig.includes('search_path=\"\"'));
@@ -104,7 +104,7 @@ test.skip('Auth identities and private initializer cannot be written or invoked 
  await db.exec('reset role');
  }finally{await db.close();}
 });
-test.skip('rollback removes only the initializer and leaves previously created profile identities intact',async()=>{
+test('rollback removes only the initializer and leaves previously created profile identities intact',async()=>{
  const db=await database();try{
  const id=await signup(db);const before=await profile(db,id);
  await db.exec(rollback);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {setup,register,profile} from './helpers/default-identity-fixture.js';
-test.skip('Google and email registration use existing database ID, ignore metadata and remain incomplete; repeat logins preserve custom identity',async()=>{
+test('Google and email registration use existing database ID, ignore metadata and remain incomplete; repeat logins preserve custom identity',async()=>{
  const db=await setup();try{
  for(const provider of ['google','email']){
   const id=await register(db,provider,{username:'private@example.test',display_name:'private@example.test'});
@@ -15,7 +15,7 @@ test.skip('Google and email registration use existing database ID, ignore metada
  }
  }finally{await db.close();}
 });
-test.skip('many registration requests stay unique; duplicate IDs and usernames fail atomically; validation and RLS enforce boundaries',async()=>{
+test('many registration requests stay unique; duplicate IDs and usernames fail atomically; validation and RLS enforce boundaries',async()=>{
  const db=await setup();try{
  const ids=await Promise.all(Array.from({length:20},()=>register(db)));const rows=(await db.query('select username from profiles')).rows;
  assert.equal(new Set(rows.map(p=>p.username)).size,20);
@@ -32,7 +32,7 @@ test.skip('many registration requests stay unique; duplicate IDs and usernames f
  await db.exec('reset role');
  }finally{await db.close();}
 });
-test.skip('browser signup and recovery never derive names from email or manufacture a FreeUpper ID',async()=>{
+test('browser signup and recovery never derive names from email or manufacture a FreeUpper ID',async()=>{
  const auth=await readFile('auth.js','utf8');assert.doesNotMatch(auth,/email\.split|baseUsername|randomSuffix|display_name:.*metadata|username:.*metadata/);
  assert.match(auth,/signUp\(\{ email, password \}\)/);assert.match(auth,/provider: 'google'/);
  assert.equal((auth.match(/ignoreDuplicates: true/g)||[]).length,2);
@@ -40,7 +40,7 @@ test.skip('browser signup and recovery never derive names from email or manufact
  const mentions=await readFile('mentions.js','utf8');assert.match(mentions,/data-userid="\$\{m.userId\}"/);
 });
 
-test.skip('forced repeated generator collisions abort Auth insertion without partial data; invalid IDs fail closed',async()=>{
+test('forced repeated generator collisions abort Auth insertion without partial data; invalid IDs fail closed',async()=>{
  const db=await setup();try{
  await db.exec("alter table profiles alter freeupper_id set default 'FUAAAAAAAAAAAA'");
  await register(db);
@@ -52,7 +52,7 @@ test.skip('forced repeated generator collisions abort Auth insertion without par
  }finally{await db.close();}
 });
 
-test.skip('authenticated missing-profile recovery gets backend defaults and cannot insert a different owner',async()=>{
+test('authenticated missing-profile recovery gets backend defaults and cannot insert a different owner',async()=>{
  const db=await setup();try{
  const a=await register(db),b=await register(db);await db.query('delete from profiles where id=$1',[a]);
  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[a]);await db.exec('set role authenticated');

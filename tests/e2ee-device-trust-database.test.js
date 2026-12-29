@@ -25,7 +25,7 @@ async function setup(){
 const register=(db,account,id,key,fingerprint,label='Test device')=>
  db.query('SELECT public.e2ee_register_device($1,$2,$3,$4,$5) AS status',[account,id,key,fingerprint,label]);
 
-test.skip('E2EE device registry: first device bootstrap, pending second device, explicit approval and audit',async()=>{
+test('E2EE device registry: first device bootstrap, pending second device, explicit approval and audit',async()=>{
  const db=await setup();
  try{
   assert.equal((await register(db,uid(1),device(1),jwk(1),fp(1))).rows[0].status,'trusted');
@@ -38,7 +38,7 @@ test.skip('E2EE device registry: first device bootstrap, pending second device, 
  }finally{await db.close();}
 });
 
-test.skip('untrusted, cross-account, revoked and last-trusted-device operations fail closed',async()=>{
+test('untrusted, cross-account, revoked and last-trusted-device operations fail closed',async()=>{
  const db=await setup();
  try{
   await register(db,uid(1),device(1),jwk(1),fp(1));
@@ -53,7 +53,7 @@ test.skip('untrusted, cross-account, revoked and last-trusted-device operations 
  }finally{await db.close();}
 });
 
-test.skip('key rotation requires current trusted fingerprint, preserves device identity and increments version',async()=>{
+test('key rotation requires current trusted fingerprint, preserves device identity and increments version',async()=>{
  const db=await setup();
  try{
   await register(db,uid(1),device(1),jwk(1),fp(1));
@@ -67,7 +67,7 @@ test.skip('key rotation requires current trusted fingerprint, preserves device i
 });
 
 
-test.skip('challenge creation RPC enforces the per-account pending cap and expires stale rows',async()=>{
+test('challenge creation RPC enforces the per-account pending cap and expires stale rows',async()=>{
  const db=await setup();
  try{
   const create=()=>db.query(`SELECT * FROM public.e2ee_create_device_challenge(
@@ -85,7 +85,7 @@ test.skip('challenge creation RPC enforces the per-account pending cap and expir
  }finally{await db.close();}
 });
 
-test.skip('private keys are structurally rejected and client roles have no table or RPC access',async()=>{
+test('private keys are structurally rejected and client roles have no table or RPC access',async()=>{
  const db=await setup();
  try{
   await assert.rejects(register(db,uid(1),device(1),{...jwk(1),d:'private'},fp(1)));
@@ -97,7 +97,7 @@ test.skip('private keys are structurally rejected and client roles have no table
  }finally{await db.close();}
 });
 
-test.skip('challenge records are one-use server-only data with a strict short expiry bound',async()=>{
+test('challenge records are one-use server-only data with a strict short expiry bound',async()=>{
  const db=await setup();
  try{
   const inserted=await db.query(`INSERT INTO e2ee_device_challenges
@@ -112,7 +112,7 @@ test.skip('challenge records are one-use server-only data with a strict short ex
  }finally{await db.close();}
 });
 
-test.skip('proof challenge sets are consumed atomically and in caller order',async()=>{
+test('proof challenge sets are consumed atomically and in caller order',async()=>{
  const db=await setup();
  try{
   const insert=async(expires='90 seconds')=>(await db.query(`INSERT INTO e2ee_device_challenges
@@ -126,7 +126,7 @@ test.skip('proof challenge sets are consumed atomically and in caller order',asy
  }finally{await db.close();}
 });
 
-test.skip('missing or expired challenge does not partially consume a proof set',async()=>{
+test('missing or expired challenge does not partially consume a proof set',async()=>{
  const db=await setup();
  try{
   const insert=async(expired=false)=>(await db.query(`INSERT INTO e2ee_device_challenges
@@ -144,7 +144,7 @@ test.skip('missing or expired challenge does not partially consume a proof set',
  }finally{await db.close();}
 });
 
-test.skip('only service_role can consume device challenge sets',async()=>{
+test('only service_role can consume device challenge sets',async()=>{
  const db=await setup();
  try{
   await db.exec('SET ROLE authenticated');

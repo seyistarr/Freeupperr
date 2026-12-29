@@ -30,7 +30,7 @@ function fixtureServer(){
  if(path.endsWith('.mp4')){res.setHeader('Accept-Ranges','bytes');const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);if(range){const start=Number(range[1]),end=Math.min(range[2]?Number(range[2]):body.length-1,body.length-1);if(start>end){res.writeHead(416);res.end();return;}res.writeHead(206,{'Content-Range':`bytes ${start}-${end}/${body.length}`,'Content-Length':end-start+1});res.end(body.subarray(start,end+1));return;}res.setHeader('Content-Length',body.length);}res.end(body);
  }catch(_){res.writeHead(404);res.end();}});
 }
-test.skip('Gallery uses existing Video controls, exact post, strict boundaries, sound return and cleanup',{timeout:90000},async()=>{
+test('Gallery uses existing Video controls, exact post, strict boundaries, sound return and cleanup',{timeout:90000},async()=>{
  const server=fixtureServer();
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  const browser=await (process.env.FREEUPPER_PROFILE_ENGINE==='webkit'?webkit:chromium).launch(process.env.FREEUPPER_PROFILE_ENGINE==='webkit'?{executablePath:process.env.FREEUPPER_WEBKIT_EXECUTABLE||undefined}:{executablePath:process.env.FREEUPPER_CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']});
@@ -60,7 +60,7 @@ test.skip('Gallery uses existing Video controls, exact post, strict boundaries, 
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 });
 
-test.skip('native Sounds Back is tappable inside Profile Gallery and restores video/time', {timeout:75000},async()=>{
+test('native Sounds Back is tappable inside Profile Gallery and restores video/time', {timeout:75000},async()=>{
  const server=fixtureServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  const wk=process.env.FREEUPPER_PROFILE_ENGINE==='webkit';const browser=await(wk?webkit:chromium).launch(wk?{executablePath:process.env.FREEUPPER_WEBKIT_EXECUTABLE||undefined}:{executablePath:process.env.FREEUPPER_CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']});
  try{

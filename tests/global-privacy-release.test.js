@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFile,readdir} from 'node:fs/promises';import {PGlite} from '@electric-sql/pglite';
 const owner='9341af03-e007-4fc6-9c23-b06073379088',outside='1568563e-592f-4dd4-8efa-ee9429aebacb',mutual='a0a53cb6-be86-4862-b267-f7f43d4cf324';
 const fields={source:'studio',title:'Private test',content:'',tags:[],comments_hidden:false},plan=[{slot:0,type:'image',role:'media'}];
-test.skip('global release retains genuine identity, evidence, audience and deletion boundaries',async t=>{const db=new PGlite();try{
+test('global release retains genuine identity, evidence, audience and deletion boundaries',async t=>{const db=new PGlite();try{
  await db.exec(await readFile('tests/fixtures/production-protected-workflow.sql','utf8'));
  const migrations=await readdir('supabase/migrations');
  for(const suffix of ['_temporary_production_verification.sql','_permanent_controlled_privacy_beta.sql','_global_privacy_release.sql','_retired_post_metadata_boundary.sql']){
