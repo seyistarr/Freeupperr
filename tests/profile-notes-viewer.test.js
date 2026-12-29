@@ -27,7 +27,7 @@ test('Profile Notes viewer covers full viewport and tabs stick while scrolling',
  const server=createServer(async(req,res)=>{try{const path=new URL(req.url,'http://fixture').pathname;
   if(path==='/profile-test'){res.setHeader('Content-Type','text/html');res.end(parent);return;}
   if(path==='/index.html'){let body=indexHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<link\b[^>]*https:[^>]*>/gi,'');
-   body=body.replace('</body>',`<script src="/js/freeupper-time.js"></script><script>${bootstrap}</script><script type="module">${main}</script><script src="/inline-video.js"></script><script src="/post-media.js"></script><script src="/post-card.js"></script><script src="/post-viewer.js"></script><script src="/foryou.js"></script></body>`);
+   body=body.replace('</body>',`<script src="/js/freeupper-time.js"></script><script>${bootstrap}</script><script type="module">${main}</script><script src="/inline-video.js"></script><script src="/post-media.js"></script><script src="/post-card.js"></script><script src="/post-data.js"></script><script src="/post-engagement.js"></script><script src="/post-viewer.js"></script><script src="/post-runtime.js"></script><script src="/foryou.js"></script></body>`);
    res.setHeader('Content-Type','text/html');res.end(body);return;}
   const body=await readFile('.'+path);res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'image/png');res.end(body);
  }catch(_){res.writeHead(404);res.end();}});

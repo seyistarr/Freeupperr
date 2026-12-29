@@ -327,8 +327,9 @@ test('viewer/comments extracted; Phase 4 surfaces untouched', async () => {
   assert.doesNotMatch(index, /id="lightbox"/);
   assert.doesNotMatch(index, /function openGalleryLightbox/);
   assert.doesNotMatch(index, /function renderCommentThread/);
-  assert.match(index, /post-viewer\.js\?v=profile-notes-viewer-v1/);
-  assert.match(index, /FreeUpperPostViewerContext/);
+  assert.match(index, /post-viewer\.js\?v=post-system-phase4a-v1/);
+  assert.doesNotMatch(index, /window\.FreeUpperPostViewerContext =/);
+  assert.match(index, /FreeUpperPostSystemConfig/);
   const viewer = await readFile('post-viewer.js', 'utf8');
   assert.match(viewer, /customElements\.define\('fu-post-viewer'/);
   assert.match(viewer, /customElements\.define\('fu-post-comments'/);
@@ -338,13 +339,13 @@ test('viewer/comments extracted; Phase 4 surfaces untouched', async () => {
   assert.match(css, /fu-post-viewer, fu-post-comments \{ display: contents; \}/);
   assert.match(css, /\.comment-item \{/);
   const foryou = await readFile('foryou.js', 'utf8');
-  assert.match(foryou, /FreeUpperPostViewer\.open/);
+  assert.doesNotMatch(foryou, /FU_EVENT_HANDLERS/);
   for (const file of ['search.js', 'notification.js']) {
     const src = await readFile(file, 'utf8');
     assert.doesNotMatch(src, /fu-post-viewer|FreeUpperPostViewer/, file);
   }
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.3'/);
-  assert.match(sw, /freeupper-pwa-v70-notes-scroll-v1/);
-  assert.match(sw, /post-viewer\.js\?v=profile-notes-viewer-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.4'/);
+  assert.match(sw, /freeupper-pwa-v71-post-system-phase4a-v1/);
+  assert.match(sw, /post-viewer\.js\?v=post-system-phase4a-v1/);
 });

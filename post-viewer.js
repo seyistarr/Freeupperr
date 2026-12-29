@@ -2,8 +2,9 @@
 // (post system Phase 3). One lazily-created singleton overlay per page:
 // <fu-post-viewer> (full-screen gallery) + <fu-post-comments> (sheet,
 // list and composer), light DOM so existing classes/CSS keep working.
-// Logic is unchanged from the inline originals; page state/services
-// arrive via window.FreeUpperPostViewerContext, registered by index.html.
+// Logic is unchanged from the inline originals; services arrive via
+// window.FreeUpperPostViewerContext, owned by post-runtime.js (Phase 4a)
+// — no page registers it and no Home globals are required.
 // Components never call Supabase directly: comment/view actions go
 // through the existing PostsAPI/AuthUser, protected media only through
 // the authorized /api/post-media client.
@@ -39,9 +40,27 @@
         set: (_, k, v) => { if (builders().ytState) builders().ytState[k] = v; return true; },
         has: (_, k) => k in (builders().ytState || {})
     });
-    function ctxPosts() { return ctx().getPosts ? ctx().getPosts() : []; }
+    function ctxPosts() { return ctx().getPosts ? ctx().getPosts() : (window.FreeUpperPostData ? window.FreeUpperPostData.all() : []); }
     function ctxAppPosts() { return ctx().getAppPosts ? ctx().getAppPosts() : ctxPosts(); }
     function ctxUiPage() { return ctx().getUiPage ? ctx().getUiPage() : 'home'; }
+    function fuT(key, values) {
+        if (window.fuT) return window.fuT(key, values);
+        return window.FreeUpperI18n ? window.FreeUpperI18n.t(key, values) : key;
+    }
+    function getAuthorFromProfile(profile) {
+        if (ctx().getAuthorFromProfile) return ctx().getAuthorFromProfile(profile);
+        if (window.getAuthorFromProfile) return window.getAuthorFromProfile(profile);
+        return { id: (profile && profile.id) || '', name: (profile && profile.display_name) || 'Anonymous',
+                 username: (profile && profile.username) || '', avatar: (profile && profile.avatar_url) || '',
+                 verified_status: 'none', verified: false, is_private: false };
+    }
+    function openProfile(uid) {
+        if (uid && window.Router && window.Router.openProfile) window.Router.openProfile(uid);
+    }
+    function findPost(postId) {
+        return ctxAppPosts().find(p => p.id === postId) ||
+            (window.FreeUpperPostData ? window.FreeUpperPostData.get(postId) : null);
+    }
 
     const CVK = 'freeupper_comments_visible';
     const REPLY_BATCH = 3;
@@ -261,7 +280,7 @@
     }
 
     function goToNextLightboxPost() {
-        if (_lbFeedIndex < 0 || _lbFeedIndex >= _lbFeedList.length - 1) { showToast(window.fuT('No more videos')); return; }
+        if (_lbFeedIndex < 0 || _lbFeedIndex >= _lbFeedList.length - 1) { showToast(fuT('No more videos')); return; }
         const next = _lbFeedList[_lbFeedIndex + 1];
         openGalleryLightbox(getMediaItems(next), 0, next.id);
     }
@@ -425,7 +444,7 @@
                     if (t.closest('.follow-btn')) return;
                     if (t.closest('.lightbox-author-row')) {
                         const uid = t.closest('.lightbox-author-row').dataset.lightboxAuthor;
-                        if (uid) { closeLightbox(); window.Router.openProfile(uid); }
+                        if (uid) { closeLightbox(); openProfile(uid); }
                         return;
                     }
                     if (t.closest('.reaction-btn')) { toggleReaction(pid); return; }
@@ -719,7 +738,7 @@
                 setTimeout(() => { closeLightbox(); reset(); busy = false; }, 230);
                 return;
             }
-            if (mode === 'bounce' && dy < -40 && _lbFeedIndex >= 0) showToast(window.fuT('No more videos'));
+            if (mode === 'bounce' && dy < -40 && _lbFeedIndex >= 0) showToast(fuT('No more videos'));
             busy = true;
             move(0, true);
             setTimeout(() => { cleanupPeek(); reset(); busy = false; }, 260);
@@ -764,7 +783,7 @@
 
     function buildLightboxCaptionHTML(post) {
         if (!post) return '';
-        const author = window.getAuthorFromProfile(post.profile);
+        const author = getAuthorFromProfile(post.profile);
         const da = truncateName(author.name || '', 26);
         const uname = author.username || (post.profile && post.profile.username) || '';
         const usernameStr = uname ? '@' + escapeHtml(uname) : '';
@@ -858,13 +877,13 @@
             if (t.closest('.load-more-comments-btn')) { lightboxLoadMoreComments(postId); return; }
             if (t.closest('.mention-link')) {
                 const uid = t.closest('.mention-link').dataset.userid;
-                if (uid) { closeLightbox(); window.Router.openProfile(uid); }
+                if (uid) { closeLightbox(); openProfile(uid); }
                 return;
             }
             if (t.closest('.comment-avatar') || t.closest('.reply-avatar-dot') || t.closest('.comment-username') || t.closest('.reply-username')) {
                 const el = t.closest('.comment-avatar') || t.closest('.reply-avatar-dot') || t.closest('.comment-username') || t.closest('.reply-username');
                 const uid = el.dataset.userId;
-                if (uid) { closeLightbox(); window.Router.openProfile(uid); }
+                if (uid) { closeLightbox(); openProfile(uid); }
                 return;
             }
         };
@@ -872,7 +891,7 @@
 
     function buildLbSheetHeaderHTML(post) {
         if (!post) return '';
-        const author = window.getAuthorFromProfile(post.profile);
+        const author = getAuthorFromProfile(post.profile);
         const da = truncateName(author.name || '', 26);
         const uname = author.username || (post.profile && post.profile.username) || '';
         const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(author.verified_status) : '';
@@ -907,7 +926,7 @@
         if (!overlay) return;
         const post = ctxPosts().find(p => p.id === postId);
         const commentsOff = !!(post && post.commentsHidden);
-        if (commentsOff && !isLbSplit()) { showToast(window.fuT('Comments are turned off for this post'), 'o'); return; }
+        if (commentsOff && !isLbSplit()) { showToast(fuT('Comments are turned off for this post'), 'o'); return; }
         S._lightboxCommentsPostId = postId;
         S._lightboxReplyTarget = null;
         overlay.classList.add('open');
@@ -926,7 +945,7 @@
                 if (e.target.closest('.follow-btn')) return;
                 closeLightboxCommentsSheet();
                 closeLightbox();
-                window.Router.openProfile(post.user_id);
+                openProfile(post.user_id);
             });
             requestAnimationFrame(() => {
                 const cap = document.getElementById('lbSheetCaption');
@@ -937,10 +956,10 @@
                         more.onclick = () => {
                             if (cap.classList.contains('clamp4')) {
                                 cap.classList.remove('clamp4');
-                                more.textContent = window.fuT('See less');
+                                more.textContent = fuT('See less');
                             } else {
                                 cap.classList.add('clamp4');
-                                more.textContent = window.fuT('See more');
+                                more.textContent = fuT('See more');
                             }
                         };
                     } else {
@@ -989,7 +1008,7 @@
         const ta = document.getElementById('lightbox-comment-textarea');
         if (!ta || !S._lightboxCommentsPostId) return;
         const message = ta.value.trim();
-        if (!message && !S.lightboxCommentMedia) return showToast(window.fuT('Reply cannot be empty.'));
+        if (!message && !S.lightboxCommentMedia) return showToast(fuT('Reply cannot be empty.'));
         window.FUSound?.interaction?.('comment');
         const mentions = window.Mentions ? window.Mentions.extractMentions(ta) : [];
         const pi = S._lightboxReplyTarget;
@@ -998,7 +1017,7 @@
         try {
             let imageUrl = '';
             if (mediaFile) {
-                showToast(window.fuT('Uploading media...'));
+                showToast(fuT('Uploading media...'));
                 imageUrl = await window.AuthUser.uploadCommentMedia(mediaFile, () => {}) || '';
                 if (!imageUrl) throw new Error('Media upload failed.');
             }
@@ -1057,7 +1076,15 @@
     function openCommentSortModal(postId, listId, labelId) {
         listId = listId || 'comments-list';
         labelId = labelId || 'commentSortLabel';
-        const modal = document.getElementById('commentSortModal');
+        let modal = document.getElementById('commentSortModal');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'commentSortModal';
+            modal.className = 'comment-sort-modal';
+            modal.innerHTML = '<div class="report-reason-option" data-sort="top">Top</div>' +
+                '<div class="report-reason-option" data-sort="recent">Recent</div>';
+            document.body.appendChild(modal);
+        }
         const active = getCommentSort(postId);
         modal.querySelectorAll('.report-reason-option').forEach(opt => {
             opt.classList.toggle('selected', opt.dataset.sort === active);
@@ -1072,7 +1099,10 @@
         modal.classList.add('open');
     }
 
-    function closeCommentSortModal() { document.getElementById('commentSortModal').classList.remove('open'); }
+    function closeCommentSortModal() {
+        const modal = document.getElementById('commentSortModal');
+        if (modal) modal.classList.remove('open');
+    }
 
     // ─── COMMENTS ─────────────────────────────────────────────────────
     function getAllDescendants(pid, comments) { const r = [];
@@ -1126,7 +1156,7 @@
 
     // ─── renderCommentThread ────────────────────────────────────────
     function renderCommentThread(c, allComments, postId) {
-        const author = window.getAuthorFromProfile(c.profile);
+        const author = getAuthorFromProfile(c.profile);
         const username = truncateName(author.name, 16);
         const avatar = author.avatar;
         const verifiedStatus = author.verified_status;
@@ -1200,7 +1230,7 @@
 
     // ─── renderReplyItem ────────────────────────────────────────────
     function renderReplyItem(r, allComments, postId) {
-        const author = window.getAuthorFromProfile(r.profile);
+        const author = getAuthorFromProfile(r.profile);
         const username = truncateName(author.name, 16);
         const avatar = author.avatar;
         const verifiedStatus = author.verified_status;
@@ -1211,7 +1241,7 @@
         const editedTagHtml = '';
 
         const pc = allComments.find(c => c.id === r.parentId),
-            ru = pc ? (window.getAuthorFromProfile(pc.profile || {}).name || '') : '';
+            ru = pc ? (getAuthorFromProfile(pc.profile || {}).name || '') : '';
         const mn = (ru && ru !== username) ? `<span style="color:#7C3AED;font-weight:600;">@${escapeHtml(ru)}</span> ` :
             '';
         const il = cleanReplyEditText(r.message, ru).length > 220;
@@ -1275,7 +1305,7 @@
             if (isPostOwner) buttons += `<button data-action="pin">${icons.pin} ${isPinned ? 'Unpin comment' : 'Pin comment'}</button>`;
             if (!isMine) buttons += `<button data-action="report" class="danger">${icons.report} Report comment</button>`;
 
-            if (!buttons) { showToast(window.fuT("Nothing to do here"), "o"); return; }
+            if (!buttons) { showToast(fuT("Nothing to do here"), "o"); return; }
 
             const backdrop = document.createElement('div');
             backdrop.className = 'action-sheet-backdrop';
@@ -1304,7 +1334,7 @@
                         else if (action === 'report') reportCommentUI(commentId);
                     } catch (innerErr) {
                         console.error('Comment action failed:', innerErr);
-                        showToast(window.fuT('Something went wrong, try again'), 'r');
+                        showToast(fuT('Something went wrong, try again'), 'r');
                     }
                 };
             });
@@ -1312,7 +1342,7 @@
             window._activeActionSheet = backdrop;
         } catch (err) {
             console.error('openCommentActionsMenu failed:', err);
-            showToast(window.fuT('Could not open menu'), 'r');
+            showToast(fuT('Could not open menu'), 'r');
         }
     }
 
@@ -1354,10 +1384,10 @@
         el.querySelector('.comment-edit-cancel').onclick = () => { el.innerHTML = originalHtml; };
         el.querySelector('.comment-edit-save').onclick = async () => {
             const newText = textarea.value.trim();
-            if (!newText) return showToast(window.fuT('Comment cannot be empty.'), 'o');
+            if (!newText) return showToast(fuT('Comment cannot be empty.'), 'o');
             try {
                 await window.PostsAPI.editComment(commentId, newText);
-                showToast(window.fuT('Comment updated'), 'g');
+                showToast(fuT('Comment updated'), 'g');
                 refreshCommentsList(S.currentPostId, 'comments-list');
             } catch (err) {
                 showToast(err.message || 'Failed to edit comment', 'r');
@@ -1389,7 +1419,7 @@
             try {
                 window.PostsAPI.deleteComment(commentId)
                     .then(() => {
-                        showToast(window.fuT('Comment deleted'), 'g');
+                        showToast(fuT('Comment deleted'), 'g');
                         const p = ctxAppPosts().find(p => p.id === S.currentPostId);
                         if (p) p.comments = Math.max(0, getCommentCount(p) - 1);
                         updateCommentCount(S.currentPostId);
@@ -1398,7 +1428,7 @@
                     .catch(err => showToast(err.message || 'Failed to delete comment', 'r'));
             } catch (err) {
                 console.error('deleteComment failed:', err);
-                showToast(window.fuT('Could not delete comment'), 'r');
+                showToast(fuT('Could not delete comment'), 'r');
             }
         };
     }
@@ -1413,7 +1443,7 @@
                 .catch(err => showToast(err.message || 'Failed to pin comment', 'r'));
         } catch (err) {
             console.error('togglePinComment failed:', err);
-            showToast(window.fuT('Could not pin comment'), 'r');
+            showToast(fuT('Could not pin comment'), 'r');
         }
     }
 
@@ -1449,11 +1479,11 @@
             close();
             try {
                 window.PostsAPI.reportComment(commentId, selected)
-                    .then(() => showToast(window.fuT('Comment reported'), 'g'))
+                    .then(() => showToast(fuT('Comment reported'), 'g'))
                     .catch(err => showToast(err.message || 'Failed to report comment', 'r'));
             } catch (err) {
                 console.error('reportComment failed:', err);
-                showToast(window.fuT('Could not report comment'), 'r');
+                showToast(fuT('Could not report comment'), 'r');
             }
         };
     }
@@ -1548,14 +1578,14 @@
             if (t.closest('.mention-link')) {
                 e.stopPropagation();
                 const uid = t.closest('.mention-link').dataset.userid;
-                if (uid) window.Router.openProfile(uid);
+                if (uid) openProfile(uid);
                 return;
             }
             if (t.closest('.comment-avatar') || t.closest('.reply-avatar-dot') || t.closest('.comment-username') || t.closest('.reply-username')) {
                 const el = t.closest('.comment-avatar') || t.closest('.reply-avatar-dot') || t.closest('.comment-username') || t.closest('.reply-username');
                 const uid = el.dataset.userId;
-                if (uid) window.Router.openProfile(uid);
-                else showToast(window.fuT('User not found'));
+                if (uid) openProfile(uid);
+                else showToast(fuT('User not found'));
                 return;
             }
             if (t.closest('#commentSortBtn')) { openCommentSortModal(postId); return; }
@@ -1652,13 +1682,13 @@
         if (!file) return;
         const inputIds = { global: 'global-comment-media-input', explore: 'explore-comment-media-input', lightbox: 'lightbox-comment-media-input' };
         if (file.type === 'image/gif') {
-            showToast(window.fuT('GIFs are handled separately.'), 'o');
+            showToast(fuT('GIFs are handled separately.'), 'o');
             const input = document.getElementById(inputIds[kind]);
             if (input) input.value = '';
             return;
         }
-        if (!isSupportedCommentMediaType(file)) { showToast(window.fuT('Unsupported file type. Choose a JPG, PNG or WebP image.'), 'o'); return; }
-        if (file.size > COMMENT_MEDIA_MAX_BYTES) { showToast(window.fuT('Media must be under 10MB.'), 'o'); return; }
+        if (!isSupportedCommentMediaType(file)) { showToast(fuT('Unsupported file type. Choose a JPG, PNG or WebP image.'), 'o'); return; }
+        if (file.size > COMMENT_MEDIA_MAX_BYTES) { showToast(fuT('Media must be under 10MB.'), 'o'); return; }
         const url = URL.createObjectURL(file);
         if (kind === 'global') {
             if (S.globalCommentMedia && S.globalCommentMedia.url) URL.revokeObjectURL(S.globalCommentMedia.url);
@@ -1683,7 +1713,7 @@
     async function submitCommentFromBar() {
         const ta = document.getElementById('global-comment-textarea');
         const message = ta.value.trim();
-        if (!message && !S.globalCommentMedia) return showToast(window.fuT('Reply cannot be empty.'));
+        if (!message && !S.globalCommentMedia) return showToast(fuT('Reply cannot be empty.'));
         window.FUSound?.interaction?.('comment');
         const mentions = window.Mentions ? window.Mentions.extractMentions(ta) : [];
         const pi = S.replyTarget ? S.replyTarget.commentId : null;
@@ -1691,7 +1721,7 @@
         try {
             let imageUrl = '';
             if (mediaFile) {
-                showToast(window.fuT('Uploading media...'));
+                showToast(fuT('Uploading media...'));
                 imageUrl = await window.AuthUser.uploadCommentMedia(
                     mediaFile,
                     (progress) => {
@@ -1728,7 +1758,7 @@
     async function submitExploreComment() {
         const ta = document.getElementById('explore-comment-textarea');
         const message = ta.value.trim();
-        if (!message && !S.exploreCommentMedia) return showToast(window.fuT('Reply cannot be empty.'));
+        if (!message && !S.exploreCommentMedia) return showToast(fuT('Reply cannot be empty.'));
         window.FUSound?.interaction?.('comment');
         const mentions = window.Mentions ? window.Mentions.extractMentions(ta) : [];
         const pi = S.exploreReplyTarget ? S.exploreReplyTarget.commentId : null;
@@ -1736,7 +1766,7 @@
         try {
             let imageUrl = '';
             if (mediaFile) {
-                showToast(window.fuT('Uploading media...'));
+                showToast(fuT('Uploading media...'));
                 imageUrl = await window.AuthUser.uploadCommentMedia(
                     mediaFile,
                     (progress) => {
@@ -1821,8 +1851,12 @@
 
     // ─── addComment ───────────────────────────────────────
     async function addComment(postId, parentId, message, mentions = [], imageUrl = '') {
-        const p = ctxAppPosts().find(p => p.id === postId);
+        const p = findPost(postId);
         if (!p) return;
+        if (!(window.AuthUser && window.AuthUser.requireAuth)) {
+            showToast(fuT('Please sign in to comment'), 'o');
+            return null;
+        }
         if (window.AuthUser && window.AuthUser.requireAuth) {
             return new Promise((resolve, reject) => {
                 window.AuthUser.requireAuth(async () => {
@@ -1857,26 +1891,6 @@
                     }
                 });
             });
-        } else {
-            const cu = getCurrentUser();
-            const comment = {
-                id: 'temp-' + Date.now(),
-                profile: {
-                    display_name: cu.displayName,
-                    avatar_url: cu.avatar
-                },
-                message,
-                imageUrl: imageUrl || '',
-                mentions: mentions || [],
-                time: new Date().toISOString(),
-                approved: true,
-                parentId: parentId || null,
-                likeCount: 0,
-                likedByMe: false,
-            };
-            p.comments = getCommentCount(p) + 1;
-            window.IndexInteractions?.notify(postId, 'comment');
-            return comment;
         }
     }
 

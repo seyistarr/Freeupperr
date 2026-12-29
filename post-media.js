@@ -1,6 +1,6 @@
 // FreeUpper post media builders — extracted from index.html (post system
 // Phase 1). Logic is unchanged; page state arrives via
-// window.FreeUpperPostContext, registered by index.html.
+// window.FreeUpperPostContext, owned by post-runtime.js (Phase 4a).
 (function(){
     const ctx = () => window.FreeUpperPostContext || {};
     function showToast(...args){ if (ctx().showToast) return ctx().showToast(...args); }
@@ -62,7 +62,7 @@
                 if (state.muted) {
                     ytPostMessage(idx, 'unMute');
                     state.muted = false;
-                    showToast(window.fuT('Sound on 🔊'));
+                    showToast(window.fuT ? window.fuT('Sound on 🔊') : 'Sound on 🔊');
                     _updateMuteBadge(idx);
                     return;
                 }
