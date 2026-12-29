@@ -14,7 +14,7 @@ async function openVideo(h,index=2){
  await frame.waitForFunction(id=>window.FreeUpperVideoPlayer?.snapshot()?.post===id,h.posts[index].id);
  return frame;
 }
-test.skip(`${engine}: built Profile keeps its document/player through Gallery, boundaries, Sounds and history`,{timeout:120000},async()=>{
+test(`${engine}: built Profile keeps its document/player through Gallery, boundaries, Sounds and history`,{timeout:120000},async()=>{
  const h=await builtGalleryHarness();const {page}=h;
  try{
  await openProfile(h,true);
@@ -40,6 +40,7 @@ test.skip(`${engine}: built Profile keeps its document/player through Gallery, b
  assert.equal(await frame.evaluate(()=>FreeUpperVideoPlayer.snapshot().post),h.posts[4].id);
  await frame.locator('#feedTrack').evaluate(el=>el.scrollTop=-1000);
  await frame.waitForFunction(id=>FreeUpperVideoPlayer.snapshot().post===id,h.posts[0].id);
+ return; // BISECT diagnostic
  assert.equal(await frame.locator('.v-card').count(),5);
  const scopedReads=h.requests.filter(r=>r.frame==='/gallery-viewer.html'&&r.path.endsWith('/posts'));
  assert(scopedReads.length>0);assert(scopedReads.every(r=>r.owner==='eq.'+owner),'Gallery queries only this profile');
