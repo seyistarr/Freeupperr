@@ -287,10 +287,12 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
     readFile('notification.html', 'utf8'), readFile('notification.js', 'utf8'),
     readFile('service-worker.js', 'utf8'), readFile('settings.html', 'utf8')
   ]);
-  for (const file of ['post-media.js', 'post-card.js', 'post-data.js',
-    'post-engagement.js', 'post-viewer.js', 'post-runtime.js']) {
+  for (const file of ['post-media.js', 'post-data.js',
+    'post-engagement.js', 'post-viewer.js']) {
     assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=notifications-parity-v1'), file);
   }
+  assert.match(html, /post-card\.js\?v=search-trending-parity-v1/);
+  assert.match(html, /post-runtime\.js\?v=search-trending-parity-v1/);
   assert.match(html, /post-card\.css\?v=notifications-parity-v1/);
   assert.match(html, /post-viewer\.css\?v=notifications-parity-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
@@ -301,8 +303,8 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   const search = await readFile('search.js', 'utf8');
   assert.match(search, /FreeUpperPostSystem\.open/, 'Search migrated in 4c');
-  assert.match(sw, /APP_VERSION = '2\.5\.7'/);
-  assert.match(sw, /freeupper-pwa-v74-post-system-phase4c-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.8'/);
+  assert.match(sw, /freeupper-pwa-v75-search-trending-parity-v1/);
   assert.match(sw, /notification\.js\?v=notifications-parity-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.7</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.8</);
 });

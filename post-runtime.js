@@ -260,6 +260,12 @@
         const viewer = window.FreeUpperPostViewer;
         if (viewer && media.length && options.mode !== 'single') {
             viewer.open(media, options.mediaIndex || 0, post.id);
+        } else if (viewer && options.comments && !options.commentId && viewer.openComments) {
+            // Comment tap on an inline card (e.g. Search trending):
+            // comments sheet directly over the page, no single-post
+            // overlay duplicating the card already on screen.
+            viewer.openComments(post.id);
+            return { post, close };
         } else if (viewer && viewer.openSingle) {
             // Text post (or explicit single mode): full card overlay
             // owned by the Post System, over the current page.

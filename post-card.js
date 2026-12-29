@@ -16,7 +16,11 @@
         const repostBanner = B.buildRepostBanner(p);
 
         const hd = p.description && p.description.trim().length > 0;
-        const rawContent = p.content || '';
+        // Title and content are the same text on many posts (composer
+        // mirrors the caption into both): render it once, as the
+        // title, instead of duplicated title + content blocks.
+        const rawContent = (p.content || '').trim() &&
+            (p.content || '').trim() === (p.title || '').trim() ? '' : (p.content || '');
         const hasMedia = B.getMediaItems(p).length > 0;
         const th = p.tags && p.tags.length > 0 ?
             `<div class="flex flex-wrap gap-1 mt-2">${p.tags.map(t =>
