@@ -41,7 +41,7 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   assert.match(js, /Could not mark as read/);
 
   assert.match(sw, /APP_VERSION = '2\.5\.8'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v75-search-trending-parity-v1'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v76-search-attributes-v1'/);
   for (const asset of ['./notification.html', './notifications.css?v=2', './notification.js?v=notifications-parity-v1']) {
     assert.ok(sw.includes(`'${asset}'`), asset);
   }
