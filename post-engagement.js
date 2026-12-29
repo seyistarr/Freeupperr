@@ -227,16 +227,17 @@
             removeCard(postId); closeShareSheet(); notify('Post moved to Recently Deleted');
         }).catch(err => notify(err.message || 'Failed to delete post', 'r'));
     }
-    function toggleHideFromShare(postId) {
+    async function toggleHideFromShare(postId) {
         const post = data().get(postId);
-        if (!post || !window.sb) { notify('Unavailable right now', 'r'); return; }
+        if (!post || !api() || !api().toggleHidePost) { notify('Unavailable right now', 'r'); return; }
         const newVal = !post.is_hidden;
-        window.sb.from('posts').update({ is_hidden: newVal }).eq('id', postId).then(({ error }) => {
-            if (error) { notify(error.message, 'r'); return; }
-            data().patch(postId, { is_hidden: newVal }, 'hide');
-            notify(newVal ? 'Post hidden — only you can see it' : 'Post is visible again', 'g');
+        try {
+            const res = await api().toggleHidePost(postId, newVal);
+            const hidden = res && typeof res.is_hidden === 'boolean' ? res.is_hidden : newVal;
+            data().patch(postId, { is_hidden: hidden }, 'hide');
+            notify(hidden ? 'Post hidden — only you can see it' : 'Post is visible again', 'g');
             closeShareSheet();
-        }).catch(err => notify(err.message || 'Failed to update', 'r'));
+        } catch (err) { notify(err.message || 'Failed to update', 'r'); }
     }
     async function toggleCommentsFromShare(postId) {
         const post = data().get(postId);
@@ -272,6 +273,7 @@
         if (lockLbl) lockLbl.textContent = post.is_hidden ? 'Unhide Post' : 'Hide Post';
         const commentsLbl = modal.querySelector('#share-comments-lbl');
         if (commentsLbl) commentsLbl.textContent = post.commentsHidden ? 'Turn On Comments' : 'Turn Off Comments';
+        document.body.appendChild(modal); // top of body: above viewer stacking
         modal.classList.add('open');
         document.body.style.overflow = 'hidden';
         window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
@@ -315,6 +317,7 @@
         const post = data().get(postId) || {};
         const label = overlay.querySelector('#fuRepostLabel');
         if (label) label.textContent = (post.repostedByMe ?? post.myRepost) ? 'Undo repost' : 'Repost';
+        document.body.appendChild(overlay); // top of body: above viewer stacking
         overlay.classList.add('open');
         document.body.style.overflow = 'hidden';
         window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));

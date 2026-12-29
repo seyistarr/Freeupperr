@@ -206,7 +206,13 @@
         if (!initialized) {
             initialized = true;
             window.addEventListener('fu:viewer-overlay', event => {
-                if (event.detail && event.detail.visible === false && returnFocusEl) {
+                // Share/repost sheets above the viewer also signal
+                // overlay changes; only restore focus once no viewer
+                // surface remains open, or the row focus is consumed
+                // while the viewer is still up.
+                const viewerStillOpen = document.querySelector(
+                    '#lightbox.show, #fuSinglePostOverlay.show, #lightboxCommentsOverlay.open.fu-post-comments-full');
+                if (event.detail && event.detail.visible === false && returnFocusEl && !viewerStillOpen) {
                     const el = returnFocusEl;
                     returnFocusEl = null;
                     if (el.isConnected && typeof el.focus === 'function') {
@@ -258,10 +264,12 @@
         const builders = window.FreeUpperPostBuilders || {};
         const media = builders.getMediaItems ? builders.getMediaItems(post) : [];
         const viewer = window.FreeUpperPostViewer;
-        if (viewer && options.comments && viewer.openPostComments) {
+        if (viewer && options.comments && !options.commentId && viewer.openPostComments) {
             // Comment-icon tap (any consumer): fullscreen post +
             // comments modal, exactly like Home explore — not the
             // black media viewer, not a bare comments sheet.
+            // A commentId (Notifications) keeps the media viewer /
+            // single mode with the target comment focused below.
             viewer.openPostComments(post);
             if (options.commentId && viewer.focusComment) {
                 await viewer.focusComment(options.commentId, post.id);

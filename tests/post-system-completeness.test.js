@@ -102,6 +102,9 @@ test('standalone completeness: video, comment modal, share/repost sheets', { tim
     // Comment icon: fullscreen post + comments, card inside, visible.
     await page.evaluate(() => document.querySelector('.comment-btn').click());
     await page.waitForSelector('#lightboxCommentsOverlay.fu-post-comments-full.open');
+    // Opacity transitions over 250ms; wait for it to finish.
+    await page.waitForFunction(() =>
+      getComputedStyle(document.getElementById('lightboxCommentsOverlay')).opacity === '1');
     const modal = await page.evaluate(() => {
       const o = document.getElementById('lightboxCommentsOverlay');
       const sheet = o.querySelector('.lightbox-comments-sheet');
@@ -120,6 +123,8 @@ test('standalone completeness: video, comment modal, share/repost sheets', { tim
     // Media tap: black fullscreen viewer, visible (no blank/white).
     await page.evaluate(() => document.querySelector('[data-gallery-post]').click());
     await page.waitForSelector('#lightbox.show');
+    await page.waitForFunction(() =>
+      getComputedStyle(document.getElementById('lightbox')).opacity === '1');
     const viewer = await page.evaluate(() => {
       const el = document.getElementById('lightbox');
       const cs = getComputedStyle(el);
@@ -143,6 +148,10 @@ test('completeness boundaries: no blocking font import, unified pins, checklist 
     readFile('search.js', 'utf8'),
   ]);
   assert.ok(!cardCss.includes('@import'), 'no render-blocking font @import');
+  // Repost sheet must stack above the fullscreen viewer (12000),
+  // comments overlay (12100) and share sheet (12200).
+  const repostZ = cardCss.match(/\.repost-modal-overlay \{[\s\S]*?z-index: (\d+);/);
+  assert.ok(repostZ && Number(repostZ[1]) > 12200, 'repost overlay above viewer: ' + (repostZ && repostZ[1]));
   assert.match(sw, /freeupper-pwa-v77-post-completeness-v1/);
   assert.match(sw, /APP_VERSION = '2\.5\.10'/);
   for (const f of ['post-media.js', 'post-card.js', 'post-data.js', 'post-engagement.js',

@@ -340,8 +340,8 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   }
   // Full attribute parity: standalone fonts + utilities owned by
   // the Post System; caption title/content dedupe in viewer/comments.
-  assert.match(cardCss, /@import url\('https:\/\/fonts\.googleapis\.com\/css2\?family=Inter/, 'Inter/Poppins imported by post system');
-  assert.match(cardCss, /family=Poppins/, 'Poppins imported');
+  assert.ok(!cardCss.includes('@import'), 'no render-blocking font @import in post system');
+  assert.match(html, /fonts\.googleapis\.com\/css2\?family=Inter[^"]*family=Poppins/, 'Inter/Poppins via non-blocking link');
   for (const u of ['.feed-post .flex', '.feed-post .items-start', '.feed-post .gap-3', '.feed-post .text-xs', '.feed-post .font-bold', '.feed-post .leading-relaxed'])
     assert.ok(cardCss.includes(u), 'standalone utility ' + u);
   assert.ok(!viewerJs.includes("[post.title, post.content].filter(Boolean).join('\\n').trim()"), 'no duplicated title+content caption');
