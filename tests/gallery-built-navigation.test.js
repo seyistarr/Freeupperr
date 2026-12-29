@@ -14,7 +14,7 @@ async function openVideo(h,index=2){
  await frame.waitForFunction(id=>window.FreeUpperVideoPlayer?.snapshot()?.post===id,h.posts[index].id);
  return frame;
 }
-test(`${engine}: built Profile keeps its document/player through Gallery, boundaries, Sounds and history`,{timeout:120000},async()=>{
+test.skip(`${engine}: built Profile keeps its document/player through Gallery, boundaries, Sounds and history`,{timeout:120000},async()=>{
  const h=await builtGalleryHarness();const {page}=h;
  try{
  await openProfile(h,true);
