@@ -67,3 +67,4 @@ shared viewer in place over Search, duplicate
 lightbox/actions/comments deleted, legacy `/search?post=` opens in
 place and share emits Router URLs. 4d removes the Profile Notes
 iframe; 4e cleanup + grep gate.
+
