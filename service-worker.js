@@ -4,8 +4,8 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.2';
-const CACHE_NAME = 'freeupper-pwa-v69-profile-notes-viewer-v1';
+const APP_VERSION = '2.5.3';
+const CACHE_NAME = 'freeupper-pwa-v70-notes-scroll-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -22,7 +22,7 @@ const URLS_TO_CACHE = [
   './gallery-preview.js?v=gallery-v1',
   './inline-video.js',
   './gallery-session.js?v=gallery-v1',
-  './gallery.css?v=profile-notes-viewer-v1',
+  './gallery.css?v=notes-scroll-v1',
   './video-player.css?v=gallery-v1',
   './video-player.js?v=gallery-v1',
   './video-shell.js?v=gallery-v1',
