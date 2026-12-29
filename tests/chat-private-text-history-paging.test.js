@@ -29,7 +29,7 @@ function client(allRows) {
   return {sb,calls};
 }
 
-test.skip('complete encrypted history fetch pages older rows and includes the final short page',async()=>{
+test('complete encrypted history fetch pages older rows and includes the final short page',async()=>{
   const rows=Array.from({length:7},(_,i)=>row(i+1));
   const {sb,calls}=client(rows);
   const result=await fetchCompleteEncryptedPrivateTextHistory({sb,userId,conversationIds:[conversationId],pageSize:3});
@@ -39,7 +39,7 @@ test.skip('complete encrypted history fetch pages older rows and includes the fi
   assert.equal(calls.every(call=>call.filters.some(([key,value])=>key==='conversation_id'&&value===conversationId)),true);
 });
 
-test.skip('history backup skips legacy plaintext rows and keeps only encrypted rows',async()=>{
+test('history backup skips legacy plaintext rows and keeps only encrypted rows',async()=>{
   const legacy=row(20,{encryption_version:null,encrypted_payload:null,text:'legacy plaintext'});
   const media=row(23,{encryption_version:null,encrypted_payload:null,text:'caption',message_type:'image'});
   const {sb}=client([legacy,row(1),media,row(2)]);
@@ -49,7 +49,7 @@ test.skip('history backup skips legacy plaintext rows and keeps only encrypted r
   assert.deepEqual(result.map(x=>x.id),[row(1).id,row(2).id]);
 });
 
-test.skip('history backup still refuses corrupt encrypted rows and empty history',async()=>{
+test('history backup still refuses corrupt encrypted rows and empty history',async()=>{
   for(const invalid of [
     row(21,{text:'plaintext leaked alongside ciphertext'}),
     row(22,{encrypted_payload:null})
@@ -65,7 +65,7 @@ test.skip('history backup still refuses corrupt encrypted rows and empty history
   }),/No encrypted messages to back up yet/);
 });
 
-test.skip('history fetch rejects invalid conversation IDs before querying messages',async()=>{
+test('history fetch rejects invalid conversation IDs before querying messages',async()=>{
   const {sb,calls}=client([]);
   await assert.rejects(fetchCompleteEncryptedPrivateTextHistory({
     sb,userId,conversationIds:['not-a-uuid']

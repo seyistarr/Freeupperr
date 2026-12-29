@@ -20,7 +20,7 @@ async function makeServerChallenge() {
   }};
 }
 
-test.skip('proof is verifiable by the server challenge private key and bound to challenge fields', async () => {
+test('proof is verifiable by the server challenge private key and bound to challenge fields', async () => {
   const device = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const privateJwk = await crypto.subtle.exportKey('jwk', device.privateKey);
   const privateKey = await crypto.subtle.importKey('jwk', privateJwk,
@@ -52,7 +52,7 @@ test.skip('proof is verifiable by the server challenge private key and bound to 
   assert.notEqual(alteredResult.proof, result.proof);
 });
 
-test.skip('public-key fingerprint is stable and rejects private JWK material', async () => {
+test('public-key fingerprint is stable and rejects private JWK material', async () => {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
   assert.equal(await fingerprintDevicePublicKey(jwk), await fingerprintDevicePublicKey({ ...jwk, ext: false }));
@@ -60,7 +60,7 @@ test.skip('public-key fingerprint is stable and rejects private JWK material', a
   await assert.rejects(fingerprintDevicePublicKey({ ...jwk, d: 'private' }), /public P-256 JWK/);
 });
 
-test.skip('expired challenges are rejected before producing a proof', async () => {
+test('expired challenges are rejected before producing a proof', async () => {
   const device = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const privateJwk = await crypto.subtle.exportKey('jwk', device.privateKey);
   const privateKey = await crypto.subtle.importKey('jwk', privateJwk,

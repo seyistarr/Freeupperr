@@ -17,7 +17,7 @@ const context = {
   keyVersion: 1
 };
 
-test.skip('recovery kit contains 256 bits of random secret and parses losslessly', () => {
+test('recovery kit contains 256 bits of random secret and parses losslessly', () => {
   const generated = generateE2EERecoveryKit();
   assert.match(generated.kit, /^FUER1-[A-Za-z0-9_-]+$/);
   assert.equal(generated.secret.byteLength, 32);
@@ -25,7 +25,7 @@ test.skip('recovery kit contains 256 bits of random secret and parses losslessly
   assert.throws(() => parseE2EERecoveryKit('not-a-recovery-kit'));
 });
 
-test.skip('key bundle is encrypted client-side and round-trips only with correct context and kit', async () => {
+test('key bundle is encrypted client-side and round-trips only with correct context and kit', async () => {
   const { kit, secret } = generateE2EERecoveryKit();
   const bundle = encodeE2EERecoveryBundle({
     schema: 1,
@@ -41,7 +41,7 @@ test.skip('key bundle is encrypted client-side and round-trips only with correct
   assert.deepEqual(decodeE2EERecoveryBundle(restored), decodeE2EERecoveryBundle(bundle));
 });
 
-test.skip('wrong recovery kit, tampering, and account or version substitution fail closed', async () => {
+test('wrong recovery kit, tampering, and account or version substitution fail closed', async () => {
   const { secret } = generateE2EERecoveryKit();
   const wrong = generateE2EERecoveryKit().secret;
   const bundle = encodeE2EERecoveryBundle({ schema: 1, test: 'opaque' });
@@ -57,7 +57,7 @@ test.skip('wrong recovery kit, tampering, and account or version substitution fa
   }));
 });
 
-test.skip('invalid context and oversized bundles are rejected before encryption', async () => {
+test('invalid context and oversized bundles are rejected before encryption', async () => {
   const { secret } = generateE2EERecoveryKit();
   await assert.rejects(encryptE2EERecoveryBundle({
     secret, bundle: new Uint8Array([1]),
@@ -69,7 +69,7 @@ test.skip('invalid context and oversized bundles are rejected before encryption'
 });
 
 
-test.skip('identity private keys restore as non-extractable keys with scoped usages', async () => {
+test('identity private keys restore as non-extractable keys with scoped usages', async () => {
   for (const purpose of ['device-agreement', 'device-signing']) {
     const generated = await generateRecoverableIdentityKeyPair(purpose);
     assert.equal(generated.privateKey.extractable, false);
@@ -84,7 +84,7 @@ test.skip('identity private keys restore as non-extractable keys with scoped usa
   }));
 });
 
-test.skip('conversation keys restore as non-extractable AES-256-GCM keys', async () => {
+test('conversation keys restore as non-extractable AES-256-GCM keys', async () => {
   const generated = await generateRecoverableConversationKey();
   assert.equal(generated.key.extractable, false);
   assert.equal(generated.backupRecord.raw.length > 0, true);

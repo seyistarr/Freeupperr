@@ -107,7 +107,7 @@ function fixture() {
   return { ctx, tables, calls, events, node };
 }
 
-test.skip('chat list reload keeps UUID relationships and both default/custom names; hidden chats stay hidden', async () => {
+test('chat list reload keeps UUID relationships and both default/custom names; hidden chats stay hidden', async () => {
   const f = fixture();
   await f.ctx.loadConversations();
   assert.equal(f.ctx.conversations.length, 2);
@@ -118,7 +118,7 @@ test.skip('chat list reload keeps UUID relationships and both default/custom nam
   assert.ok(f.calls.every(c => c.mode === 'select'));
 });
 
-test.skip('individual conversation restoration uses the same UUID and current profile display name', async () => {
+test('individual conversation restoration uses the same UUID and current profile display name', async () => {
   const f = fixture();
   await f.ctx.loadConversations();
   await f.ctx.selectConversation('default-dm');
@@ -132,7 +132,7 @@ test.skip('individual conversation restoration uses the same UUID and current pr
   assert.ok(f.calls.every(c => c.mode === 'select'));
 });
 
-test.skip('New Message reopens an existing conversation without another conversation/profile insert', async () => {
+test('New Message reopens an existing conversation without another conversation/profile insert', async () => {
   const f = fixture();
   await f.ctx.loadConversations();
   await f.ctx.startConversationWith('b');
@@ -142,7 +142,7 @@ test.skip('New Message reopens an existing conversation without another conversa
   assert.ok(f.calls.every(c => c.mode === 'select'));
 });
 
-test.skip('starting a new DM creates only UUID-based conversation data and leaves profile names intact', async () => {
+test('starting a new DM creates only UUID-based conversation data and leaves profile names intact', async () => {
   const f = fixture();
   await f.ctx.loadConversations();
   const names = JSON.stringify(f.tables.profiles);
@@ -156,7 +156,7 @@ test.skip('starting a new DM creates only UUID-based conversation data and leave
   assert.ok(!f.calls.some(c => c.table === 'profiles' && c.mode !== 'select'));
 });
 
-test.skip('deleting the selected chat hides it for this owner and preserves the conversation row and identities', async () => {
+test('deleting the selected chat hides it for this owner and preserves the conversation row and identities', async () => {
   const f = fixture();
   await f.ctx.loadConversations();
   f.ctx.selectedConversationId = 'custom-dm';
@@ -171,7 +171,7 @@ test.skip('deleting the selected chat hides it for this owner and preserves the 
   assert.ok(f.calls.filter(c => c.mode !== 'select').every(c => c.table === 'conversations' && c.mode === 'update'));
 });
 
-test.skip('chat search result rows render current names/handles and navigate by UUID', () => {
+test('chat search result rows render current names/handles and navigate by UUID', () => {
   const f = fixture();
   const initial = f.ctx.userRowHtml(f.tables.profiles[0], true);
   const custom = f.ctx.userRowHtml(f.tables.profiles[1], false);

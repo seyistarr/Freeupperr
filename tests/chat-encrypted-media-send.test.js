@@ -5,7 +5,7 @@ import { encryptPrivateFile } from '../chat-private-file-crypto.js';
 
 const chat = await readFile(new URL('../chat.js', import.meta.url), 'utf8');
 
-test.skip('encrypted upload sends only ciphertext bytes under a generic raw name', async () => {
+test('encrypted upload sends only ciphertext bytes under a generic raw name', async () => {
   const secret = 'PLAINTEXT-MEDIA-MARKER-' + 'x'.repeat(5000);
   const blob = new Blob([secret], { type: 'image/jpeg' });
   const { ciphertext, descriptor } = await encryptPrivateFile(blob, {
@@ -21,7 +21,7 @@ test.skip('encrypted upload sends only ciphertext bytes under a generic raw name
   assert.match(chat, /uploadToCloudinary\(generic, 'raw', onProgress, signal\)/);
 });
 
-test.skip('every private media sender encrypts before any plaintext upload', () => {
+test('every private media sender encrypts before any plaintext upload', () => {
   for (const marker of [
     'uploadEncryptedFile(item.file, item.kind',
     'uploadEncryptedFile(i.file, \'image\')',

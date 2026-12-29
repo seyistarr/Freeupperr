@@ -8,7 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {chromium} from '@playwright/test';
 
 // Real page CSS/markup, isolated from authentication and backend availability.
-test.skip('shared navigation clearance, video hit areas, keyboard and native history', {timeout:120000}, async t => {
+test('shared navigation clearance, video hit areas, keyboard and native history', {timeout:120000}, async t => {
  let baseline=false;
  const server=createServer(async(req,res)=>{
   const requestedPath=new URL(req.url,'http://local').pathname;

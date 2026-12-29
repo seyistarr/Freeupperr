@@ -6,7 +6,7 @@ import { generateDeviceKeyPair, encryptViewOnceMedia, decryptViewOnceMedia } fro
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 const assetId = '7a4c7e92-7b2a-4d81-9e12-5e7d8a9b0c1d';
 
-test.skip('device private key is non-extractable and public JWK contains no private scalar', async () => {
+test('device private key is non-extractable and public JWK contains no private scalar', async () => {
   const pair = await generateDeviceKeyPair();
   assert.equal(pair.privateKey.type, 'private');
   assert.equal(pair.privateKey.extractable, false);
@@ -19,7 +19,7 @@ test.skip('device private key is non-extractable and public JWK contains no priv
   );
 });
 
-test.skip('view-once image/video bytes are encrypted and only a recipient device can decrypt', async () => {
+test('view-once image/video bytes are encrypted and only a recipient device can decrypt', async () => {
   const recipient = await generateDeviceKeyPair();
   const source = new Blob([new Uint8Array(180000).map((_, i) => i % 251)], { type: 'image/png' });
   const encrypted = await encryptViewOnceMedia(source, {
@@ -36,7 +36,7 @@ test.skip('view-once image/video bytes are encrypted and only a recipient device
   assert.deepEqual(new Uint8Array(await restored.arrayBuffer()), new Uint8Array(await source.arrayBuffer()));
 });
 
-test.skip('video payload decrypts across independently authenticated chunks', async () => {
+test('video payload decrypts across independently authenticated chunks', async () => {
   const recipient = await generateDeviceKeyPair();
   const source = new Blob([new Uint8Array(150000).map((_, i) => (i * 7) % 256)], { type: 'video/mp4' });
   const encrypted = await encryptViewOnceMedia(source, {
@@ -51,7 +51,7 @@ test.skip('video payload decrypts across independently authenticated chunks', as
   assert.deepEqual(new Uint8Array(await restored.arrayBuffer()), new Uint8Array(await source.arrayBuffer()));
 });
 
-test.skip('wrong device, altered asset binding and ciphertext tampering fail closed', async () => {
+test('wrong device, altered asset binding and ciphertext tampering fail closed', async () => {
   const recipient = await generateDeviceKeyPair();
   const source = new Blob(['private photo payload'], { type: 'image/jpeg' });
   const encrypted = await encryptViewOnceMedia(source, {
@@ -71,7 +71,7 @@ test.skip('wrong device, altered asset binding and ciphertext tampering fail clo
   }));
 });
 
-test.skip('sender cannot use a recipient envelope with an unrelated private key', async () => {
+test('sender cannot use a recipient envelope with an unrelated private key', async () => {
   const recipient = await generateDeviceKeyPair();
   const unrelated = await generateDeviceKeyPair();
   const encrypted = await encryptViewOnceMedia(new Blob(['payload'], { type: 'image/webp' }), {

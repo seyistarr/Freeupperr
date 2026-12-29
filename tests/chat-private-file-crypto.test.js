@@ -23,7 +23,7 @@ async function roundtrip(source, options = {}) {
   return { encrypted, restored };
 }
 
-test.skip('multi-chunk file roundtrips with the FUPF1 framing and descriptor shape', async () => {
+test('multi-chunk file roundtrips with the FUPF1 framing and descriptor shape', async () => {
   const source = new Blob([pattern(40000)], { type: 'video/mp4' });
   const { encrypted, restored } = await roundtrip(source, { chunkSize: PRIVATE_FILE_MIN_CHUNK_SIZE });
 
@@ -52,7 +52,7 @@ test.skip('multi-chunk file roundtrips with the FUPF1 framing and descriptor sha
   assert.notEqual(again.descriptor.noncePrefix, descriptor.noncePrefix);
 });
 
-test.skip('default chunk size is 1 MiB and exact chunk-boundary sizes roundtrip', async () => {
+test('default chunk size is 1 MiB and exact chunk-boundary sizes roundtrip', async () => {
   const small = await roundtrip(new Blob([pattern(1234)], { type: 'application/pdf' }));
   assert.equal(small.encrypted.descriptor.chunkSize, PRIVATE_FILE_DEFAULT_CHUNK_SIZE);
   assert.equal(small.restored.type, 'application/pdf');
@@ -62,7 +62,7 @@ test.skip('default chunk size is 1 MiB and exact chunk-boundary sizes roundtrip'
   assert.equal(encrypted.ciphertext.size, 5 + 2 * (4 + 16) + exact.size);
 });
 
-test.skip('broad mime allowlist roundtrips; unknown type falls back to octet-stream', async () => {
+test('broad mime allowlist roundtrips; unknown type falls back to octet-stream', async () => {
   const allowed = [
     'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif',
     'image/svg+xml', // allowed; callers must not inline it into the DOM
@@ -88,7 +88,7 @@ test.skip('broad mime allowlist roundtrips; unknown type falls back to octet-str
   assert.equal(parameterized.encrypted.descriptor.mime, 'text/plain');
 });
 
-test.skip('script-bearing types are rejected on encrypt and in descriptors', async () => {
+test('script-bearing types are rejected on encrypt and in descriptors', async () => {
   for (const mime of ['text/html', 'application/xhtml+xml', 'text/javascript',
                       'application/javascript', 'image/svg+xml; charset=utf-8 ']) {
     // The last one canonicalizes to image/svg+xml, so only assert the rest here.
@@ -104,7 +104,7 @@ test.skip('script-bearing types are rejected on encrypt and in descriptors', asy
   }
 });
 
-test.skip('tampering, chunk reordering and descriptor alteration fail closed', async () => {
+test('tampering, chunk reordering and descriptor alteration fail closed', async () => {
   const source = new Blob([pattern(40000)], { type: 'image/jpeg' });
   const { ciphertext, descriptor } = await encryptPrivateFile(
     source, { assetId, chunkSize: PRIVATE_FILE_MIN_CHUNK_SIZE });
@@ -137,7 +137,7 @@ test.skip('tampering, chunk reordering and descriptor alteration fail closed', a
   await assert.rejects(decryptPrivateFile(ciphertext, { ...descriptor, chunkSize: 32768 }));
 });
 
-test.skip('wrong key or nonce prefix fails; truncation and extra bytes are rejected', async () => {
+test('wrong key or nonce prefix fails; truncation and extra bytes are rejected', async () => {
   const { ciphertext, descriptor } = await encryptPrivateFile(
     new Blob([pattern(5000)], { type: 'application/pdf' }), { assetId });
   const bytes = new Uint8Array(await ciphertext.arrayBuffer());
@@ -153,7 +153,7 @@ test.skip('wrong key or nonce prefix fails; truncation and extra bytes are rejec
   await assert.rejects(decryptPrivateFile('not-a-blob', descriptor));
 });
 
-test.skip('descriptor validation is strict', async () => {
+test('descriptor validation is strict', async () => {
   const { descriptor } = await encryptPrivateFile(
     new Blob([pattern(8)], { type: 'image/png' }), { assetId });
   assert.equal(validatePrivateFileDescriptor(descriptor), true);
@@ -185,7 +185,7 @@ test.skip('descriptor validation is strict', async () => {
   }
 });
 
-test.skip('encrypt rejects empty blobs, bad asset IDs and out-of-bounds chunk sizes', async () => {
+test('encrypt rejects empty blobs, bad asset IDs and out-of-bounds chunk sizes', async () => {
   await assert.rejects(encryptPrivateFile(new Blob([], { type: 'image/png' }), { assetId }));
   await assert.rejects(encryptPrivateFile('not-a-blob', { assetId }));
   await assert.rejects(encryptPrivateFile(new Blob([pattern(8)], { type: 'image/png' }), {}));

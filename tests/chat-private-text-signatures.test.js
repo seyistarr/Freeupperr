@@ -27,7 +27,7 @@ async function device(accountId, deviceId) {
     public_key_jwk: publicKeyJwk, fingerprint };
 }
 
-test.skip('ECDSA signature authenticates the complete encrypted payload and message context', async () => {
+test('ECDSA signature authenticates the complete encrypted payload and message context', async () => {
   const devices = [await device(A, 'device_sender_0001'), await device(B, 'device_receiver_001')];
   const payload = await encryptPrivateText('signed private text', context, devices);
   const identity = await generatePrivateTextSigningKeyPair();
@@ -42,7 +42,7 @@ test.skip('ECDSA signature authenticates the complete encrypted payload and mess
   assert.equal(await verifyPrivateTextPayload(changedEnvelope, context, signature, identity.publicKeyJwk), false);
 });
 
-test.skip('single-envelope (sender-only) payload signs and verifies', async () => {
+test('single-envelope (sender-only) payload signs and verifies', async () => {
   const devices = [await device(A, 'device_sender_only_1')];
   const payload = await encryptPrivateText('sender only', context, devices);
   assert.equal(payload.keyEnvelopes.length, 1);
@@ -63,7 +63,7 @@ function jsonbRoundTrip(value) {
   return value;
 }
 
-test.skip('signature verifies after a jsonb storage round-trip reorders JWK keys', async () => {
+test('signature verifies after a jsonb storage round-trip reorders JWK keys', async () => {
   const devices = [await device(A, 'device_sender_0001'), await device(B, 'device_receiver_001')];
   const payload = await encryptPrivateText('stored then read back', context, devices);
   const identity = await generatePrivateTextSigningKeyPair();
@@ -79,7 +79,7 @@ test.skip('signature verifies after a jsonb storage round-trip reorders JWK keys
   assert.equal(await verifyPrivateTextPayload(tampered, context, signature, identity.publicKeyJwk), false);
 });
 
-test.skip('legacy signatures over the raw exported JWK still verify after storage', async () => {
+test('legacy signatures over the raw exported JWK still verify after storage', async () => {
   const devices = [await device(A, 'device_sender_0001')];
   const payload = await encryptPrivateText('signed before canonicalization', context, devices);
   const identity = await generatePrivateTextSigningKeyPair();
@@ -101,7 +101,7 @@ test.skip('legacy signatures over the raw exported JWK still verify after storag
   assert.equal(await verifyPrivateTextPayload(stored, context, signature, identity.publicKeyJwk), true);
 });
 
-test.skip('legacy signatures verify whatever member order the sender browser exported', async () => {
+test('legacy signatures verify whatever member order the sender browser exported', async () => {
   const devices = [await device(A, 'device_sender_0001'), await device(B, 'device_receiver_001')];
   const payload = await encryptPrivateText('signed from an unknown browser order', context, devices);
   const identity = await generatePrivateTextSigningKeyPair();
@@ -130,7 +130,7 @@ test.skip('legacy signatures verify whatever member order the sender browser exp
   assert.equal(await verifyPrivateTextPayload(tampered, context, signature, identity.publicKeyJwk), false);
 });
 
-test.skip('signature verification rejects malformed keys and payloads', async () => {
+test('signature verification rejects malformed keys and payloads', async () => {
   const identity = await generatePrivateTextSigningKeyPair();
   await assert.rejects(() => signPrivateTextPayload({}, context, identity.privateKey));
   assert.equal(await verifyPrivateTextPayload({}, context,

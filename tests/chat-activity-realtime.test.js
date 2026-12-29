@@ -9,7 +9,7 @@ import {uid,migration} from './helpers/chat-activity-fixture.js';
 const enabled=process.env.FREEUPPER_LOCAL_ACTIVITY_REALTIME==='1';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function sql(text){const r=spawnSync('docker',['exec','-i','fu-security-db','psql','-U','postgres','-v','ON_ERROR_STOP=1'],{input:text,encoding:'utf8'});if(r.status!==0)throw new Error(r.stderr);return r.stdout;}
-test.skip('real local Supabase Realtime rejects obsolete private channels and rechecks membership on continuing sockets',{skip:!enabled,timeout:60000},async t=>{
+test('real local Supabase Realtime rejects obsolete private channels and rechecks membership on continuing sockets',{skip:!enabled,timeout:60000},async t=>{
  const settings=Object.fromEntries(readFileSync('/tmp/fu-security.env','utf8').trim().split('\n').map(x=>{const i=x.indexOf('=');return [x.slice(0,i),x.slice(i+1)];}));
  const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
  const jwt=user=>{const data=enc({alg:'HS256',typ:'JWT'})+'.'+enc({sub:user,role:'authenticated',iss:'freeupper-isolated-test',iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+600});return data+'.'+createHmac('sha256',settings.API_JWT_SECRET).update(data).digest('base64url');};

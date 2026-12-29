@@ -28,7 +28,7 @@ async function device(accountId, deviceId, keyVersion = 1) {
     key_version: keyVersion, public_key_jwk: publicKeyJwk, fingerprint, privateKey: pair.privateKey };
 }
 
-test.skip('original sender re-issues a content-key envelope to a newly trusted participant device', async () => {
+test('original sender re-issues a content-key envelope to a newly trusted participant device', async () => {
   const sender = await device(A, id('sender_1001'));
   const recipient = await device(B, id('recipient_1001'));
   const replacement = await device(B, id('recipient_1002'));
@@ -56,7 +56,7 @@ test.skip('original sender re-issues a content-key envelope to a newly trusted p
   assert.equal(await verifyPrivateTextPayload(payload, context, signature, signing.publicKeyJwk), true);
 });
 
-test.skip('recovery rejects a non-participant target, a non-sender source and duplicate envelope', async () => {
+test('recovery rejects a non-participant target, a non-sender source and duplicate envelope', async () => {
   const sender = await device(A, id('sender_1002'));
   const recipient = await device(B, id('recipient_1003'));
   const outsider = await device('55555555-5555-4555-8555-555555555555', id('outsider_1001'));
@@ -72,7 +72,7 @@ test.skip('recovery rejects a non-participant target, a non-sender source and du
 });
 
 
-test.skip('any trusted recipient device can export an encrypted history key and restore history without sender device', async () => {
+test('any trusted recipient device can export an encrypted history key and restore history without sender device', async () => {
   const sender = await device(A, id('history_sender_2001'));
   const recipient = await device(B, id('history_recipient_2001'));
   const payload = await encryptPrivateText('history survives sender device loss', context, [sender, recipient]);
@@ -100,7 +100,7 @@ test.skip('any trusted recipient device can export an encrypted history key and 
   assert.equal(await verifyPrivateTextPayload(payload, context, signature, signing.publicKeyJwk), true);
 });
 
-test.skip('sender-only message re-issues to the peer device when it appears', async () => {
+test('sender-only message re-issues to the peer device when it appears', async () => {
   const sender = await device(A, id('sender_1003'));
   const peer = await device(B, id('recipient_1004'));
   const payload = await encryptPrivateText('sent before peer opened the app', context, [sender]);

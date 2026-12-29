@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { invoke } from '../cloudflare/adapter.js';
 
-test.skip('adapter preserves redirects and suppresses HEAD bodies', async () => {
+test('adapter preserves redirects and suppresses HEAD bodies', async () => {
   const request = new Request('https://example.test/u/FU_TEST', { method: 'HEAD' });
   const response = await invoke((req, res) => {
     assert.equal(req.method, 'GET');
@@ -15,7 +15,7 @@ test.skip('adapter preserves redirects and suppresses HEAD bodies', async () => 
   assert.match(response.headers.get('Cache-Control'), /no-store/);
 });
 
-test.skip('crawler metadata cannot enter a shared cache', async () => {
+test('crawler metadata cannot enter a shared cache', async () => {
   const response = await invoke((req, res) => {
     res.setHeader('Cache-Control', 'public, s-maxage=60');
     res.setHeader('X-Robots-Tag', 'noindex, follow');
@@ -27,7 +27,7 @@ test.skip('crawler metadata cannot enter a shared cache', async () => {
 });
 
 const origin = process.env.FREEUPPER_TEST_ORIGIN;
-test.skip('Workers runtime static assets, routes and privacy boundaries', { skip: !origin }, async () => {
+test('Workers runtime static assets, routes and privacy boundaries', { skip: !origin }, async () => {
   for (const path of ['/', '/js/freeupper-time.js', '/profile.html', '/video.html', '/chat.html', '/create.html', '/studio.html', '/privacy-verification.html', '/privacy-verification.js', '/recently-deleted.html', '/recently-deleted.js', '/ui-sounds.js?v=3', '/manifest.webmanifest', '/service-worker.js', '/firebase-messaging-sw.js']) {
     const response = await fetch(origin + path);
     assert.equal(response.status, 200, path);

@@ -8,7 +8,7 @@ const routes = globalThis.FreeUpperRoutes;
 const routeSource = await readFile('js/freeupper-routes.js', 'utf8');
 const workerSource = await readFile('service-worker.js', 'utf8');
 
-test.skip('route identities accept clean and legacy documents without matching reserved paths', () => {
+test('route identities accept clean and legacy documents without matching reserved paths', () => {
   assert.equal(routes.key('/'), 'home');
   for (const [key, page] of Object.entries(routes.pages)) {
     assert.equal(routes.key(page.path), key);
@@ -25,7 +25,7 @@ test.skip('route identities accept clean and legacy documents without matching r
   assert.equal(routes.href('https://outside.test/index.html?post=x'), 'https://outside.test/index.html?post=x');
 });
 
-test.skip('central router retains page event identities and same-document clean navigation', async () => {
+test('central router retains page event identities and same-document clean navigation', async () => {
   const events = [], historyEntries = [];
   const url = new URL('https://freeupper.com/videos');
   const location = { get href() { return url.href; }, set href(value) { url.href = new URL(value, url).href; } };
@@ -87,7 +87,7 @@ function offlineWorker() {
   };
 }
 
-test.skip('offline clean/legacy navigation selects only the matching static shell', async () => {
+test('offline clean/legacy navigation selects only the matching static shell', async () => {
   const worker = offlineWorker();
   for (const page of Object.values(routes.pages)) {
     for (const path of [page.path, page.document]) {
@@ -101,7 +101,7 @@ test.skip('offline clean/legacy navigation selects only the matching static shel
   assert.equal(unknown.type, 'error');
 });
 
-test.skip('service worker excludes private APIs, public previews and unknown content from caching', async () => {
+test('service worker excludes private APIs, public previews and unknown content from caching', async () => {
   const worker = offlineWorker();
   for (const path of ['/api/post-media?asset_id=x', '/api/profile-preview', '/@someone', '/u/FU_TEST', '/p/abcdef', '/v/abcdef', '/sitemap-posts.xml', '/user-photo.jpg']) {
     assert.equal(await worker.request(path, 'cors'), undefined, path);
@@ -118,7 +118,7 @@ test.skip('service worker excludes private APIs, public previews and unknown con
   assert.doesNotMatch(workerSource.slice(workerSource.indexOf("'install'"), workerSource.indexOf("'activate'")), /skipWaiting/);
 });
 
-test.skip('manifest retains app identity and uses clean start and shortcut URLs', async () => {
+test('manifest retains app identity and uses clean start and shortcut URLs', async () => {
   const manifest = JSON.parse(await readFile('manifest.webmanifest', 'utf8'));
   assert.equal(manifest.id, '/');
   assert.equal(manifest.scope, '/');
@@ -126,7 +126,7 @@ test.skip('manifest retains app identity and uses clean start and shortcut URLs'
   assert.deepEqual(manifest.shortcuts.map(item => item.url), ['/create', '/profile', '/messages']);
 });
 
-test.skip('PWA setup updates an existing Firebase registration without replacing its scope', async () => {
+test('PWA setup updates an existing Firebase registration without replacing its scope', async () => {
   const source = await readFile('global.js', 'utf8');
   const setup = source.slice(source.indexOf('// Register once'), source.indexOf('// ============================================================'));
   for (const existing of [true, false]) {
@@ -152,7 +152,7 @@ test.skip('PWA setup updates an existing Firebase registration without replacing
   assert.match(await readFile('firebase-messaging-sw.js', 'utf8'), /importScripts\('\/service-worker\.js'\)/);
 });
 
-test.skip('Firebase root worker retains offline handlers and clean notification destinations', async () => {
+test('Firebase root worker retains offline handlers and clean notification destinations', async () => {
   const listeners = {}, opened = [], imports = [];
   let background;
   const context = { URL, console, location: new URL('https://freeupper.com/firebase-messaging-sw.js'),
@@ -191,7 +191,7 @@ test.skip('Firebase root worker retains offline handlers and clean notification 
   }
 });
 
-test.skip('push destinations never send users to the legacy Vercel origin', async () => {
+test('push destinations never send users to the legacy Vercel origin', async () => {
   const listeners = {}, opened = [];
   const context = { URL, console, location: new URL('https://freeupper.vercel.app/firebase-messaging-sw.js'),
     addEventListener: (name, listener) => { listeners[name] = listener; },
@@ -229,7 +229,7 @@ test.skip('push destinations never send users to the legacy Vercel origin', asyn
   assert.match(pushFunction, /https:\/\/freeupper\.com\/profile\?uid=/);
 });
 
-test.skip('local Worker serves every clean/legacy route without redirects or URL changes', { skip: !process.env.FREEUPPER_TEST_ORIGIN }, async () => {
+test('local Worker serves every clean/legacy route without redirects or URL changes', { skip: !process.env.FREEUPPER_TEST_ORIGIN }, async () => {
   const origin = process.env.FREEUPPER_TEST_ORIGIN;
   for (const page of Object.values(routes.pages)) {
     const query = '?q=a%2Bb&q=c&post=test&fuMounted=1';

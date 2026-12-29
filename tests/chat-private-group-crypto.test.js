@@ -33,7 +33,7 @@ const unwrapAs = (envelope, epoch, item) => unwrapGroupEpochKey(
     keyVersion: item.key_version, privateKey: item.privateKey
   });
 
-test.skip('epoch keys are fresh 32-byte keys and group text round-trips', async () => {
+test('epoch keys are fresh 32-byte keys and group text round-trips', async () => {
   const first = generateGroupEpochKey();
   const second = generateGroupEpochKey();
   assert.equal(first.length, 32);
@@ -53,7 +53,7 @@ test.skip('epoch keys are fresh 32-byte keys and group text round-trips', async 
   await assert.rejects(() => encryptGroupText('x', context, 1, new Uint8Array(16)), /32-byte/);
 });
 
-test.skip('epoch key wraps per trusted device; outsiders and wrong identities fail', async () => {
+test('epoch key wraps per trusted device; outsiders and wrong identities fail', async () => {
   const memberB = await device(B, deviceId('wrap_member_b01'));
   const outsider = await device(OUTSIDER, deviceId('wrap_outsider01'));
   const rawKey = generateGroupEpochKey();
@@ -89,7 +89,7 @@ test.skip('epoch key wraps per trusted device; outsiders and wrong identities fa
     /fingerprint mismatch/);
 });
 
-test.skip('a new member given old epoch wraps reads the full history', async () => {
+test('a new member given old epoch wraps reads the full history', async () => {
   const epoch1 = generateGroupEpochKey();
   const epoch2 = generateGroupEpochKey();
   const history = await encryptGroupText('before C joined', context, 1, epoch1);
@@ -108,7 +108,7 @@ test.skip('a new member given old epoch wraps reads the full history', async () 
     await unwrapAs(wrapped2, 2, memberC)), 'after C joined');
 });
 
-test.skip('a removed member without the new epoch key cannot read new messages', async () => {
+test('a removed member without the new epoch key cannot read new messages', async () => {
   const epoch1 = generateGroupEpochKey();
   const epoch2 = generateGroupEpochKey();
   const removed = await device(B, deviceId('removed_memberb'));
@@ -122,7 +122,7 @@ test.skip('a removed member without the new epoch key cannot read new messages',
     { ...afterRemoval, epoch: 1 }, context, heldKey));
 });
 
-test.skip('tampered ciphertext, context or signature fails closed', async () => {
+test('tampered ciphertext, context or signature fails closed', async () => {
   const rawKey = generateGroupEpochKey();
   const payload = await encryptGroupText('signed group text', context, 3, rawKey);
   const signing = await generatePrivateTextSigningKeyPair();

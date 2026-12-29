@@ -44,7 +44,7 @@ const mediaContent = (overrides = {}) => ({
   items: [descriptor()], ...overrides
 });
 
-test.skip('valid fu:2 content of every kind passes validation unchanged', () => {
+test('valid fu:2 content of every kind passes validation unchanged', () => {
   const valid = [
     { fu: 2, kind: 'text', caption: 'hello', replyTo: null },
     { fu: 2, kind: 'text', caption: 'secret', replyTo: REPLY, viewOnce: true },
@@ -75,7 +75,7 @@ test.skip('valid fu:2 content of every kind passes validation unchanged', () => 
     assert.equal(validatePrivateContent(content), content, content.kind);
 });
 
-test.skip('exact keys per kind: extras, missing and misplaced fields are rejected', () => {
+test('exact keys per kind: extras, missing and misplaced fields are rejected', () => {
   const invalid = [
     null, [], 'text',
     { fu: 1, kind: 'text', caption: 'hi', replyTo: null },
@@ -107,7 +107,7 @@ test.skip('exact keys per kind: extras, missing and misplaced fields are rejecte
   validatePrivateContent({ fu: 2, kind: 'text', caption: 'x'.repeat(8000), replyTo: null });
 });
 
-test.skip('item descriptors are checked field by field', () => {
+test('item descriptors are checked field by field', () => {
   const badItems = [
     descriptor({ assetId: 'nope' }),
     descriptor({ url: 'http://cdn.example.com/x' }),
@@ -140,7 +140,7 @@ test.skip('item descriptors are checked field by field', () => {
       TypeError, JSON.stringify(item).slice(0, 80));
 });
 
-test.skip('item type must match the content kind', () => {
+test('item type must match the content kind', () => {
   assert.throws(() => validatePrivateContent(
     { fu: 2, kind: 'voice', caption: '', replyTo: null, items: [descriptor()] }), TypeError);
   assert.throws(() => validatePrivateContent(
@@ -150,7 +150,7 @@ test.skip('item type must match the content kind', () => {
     { fu: 2, kind: 'document', caption: '', replyTo: null, items: [descriptor()] }), TypeError);
 });
 
-test.skip('poll and poll-vote shapes are capped', () => {
+test('poll and poll-vote shapes are capped', () => {
   const poll = overrides => ({ fu: 2, kind: 'poll', caption: '', replyTo: null,
     poll: { question: 'Q?', options: ['a', 'b'], expiresAt: null, ...overrides } });
   validatePrivateContent(poll({ question: 'q'.repeat(300) }));
@@ -178,7 +178,7 @@ test.skip('poll and poll-vote shapes are capped', () => {
   ]) assert.throws(() => validatePrivateContent(content), TypeError);
 });
 
-test.skip('encryptPrivateChatContent validates before touching any session', async () => {
+test('encryptPrivateChatContent validates before touching any session', async () => {
   const identity = { sb: null, userId: ASSET, conversationId: ASSET2, messageId: REPLY };
   await assert.rejects(
     encryptPrivateChatContent({ ...identity, content: { fu: 2, kind: 'media' } }), TypeError);
@@ -198,7 +198,7 @@ function row(overrides = {}) {
   };
 }
 
-test.skip('fu:2 media decodes into a synthesized row, ignoring server content fields', () => {
+test('fu:2 media decodes into a synthesized row, ignoring server content fields', () => {
   const content = mediaContent({ replyTo: REPLY, viewOnce: true });
   const decoded = decodePrivateContentRow(row(), JSON.stringify(content));
   assert.equal(decoded.text, 'look');
@@ -224,7 +224,7 @@ test.skip('fu:2 media decodes into a synthesized row, ignoring server content fi
   assert.equal('view_once' in plain.metadata, false);
 });
 
-test.skip('fu:2 poll, poll vote, voice and view-once text synthesize their fields', () => {
+test('fu:2 poll, poll vote, voice and view-once text synthesize their fields', () => {
   const poll = decodePrivateContentRow(row({ message_type: 'poll' }), JSON.stringify({
     fu: 2, kind: 'poll', caption: '', replyTo: null,
     poll: { question: 'Lunch?', options: ['Yes', 'No'],
@@ -261,7 +261,7 @@ test.skip('fu:2 poll, poll vote, voice and view-once text synthesize their field
   assert.deepEqual(text.metadata, { view_once: true });
 });
 
-test.skip('kind/message_type mismatch and invalid fu:2 content throw for placeholdering', () => {
+test('kind/message_type mismatch and invalid fu:2 content throw for placeholdering', () => {
   // A media payload stored under a text row (or vice versa) never renders.
   assert.throws(() => decodePrivateContentRow(row({ message_type: 'text' }),
     JSON.stringify(mediaContent())), TypeError);
@@ -275,7 +275,7 @@ test.skip('kind/message_type mismatch and invalid fu:2 content throw for placeho
     mediaContent({ smuggled: 'plaintext' }))), TypeError);
 });
 
-test.skip('non-fu:2 plaintexts are left to the legacy decoder', () => {
+test('non-fu:2 plaintexts are left to the legacy decoder', () => {
   assert.equal(decodePrivateContentRow(row({ message_type: 'text' }), 'hello'), null);
   assert.equal(decodePrivateContentRow(row({ message_type: 'text' }),
     JSON.stringify({ fu: 1, text: 'hi', replyTo: null })), null);
@@ -308,12 +308,12 @@ function v2Payload(overrides = {}) {
   };
 }
 
-test.skip('exact payload keys: well-formed v1/v2 payloads pass, JWK extras allowed', () => {
+test('exact payload keys: well-formed v1/v2 payloads pass, JWK extras allowed', () => {
   assert.equal(assertExactPrivatePayloadKeys(v1Payload(), 1), true);
   assert.equal(assertExactPrivatePayloadKeys(v2Payload(), 2), true);
 });
 
-test.skip('exact payload keys: extra or missing fields anywhere are rejected', () => {
+test('exact payload keys: extra or missing fields anywhere are rejected', () => {
   const bad = [
     [v1Payload({ text: 'smuggled plaintext' }), 1],
     [v1Payload({ epoch: 1 }), 1],
@@ -339,7 +339,7 @@ test.skip('exact payload keys: extra or missing fields anywhere are rejected', (
   assert.throws(() => assertExactPrivatePayloadKeys(missing, 1), TypeError);
 });
 
-test.skip('bridge exposes typed content and file crypto passthrough', async () => {
+test('bridge exposes typed content and file crypto passthrough', async () => {
   const bridge = await readFile(
     new URL('../chat-private-text-bridge.js', import.meta.url), 'utf8');
   assert.match(bridge, /encryptContent: encryptPrivateChatContent/);

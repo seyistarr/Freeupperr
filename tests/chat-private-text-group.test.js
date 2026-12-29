@@ -31,7 +31,7 @@ async function device(accountId, id, wrapEpochs = []) {
 const conflict = epoch => Object.assign(new Error('epoch already exists'),
   { status: 409, epoch });
 
-test.skip('send creates the first epoch, and rotates when membership changed', async () => {
+test('send creates the first epoch, and rotates when membership changed', async () => {
   const created = [];
   const deps = {
     createEpoch: async state => {
@@ -48,7 +48,7 @@ test.skip('send creates the first epoch, and rotates when membership changed', a
   assert.equal(created.length, 2);
 });
 
-test.skip('send reuses the current epoch when this device holds its wrap', async () => {
+test('send reuses the current epoch when this device holds its wrap', async () => {
   const rawKey = generateGroupEpochKey();
   const result = await ensureCurrentGroupEpochKey({
     state: { epoch: 2, epochs: [1, 2], needsRotation: false },
@@ -60,7 +60,7 @@ test.skip('send reuses the current epoch when this device holds its wrap', async
   assert.equal(result.rawKey, rawKey);
 });
 
-test.skip('losing the epoch-create race adopts the winner epoch', async () => {
+test('losing the epoch-create race adopts the winner epoch', async () => {
   const winnerKey = generateGroupEpochKey();
   let refetches = 0;
   const result = await ensureCurrentGroupEpochKey({
@@ -78,7 +78,7 @@ test.skip('losing the epoch-create race adopts the winner epoch', async () => {
   assert.equal(refetches, 1);
 });
 
-test.skip('no wrap for the current epoch is a waiting state, never a rival epoch', async () => {
+test('no wrap for the current epoch is a waiting state, never a rival epoch', async () => {
   // Existing epoch, this device was never distributed a wrap.
   await assert.rejects(() => ensureCurrentGroupEpochKey({
     state: { epoch: 2, epochs: [1, 2], needsRotation: false },
@@ -99,7 +99,7 @@ test.skip('no wrap for the current epoch is a waiting state, never a rival epoch
   assert.equal(groupKeyWaitingError().code, 'group_key_waiting');
 });
 
-test.skip('distribution wraps every missing epoch, old ones included, page by page', async () => {
+test('distribution wraps every missing epoch, old ones included, page by page', async () => {
   const epoch1 = generateGroupEpochKey();
   const epoch2 = generateGroupEpochKey();
   const sender = await device(A, deviceId('dist_sender_001'), [1, 2]);
@@ -146,7 +146,7 @@ test.skip('distribution wraps every missing epoch, old ones included, page by pa
   assert.equal(await decryptGroupText(history, context, unwrapped), 'before C joined');
 });
 
-test.skip('distribution is bounded per call and skips devices already wrapped', async () => {
+test('distribution is bounded per call and skips devices already wrapped', async () => {
   let fetches = 0;
   const distributed = await distributeGroupEpochKeys({
     epochKeys: new Map([[1, generateGroupEpochKey()]]),
@@ -166,11 +166,11 @@ test.skip('distribution is bounded per call and skips devices already wrapped', 
   assert.deepEqual(groupStateEpochs(null), []);
 });
 
-test.skip('the old group rewrap name remains as the distribution alias', () => {
+test('the old group rewrap name remains as the distribution alias', () => {
   assert.equal(rewrapMissingGroupEnvelopes, distributeGroupKeys);
 });
 
-test.skip('chat predicate covers 1:1 and group shapes, never notes or self-chats', async () => {
+test('chat predicate covers 1:1 and group shapes, never notes or self-chats', async () => {
   const source = await readFile(new URL('../chat.js', import.meta.url), 'utf8');
   const match = source.match(/function isPrivateTextConversation\(conversationId\) \{[\s\S]*?\n    \}/);
   assert.ok(match, 'isPrivateTextConversation must stay extractable for harnesses');
@@ -193,7 +193,7 @@ test.skip('chat predicate covers 1:1 and group shapes, never notes or self-chats
   assert.equal(predicate('missing'), false);
 });
 
-test.skip('chat treats version 2 rows as encrypted everywhere version 1 is', async () => {
+test('chat treats version 2 rows as encrypted everywhere version 1 is', async () => {
   const source = await readFile(new URL('../chat.js', import.meta.url), 'utf8');
   // The only remaining bare v1 check is the envelope waiting label, which
   // is v1-only by construction.
