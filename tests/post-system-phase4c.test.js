@@ -166,7 +166,7 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
     assert.equal(parity.engagements, true, 'shared engagements element present');
     assert.equal(parity.dupOccurrences, 1, 'title==content renders once, not duplicated');
     assert.equal(parity.videoPreload, 'none', 'inline video does not preload while scrolling');
-    assert.equal(parity.contentVisibility, 'auto', 'offscreen cards skip layout/paint');
+    assert.equal(parity.contentVisibility, 'visible', 'no content-visibility trapping Search scroll');
     await page.waitForFunction(() => window.FreeUpperPostSystem && window.Search);
     const urlBefore = page.url();
 
@@ -293,10 +293,11 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
 });
 
 test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profile untouched, pins', async () => {
-  const [html, js, sw, settings, profile] = await Promise.all([
+  const [html, js, sw, settings, profile, cardCss, viewerJs, viewerCss, runtimeJs] = await Promise.all([
     readFile('search.html', 'utf8'), readFile('search.js', 'utf8'),
     readFile('service-worker.js', 'utf8'), readFile('settings.html', 'utf8'),
-    readFile('profile.html', 'utf8')
+    readFile('profile.html', 'utf8'), readFile('post-card.css', 'utf8'),
+    readFile('post-viewer.js', 'utf8'), readFile('post-viewer.css', 'utf8'), readFile('post-runtime.js', 'utf8')
   ]);
   for (const file of ['post-media.js', 'post-data.js',
     'post-engagement.js', 'post-viewer.js']) {
@@ -308,11 +309,13 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(js, /data-search-card/, 'trending posts mount full cards');
   assert.match(js, /createCard\(post, \{ mode: 'full' \}\)/, 'same full card as Home');
   assert.ok(!js.includes('class="tpost"'), 'compact trending row deleted');
-  assert.match(html, /\.search-post-card\{content-visibility:auto/);
+  assert.ok(!html.includes('.search-post-card{content-visibility'), 'no content-visibility on trending cards (scroll-stuck)');
+  assert.ok(!html.includes('.discovery-block{content-visibility'), 'no content-visibility on discovery blocks');
+  assert.match(html, /touch-action:pan-y/, 'scroller touch-action');
   assert.match(js, /vid\.preload = 'none'/, 'inline video preload off while scrolling');
   assert.match(js, /\{ passive: true \}\)/, 'passive scroll listener');
-  assert.match(html, /post-card\.css\?v=notifications-parity-v1/);
-  assert.match(html, /post-viewer\.css\?v=notifications-parity-v1/);
+  assert.match(html, /post-card\.css\?v=search-attributes-v1/);
+  assert.match(html, /post-viewer\.css\?v=search-attributes-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
   assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
   assert.match(html, /search\.js\?v=search-trending-parity-v1/);
@@ -327,10 +330,23 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
     'No media to show']) {
     assert.ok(!js.includes(dup) && !html.includes(dup), 'duplicate removed: ' + dup);
   }
+  // Full attribute parity: standalone fonts + utilities owned by
+  // the Post System; caption title/content dedupe in viewer/comments.
+  assert.match(cardCss, /@import url\('https:\/\/fonts\.googleapis\.com\/css2\?family=Inter/, 'Inter/Poppins imported by post system');
+  assert.match(cardCss, /family=Poppins/, 'Poppins imported');
+  for (const u of ['.feed-post .flex', '.feed-post .items-start', '.feed-post .gap-3', '.feed-post .text-xs', '.feed-post .font-bold', '.feed-post .leading-relaxed'])
+    assert.ok(cardCss.includes(u), 'standalone utility ' + u);
+  assert.ok(!viewerJs.includes("[post.title, post.content].filter(Boolean).join('\\n').trim()"), 'no duplicated title+content caption');
+  // Two fullscreen modes: text-only single modal; text+media
+  // fullscreen modal / black media view, flex layout standalone.
+  assert.match(runtimeJs, /viewer\.open\(media/, 'media posts open fullscreen viewer');
+  assert.match(runtimeJs, /viewer\.openSingle\(post\)/, 'text posts open single modal');
+  assert.match(viewerCss, /\.lightbox-modal \{[\s\S]*?background: #000;[\s\S]*?display: flex;[\s\S]*?flex-direction: column;/, 'black flex media modal');
+  assert.match(viewerCss, /\.fu-single-post-overlay \{[\s\S]*?display: flex;/, 'text-only modal flex');
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   assert.doesNotMatch(profile, /post-runtime\.js/, 'Profile migration is 4d');
-  assert.match(sw, /APP_VERSION = '2\.5\.8'/);
-  assert.match(sw, /freeupper-pwa-v75-search-trending-parity-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.9'/);
+  assert.match(sw, /freeupper-pwa-v76-search-attributes-v1/);
   assert.match(sw, /search\.js\?v=search-trending-parity-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.8</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.9</);
 });

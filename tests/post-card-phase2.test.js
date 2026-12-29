@@ -204,5 +204,5 @@ test('Home and Notes create elements; search/notifications untouched, viewer ext
   assert.match(index, /post-card\.js\?v=search-trending-parity-v1/);
   assert.match(index, /post-viewer\.js\?v=notifications-parity-v1/);
   const search = await readFile('search.js', 'utf8');
-  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.8)');
+  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.9)');
 });
