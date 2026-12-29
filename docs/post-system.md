@@ -61,7 +61,7 @@ Phase 4b (v2.5.6) integrates Notifications in place: post taps open
 the viewer/single mode over Notifications, comment focused, exact
 scroll/focus return, no Home routing. Phase 4c (v2.5.7) migrates
 Search: Trending Posts and Top post results render as full
-reusable fu-post-card instances inline (Home parity, v2.5.8);
+reusable fu-post-card instances inline (Home parity, v2.5.9);
 compact tiles remain for videos/photos. Media taps open the
 shared viewer in place over Search, duplicate
 lightbox/actions/comments deleted, legacy `/search?post=` opens in

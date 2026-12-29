@@ -4,8 +4,8 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.8';
-const CACHE_NAME = 'freeupper-pwa-v75-search-trending-parity-v1';
+const APP_VERSION = '2.5.9';
+const CACHE_NAME = 'freeupper-pwa-v76-search-attributes-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -18,8 +18,8 @@ const URLS_TO_CACHE = [
   './post-engagement.js?v=notifications-parity-v1',
   './post-viewer.js?v=notifications-parity-v1',
   './post-runtime.js?v=search-trending-parity-v1',
-  './post-card.css?v=notifications-parity-v1',
-  './post-viewer.css?v=notifications-parity-v1',
+  './post-card.css?v=search-attributes-v1',
+  './post-viewer.css?v=search-attributes-v1',
   './profile-content.js?v=profile-notes-viewer-v2',
   './gallery-api.js?v=gallery-v1',
   './gallery-preview.js?v=gallery-v1',

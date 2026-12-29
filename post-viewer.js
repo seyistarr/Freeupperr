@@ -883,7 +883,8 @@
         const uname = author.username || (post.profile && post.profile.username) || '';
         const usernameStr = uname ? '@' + escapeHtml(uname) : '';
         const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(author.verified_status) : '';
-        const rawText = [post.title, post.content].filter(Boolean).join('\n').trim();
+        const _t = (post.title || '').trim(), _c = (post.content || '').trim();
+        const rawText = (_t && _t === _c ? _t : [post.title, post.content].filter(Boolean).join('\n')).trim();
         const captionHtml = rawText ? linkifyContent(rawText, post.mentions) : '';
         return `<div class="lightbox-caption-block">
                 <div class="lightbox-author-row" style="justify-content:space-between;" data-lightbox-author="${escapeHtml(author.id || '')}">
@@ -990,7 +991,8 @@
         const da = truncateName(author.name || '', 26);
         const uname = author.username || (post.profile && post.profile.username) || '';
         const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(author.verified_status) : '';
-        const rawText = [post.title, post.content].filter(Boolean).join('\n').trim();
+        const _t = (post.title || '').trim(), _c = (post.content || '').trim();
+        const rawText = (_t && _t === _c ? _t : [post.title, post.content].filter(Boolean).join('\n')).trim();
         const captionHtml = rawText ? linkifyContent(rawText, post.mentions) : '';
         const sortLbl = getCommentSort(post.id) === 'recent' ? 'Recent' : 'Top';
         return `<div class="lb-sheet-header">
