@@ -86,6 +86,8 @@
         _commentsFetchToken: {},
         _commentsCache: {},
         _lbPanelDismissed: false,
+        _singlePostId: null,
+        _singleScrollLocked: false,
     };
 
     const VIEWER_TEMPLATE = `
@@ -100,6 +102,14 @@
         <div class="lightbox-media-area" id="lightboxMediaArea">
             <div class="gallery-lightbox-track" id="galleryLightboxTrack"></div>
             <div class="gallery-lightbox-dots" id="galleryLightboxDots"></div>
+        </div>
+    </div>
+    <div class="fu-single-post-overlay" id="fuSinglePostOverlay" role="dialog" aria-modal="true" aria-label="Post">
+        <div class="fu-single-post-sheet">
+            <div class="fu-single-post-header">
+                <button type="button" class="lightbox-close" id="fuSinglePostClose" aria-label="Close">&times;</button>
+            </div>
+            <div class="fu-single-post-body" id="fuSinglePostBody"></div>
         </div>
     </div>
     </fu-post-viewer>
@@ -451,7 +461,7 @@
                     if (t.closest('.bookmark-badge')) {
                         const article = document.querySelector(`article[data-post-id="${pid}"]`) ||
                             document.querySelector(`.single-post-container[data-post-id="${pid}"]`);
-                        if (article) toggleBookmarkUI(article);
+                        toggleBookmarkUI(article || pid);
                         return;
                     }
                     if (t.closest('.share-btn')) { openShareModal(pid); return; }
@@ -526,6 +536,7 @@
     }
 
     function closeLightbox() {
+        if (S._singlePostId) closeSinglePost();
         const track = document.getElementById('galleryLightboxTrack');
         const modal = document.getElementById('lightbox');
         if (!track || !modal) { closeLightboxCommentsSheet(); return; }
@@ -541,6 +552,74 @@
         if (footer) { footer.style.display = 'none'; footer.innerHTML = ''; }
         S._lbPanelDismissed = false;
         closeLightboxCommentsSheet();
+    }
+
+    // ─── SINGLE-POST MODE (text posts, Phase 4b) ────────────────────
+    // Full post card in a body-level overlay owned by the Post System;
+    // used when a post has no media (e.g. text notification taps).
+    function openSinglePost(post) {
+        if (!post || !post.id) return false;
+        ensureViewer();
+        const overlay = document.getElementById('fuSinglePostOverlay');
+        const body = document.getElementById('fuSinglePostBody');
+        if (!overlay || !body) return false;
+        body.innerHTML = '';
+        const card = document.createElement('fu-post-card');
+        card.post = post;
+        body.appendChild(card);
+        S._singlePostId = post.id;
+        S.currentPostId = post.id;
+        overlay.classList.add('show');
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
+        if (!S._singleScrollLocked) { lockBodyScroll(); S._singleScrollLocked = true; }
+        pauseAllVideos();
+        registerPostView(post.id);
+        return true;
+    }
+
+    function closeSinglePost() {
+        const overlay = document.getElementById('fuSinglePostOverlay');
+        const body = document.getElementById('fuSinglePostBody');
+        if (!S._singlePostId && !(overlay && overlay.classList.contains('show'))) return;
+        S._singlePostId = null;
+        if (overlay) overlay.classList.remove('show');
+        if (body) body.innerHTML = '';
+        closeLightboxCommentsSheet();
+        if (S._singleScrollLocked) { unlockBodyScroll(); S._singleScrollLocked = false; }
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
+    }
+
+    // Open the comments sheet and bring one comment into focus:
+    // expand its thread, make sure its top-level ancestor is within the
+    // visible window, highlight it and scroll it into view.
+    async function focusComment(commentId, postId) {
+        if (!commentId) return false;
+        const targetPostId = postId || S._lightboxCommentsPostId ||
+            S._singlePostId || (S._galleryState && S._galleryState.postId);
+        if (!targetPostId) return false;
+        ensureViewer();
+        openLightboxCommentsSheet(targetPostId);
+        await refreshCommentsList(targetPostId, 'lightbox-comments-list');
+        const comments = S._commentsCache[targetPostId] || [];
+        const target = comments.find(c => c.id === commentId);
+        if (!target) return false;
+        const topId = findTopAncestorId(commentId, comments);
+        S.expandedThreads.set(topId, 1000000);
+        const topLevel = comments.filter(c => c.parentId === null);
+        const topIndex = topLevel.findIndex(c => c.id === topId);
+        if (topIndex >= getVisibleComments(targetPostId)) {
+            setCommentsVisible(targetPostId, topIndex + 1);
+        }
+        await refreshCommentsList(targetPostId, 'lightbox-comments-list');
+        const list = document.getElementById('lightbox-comments-list');
+        const el = list && list.querySelector('[data-comment-id="' + CSS.escape(String(commentId)) + '"]');
+        if (!el) return false;
+        list.querySelectorAll('.fu-comment-focus').forEach(n => n.classList.remove('fu-comment-focus'));
+        el.classList.add('fu-comment-focus');
+        el.setAttribute('tabindex', '-1');
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        try { el.focus({ preventScroll: true }); } catch (e) { /* focus is best-effort */ }
+        return true;
     }
 
     // ─── COMMENT IMAGE VIEWER ───
@@ -1948,6 +2027,10 @@
         setupLightboxTapToggle();
         setupLightboxCommentsBar();
         document.getElementById('galleryLightboxClose')?.addEventListener('click', closeLightbox);
+        document.getElementById('fuSinglePostClose')?.addEventListener('click', closeSinglePost);
+        document.getElementById('fuSinglePostOverlay')?.addEventListener('click', function (e) {
+            if (e.target === this) closeSinglePost();
+        });
         document.getElementById('lightbox')?.addEventListener('click', function (e) {
             if (e.target === this) closeLightbox();
         });
@@ -1986,6 +2069,8 @@
             openGalleryLightbox(mediaItems, startIndex, postId, resumeState);
         }
         close() { closeLightbox(); }
+        openSingle(post) { return openSinglePost(post); }
+        focusComment(commentId, postId) { return focusComment(commentId, postId); }
         get state() { return S._galleryState; }
     }
     class FuPostComments extends HTMLElement {
@@ -2005,6 +2090,9 @@
         galleryGoTo, goToNextLightboxPost, toggleActiveLightboxPlayback,
         handleKeydown, registerPostView,
         openComments: openLightboxCommentsSheet,
+        openSingle: openSinglePost,
+        closeSingle: closeSinglePost,
+        focusComment,
         closeComments: closeLightboxCommentsSheet,
         submitLightboxComment,
         openCommentImageViewer, closeCommentImageViewer,

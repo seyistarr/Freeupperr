@@ -1,4 +1,4 @@
-// FreeUpper Post System — standalone runtime (Phase 4a).
+// FreeUpper Post System — standalone runtime (Phase 4a/4b).
 //
 // The Post System is an independent application component, not a Home
 // feature. Any page installs it with the root post-* files and:
@@ -30,6 +30,7 @@
     let initialized = false;
     let lockedScrollY = 0;
     let scrollLockCount = 0;
+    let returnFocusEl = null;
 
     // ─── Owned utils (formerly Home inline module) ───────────────────
     function escapeHtml(s) {
@@ -204,6 +205,15 @@
         buildContexts();
         if (!initialized) {
             initialized = true;
+            window.addEventListener('fu:viewer-overlay', event => {
+                if (event.detail && event.detail.visible === false && returnFocusEl) {
+                    const el = returnFocusEl;
+                    returnFocusEl = null;
+                    if (el.isConnected && typeof el.focus === 'function') {
+                        try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+                    }
+                }
+            });
             if (window.FreeUpperPostEngagement) window.FreeUpperPostEngagement.attach(document);
         }
         return api;
@@ -244,16 +254,20 @@
         }
         if (!post) { toast('Post not available', 'o'); return null; }
         window.FreeUpperPostData.register(post, 'silent');
+        if (options.returnFocus) returnFocusEl = options.returnFocus;
         const builders = window.FreeUpperPostBuilders || {};
         const media = builders.getMediaItems ? builders.getMediaItems(post) : [];
         const viewer = window.FreeUpperPostViewer;
-        if (viewer && media.length) {
+        if (viewer && media.length && options.mode !== 'single') {
             viewer.open(media, options.mediaIndex || 0, post.id);
-            if (options.comments && viewer.openComments) viewer.openComments(post.id);
-            if (options.commentId && viewer.focusComment) viewer.focusComment(options.commentId);
-        } else if (viewer && viewer.openComments) {
-            // Text post: comments sheet is the standalone surface until
-            // Phase 4b single mode absorbs the explore overlay.
+        } else if (viewer && viewer.openSingle) {
+            // Text post (or explicit single mode): full card overlay
+            // owned by the Post System, over the current page.
+            viewer.openSingle(post);
+        }
+        if (viewer && options.commentId && viewer.focusComment) {
+            await viewer.focusComment(options.commentId, post.id);
+        } else if (viewer && options.comments && viewer.openComments) {
             viewer.openComments(post.id);
         }
         return { post, close };

@@ -14,9 +14,10 @@
 //    once volume is real.
 //  - The "System" tab has no producer yet (no admin panel exists),
 //    so it will always render empty. UI is ready for when it does.
-//  - Clicking a comment/reply/mention notification navigates to the
-//    post, not to a scrolled-into-view specific comment — index.html
-//    doesn't currently support deep-linking to a comment.
+//  - Phase 4b: post-related taps open the standalone Post System
+//    viewer in place over Notifications (comment focused when the
+//    notification carries one); close returns to the exact scroll
+//    position. No routing through Home/Search/Profile.
 // ============================================================
 
 (function () {
@@ -324,7 +325,7 @@
             : '<button type="button" class="more-btn" aria-label="Options" data-i18n="Options" data-i18n-attr="aria-label" aria-haspopup="menu" aria-expanded="false">•••</button>';
 
         const avatar = safeMediaUrl(actor.avatar_url, true) || DEFAULT_AVATAR;
-        return `<div class="notif-row ${g.read ? '' : 'unread'}" role="article" tabindex="0" aria-label="${attr(plainText + (time ? '. ' + time : ''))}" data-ids="${attr(g.ids.join(','))}" data-type="${attr(g.type)}" data-post-id="${attr(g.post_id || '')}" data-actor-id="${attr(actor.id || '')}">
+        return `<div class="notif-row ${g.read ? '' : 'unread'}" role="article" tabindex="0" aria-label="${attr(plainText + (time ? '. ' + time : ''))}" data-ids="${attr(g.ids.join(','))}" data-type="${attr(g.type)}" data-post-id="${attr(g.post_id || '')}" data-comment-id="${attr(g.comment_id || '')}" data-actor-id="${attr(actor.id || '')}">
             ${g.read ? '' : '<span class="unread-dot" aria-hidden="true"></span>'}
             <div class="avatar">
                 <img src="${attr(avatar)}" alt="" onerror="this.onerror=null;this.src=this.dataset.f" data-f="${attr(DEFAULT_AVATAR)}">
@@ -544,16 +545,36 @@
         const ids = (el.dataset.ids || '').split(',').filter(Boolean);
         const type = el.dataset.type;
         const postId = el.dataset.postId;
+        const commentId = el.dataset.commentId || null;
         const actorId = el.dataset.actorId;
 
-        if (ids.length) markRead(ids);
+        if (ids.length) {
+            // Optimistic local mark + persisted update; the viewer
+            // opens immediately without waiting on the network, and
+            // the list is not re-rendered (scroll stays exact).
+            markRead(ids);
+            el.classList.remove('unread');
+            const dot = el.querySelector('.unread-dot');
+            if (dot) dot.remove();
+        }
 
         if (type === 'follow' && actorId) {
             openProfile(actorId);
             return;
         }
         if (postId) {
-            window.location.href = '/home?post=' + encodeURIComponent(postId);
+            // Standalone Post System in place over Notifications —
+            // never route through Home/Search/Profile/tabs.
+            if (!window.FreeUpperPostSystem) {
+                showToast(window.fuT('Post not available'));
+                return;
+            }
+            const opened = await window.FreeUpperPostSystem.open(postId, {
+                commentId,
+                comments: !!commentId || ['comment', 'reply', 'mention'].includes(type),
+                returnFocus: el
+            });
+            if (!opened) showToast(window.fuT('This post is no longer available'));
             return;
         }
         if (actorId) openProfile(actorId);
@@ -655,6 +676,13 @@
 
     // ─── INIT ─────────────────────────────────────────────────
     async function init() {
+        if (window.FreeUpperPostSystem) {
+            window.FreeUpperPostSystem.init({
+                surface: 'notifications',
+                notify: showToast,
+                navigation: { openProfile }
+            });
+        }
         renderSkeleton();
         updateUnreadSub();
         if (!window.AuthUser) await new Promise(r => setTimeout(r, 300));

@@ -82,13 +82,52 @@
         });
     }
 
+    // Standalone follow via the data service (PostsAPI.toggleFollow);
+    // a host handler (Home) still wins when present.
+    async function toggleFollow(authorId) {
+        const user = (window.AuthUser && window.AuthUser.getCurrentUser)
+            ? window.AuthUser.getCurrentUser() : null;
+        if (!user || !user.isLoggedIn) {
+            if (window.AuthUser && window.AuthUser.openModal) window.AuthUser.openModal('signup');
+            else notify('Please sign in to follow', 'o');
+            return null;
+        }
+        if (!api() || !api().toggleFollow || !authorId || authorId === user.id) return null;
+        const res = await api().toggleFollow(authorId);
+        return typeof res === 'boolean' ? res : !!(res && res.following);
+    }
+
     async function follow(authorId, source) {
         if (hooks.follow) return hooks.follow(authorId, source);
-        if (window.toggleFollowPlusHandler) {
-            return window.toggleFollowPlusHandler(
+        if (window.__fuHostFollowHandler) {
+            return window.__fuHostFollowHandler(
                 { stopPropagation() {}, currentTarget: source }, authorId);
         }
-        notify('Please sign in to follow', 'o');
+        try {
+            const following = await toggleFollow(authorId);
+            if (following === null) return;
+            document.querySelectorAll('.follow-btn[data-user-id="' + authorId + '"], .follow-plus-btn[data-user-id="' + authorId + '"]')
+                .forEach(btn => {
+                    if (following) btn.outerHTML = '<span class="follow-btn hidden-follow"></span>';
+                    else { btn.textContent = 'Follow'; btn.className = 'follow-btn rel-follow'; }
+                });
+            notify(following ? 'Following ✓' : 'Unfollowed');
+        } catch (err) { notify(err && err.message, 'r'); }
+    }
+
+    // Card/viewer markup calls these globals inline; provide standalone
+    // defaults only when the host page has not defined its own.
+    if (typeof window.toggleFollowHandler !== 'function') {
+        window.toggleFollowHandler = (event, authorId) => {
+            if (event && event.stopPropagation) event.stopPropagation();
+            return follow(authorId, event && event.currentTarget);
+        };
+    }
+    if (typeof window.toggleFollowPlusHandler !== 'function') {
+        window.toggleFollowPlusHandler = (event, authorId) => {
+            if (event && event.stopPropagation) event.stopPropagation();
+            return follow(authorId, event && event.currentTarget);
+        };
     }
 
     function commentOpen(postId, source) {
