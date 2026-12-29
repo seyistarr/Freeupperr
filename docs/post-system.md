@@ -68,3 +68,5 @@ lightbox/actions/comments deleted, legacy `/search?post=` opens in
 place and share emits Router URLs. 4d removes the Profile Notes
 iframe; 4e cleanup + grep gate.
 
+
+CI retrigger note: cache pins updated to v2.5.9/cache v76.
