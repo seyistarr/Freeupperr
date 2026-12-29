@@ -99,7 +99,7 @@
 
             // ─── PLYR SETUP (fullscreen control removed) ──────────────────────
             function setupPlyrPlayer(videoElement) {
-                if (videoElement.plyr) return;
+                if (videoElement.plyr || typeof Plyr === 'undefined') return;
                 videoElement.setAttribute('playsinline', '');
                 videoElement.setAttribute('webkit-playsinline', 'true');
                 videoElement.removeAttribute('controls');

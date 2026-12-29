@@ -159,13 +159,13 @@ test('blank page: standalone Post System without index.html or Home globals', { 
   }
 });
 
-test('Phase 4a boundaries: runtime owns context, Home is consumer, 4b surfaces untouched', async () => {
+test('Phase 4a boundaries: runtime owns context, Home is consumer, Search untouched', async () => {
   const index = await readFile('index.html', 'utf8');
   assert.doesNotMatch(index, /window\.FreeUpperPostContext =/);
   assert.doesNotMatch(index, /window\.FreeUpperPostViewerContext =/);
   assert.match(index, /FreeUpperPostSystemConfig/);
   for (const file of ['post-data.js', 'post-engagement.js', 'post-runtime.js']) {
-    assert.match(index, new RegExp(file.replace('.', '\\.') + '\\?v=post-system-phase4a-v1'));
+    assert.match(index, new RegExp(file.replace('.', '\\.') + '\\?v=post-system-phase4b-v1'));
     const src = await readFile(file, 'utf8');
     assert.doesNotMatch(src, /supabase\.from|sb\.from/, file);
   }
@@ -173,14 +173,14 @@ test('Phase 4a boundaries: runtime owns context, Home is consumer, 4b surfaces u
   assert.match(runtime, /FreeUpperPostSystem\.init/);
   assert.match(runtime, /createCard/);
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.4'/);
-  assert.match(sw, /freeupper-pwa-v71-post-system-phase4a-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.5'/);
+  assert.match(sw, /freeupper-pwa-v72-post-system-phase4b-v1/);
   for (const file of ['post-data.js', 'post-engagement.js', 'post-runtime.js']) {
-    assert.match(sw, new RegExp(file.replace('.', '\\.') + '\\?v=post-system-phase4a-v1'));
+    assert.match(sw, new RegExp(file.replace('.', '\\.') + '\\?v=post-system-phase4b-v1'));
   }
-  // 4b/4c surfaces not migrated yet.
+  // 4c surface not migrated yet (4b Notifications migrated in v2.5.5).
   const search = await readFile('search.js', 'utf8');
   assert.doesNotMatch(search, /FreeUpperPostSystem/);
   const notification = await readFile('notification.js', 'utf8');
-  assert.doesNotMatch(notification, /FreeUpperPostSystem/);
+  assert.match(notification, /FreeUpperPostSystem\.open/);
 });

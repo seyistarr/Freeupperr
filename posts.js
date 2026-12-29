@@ -1734,6 +1734,31 @@
   }
 
   // ===================================================================
+  // FOLLOW (standalone Post System engagement, Phase 4b)
+  // Same follows-table semantics as Home's toggleFollowUser, owned by
+  // the data service so consumer pages never query Supabase directly.
+  // ===================================================================
+  async function toggleFollow(authorId) {
+    const user = await requireUser();
+    if (!authorId || authorId === user.id) return { following: false };
+    const { data: existing, error: readError } = await sb
+      .from('follows').select('following_id')
+      .eq('follower_id', user.id).eq('following_id', authorId);
+    if (readError) throw readError;
+    const currently = !!(existing && existing.length);
+    if (currently) {
+      const { error } = await sb.from('follows').delete()
+        .eq('follower_id', user.id).eq('following_id', authorId);
+      if (error) throw error;
+    } else {
+      const { error } = await sb.from('follows')
+        .insert({ follower_id: user.id, following_id: authorId });
+      if (error) throw error;
+    }
+    return { following: !currently };
+  }
+
+  // ===================================================================
   // PUBLIC API
   // ===================================================================
   window.PostsAPI = {
@@ -1783,6 +1808,7 @@
     toggleRepostAPI,
     updateRepostComment,
     toggleBookmark,
+    toggleFollow,
     recordShare,
     incrementView,
 
