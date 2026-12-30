@@ -13,6 +13,11 @@ import { chromium } from '@playwright/test';
 // permissions baked into HTML, pin offered on replies, and
 // expand/edit/delete/pin refreshed a hardcoded explore list even
 // from the lightbox sheet; current user ignored AuthUser adapter.
+// Mia HOLD revision: every control below is driven with real
+// Playwright locator clicks (hit-testing, no force, no synthetic
+// DOM click dispatch) after asserting via elementFromPoint that
+// no overlay/stacking layer intercepts the control centre, and
+// mount destroy is asserted to release the media loader listeners.
 const PAGE = `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/post-system.css">
 <style>#scroller{height:600px;overflow-y:auto}</style></head><body>
@@ -32,6 +37,11 @@ test('interaction controls have one shared owner (static gates)', async () => {
   assert.match(viewer, /data-fu-comment-sort/, 'shared sort binding marker');
   assert.match(viewer, /data-fu-comment-menu/, 'shared menu binding marker');
   assert.match(media, /data-fu-video-loader/, 'shared loader marker');
+  const viewerCss = await readFile('post-viewer.css', 'utf8');
+  assert.match(viewerCss, /body > #commentSortModal \{[^}]*z-index: 12260/,
+    'sort modal presentation owned above the viewer');
+  assert.match(viewerCss, /body > \.action-sheet-backdrop \{[^}]*z-index: 12260/,
+    'comment menu presentation owned above the viewer');
   assert.doesNotMatch(viewer, /refreshCommentsList\(S\.currentPostId, 'comments-list'\)/,
     'no hardcoded explore refresh from shared controls');
   const sw = await readFile('service-worker.js', 'utf8');
@@ -102,6 +112,26 @@ test('notes and search: loader, sorting, menus work identically', { timeout: 900
       delete window.getCurrentUser;
     });
 
+    // Real tap proof: the control centre's topmost element must be
+    // the control itself (no overlay intercepts), then a genuine
+    // Playwright locator click — which performs its own hit-target
+    // check and fails if another element receives the point.
+    const realClick = async (selector, label) => {
+      const loc = page.locator(selector).first();
+      await loc.scrollIntoViewIfNeeded();
+      const box = await loc.boundingBox();
+      assert.ok(box && box.width > 0 && box.height > 0, label + ' has a tappable box');
+      const hit = await page.evaluate(({ x, y, sel }) => {
+        const top = document.elementFromPoint(x, y);
+        const target = document.querySelector(sel);
+        return { ok: !!top && !!target && (top === target || target.contains(top)),
+          top: top ? (top.className && top.className.baseVal !== undefined
+            ? top.className.baseVal : String(top.className || top.tagName)) : null };
+      }, { x: box.x + box.width / 2, y: box.y + box.height / 2, sel: selector });
+      assert.ok(hit.ok, label + ' centre is not intercepted (top=' + hit.top + ')');
+      await loc.click();
+    };
+
     for (const context of ['notes', 'search']) {
       await page.evaluate(ctx => {
         window.__handle = FreeUpperPostSystem.mount(document.getElementById('feed'), {
@@ -130,7 +160,7 @@ test('notes and search: loader, sorting, menus work identically', { timeout: 900
         context + ' loader lifecycle');
 
       // Sorting in the fullscreen modal.
-      await page.evaluate(() => document.querySelector('#feed .comment-btn').click());
+      await realClick('#feed .comment-btn', context + ' comment button');
       await page.waitForSelector('#explore-fullscreen.open', { timeout: 5000 });
       await page.waitForFunction(() =>
         document.querySelector('#comments-list')?.textContent.includes('old popular'));
@@ -141,19 +171,17 @@ test('notes and search: loader, sorting, menus work identically', { timeout: 900
       assert.deepEqual(order, context === 'notes' ? ['c-old', 'c-new'] : ['c-new', 'c-old'],
         context + ' inherited sort order');
       if (context !== 'notes') {
-        await page.evaluate(() => document.getElementById('commentSortBtn').click());
+        await realClick('#commentSortBtn', context + ' sort button');
         await page.waitForFunction(() =>
           document.getElementById('commentSortModal')?.classList.contains('open'));
-        await page.evaluate(() =>
-          document.querySelector('#commentSortModal [data-sort="top"]').click());
+        await realClick('#commentSortModal [data-sort="top"]', context + ' sort Top option');
         await page.waitForFunction(() =>
           document.querySelector('#comments-list .comment-item')?.dataset.commentId === 'c-old');
       }
-      await page.evaluate(() => document.getElementById('commentSortBtn').click());
+      await realClick('#commentSortBtn', context + ' sort button');
       await page.waitForFunction(() =>
         document.getElementById('commentSortModal')?.classList.contains('open'));
-      await page.evaluate(() =>
-        document.querySelector('#commentSortModal [data-sort="recent"]').click());
+      await realClick('#commentSortModal [data-sort="recent"]', context + ' sort Recent option');
       await page.waitForFunction(() =>
         document.querySelector('#comments-list .comment-item')?.dataset.commentId === 'c-new');
       assert.equal(await page.evaluate(() =>
@@ -161,14 +189,13 @@ test('notes and search: loader, sorting, menus work identically', { timeout: 900
 
       // Menus: permissions derived at tap time (AuthUser only).
       const menuFor = async (selector) => {
-        await page.evaluate(sel => document.querySelector(sel).click(), selector);
-        await page.waitForFunction(() => document.querySelector('.action-sheet.open, .action-sheet'));
+        await realClick(selector, context + ' three-dot menu ' + selector);
+        await page.waitForSelector('.action-sheet [data-action="cancel"]', { state: 'visible' });
         await page.waitForTimeout(150);
         const actions = await page.evaluate(() =>
           [...document.querySelectorAll('.action-sheet button')].map(b => b.dataset.action));
-        await page.evaluate(() =>
-          document.querySelector('.action-sheet [data-action="cancel"]')?.click());
-        await page.waitForTimeout(300);
+        await realClick('.action-sheet [data-action="cancel"]', context + ' menu Cancel');
+        await page.waitForFunction(() => !document.querySelector('.action-sheet'));
         return actions;
       };
       assert.deepEqual(await menuFor('#comments-list .comment-item[data-comment-id="c-new"] [data-fu-comment-menu]'),
@@ -176,15 +203,47 @@ test('notes and search: loader, sorting, menus work identically', { timeout: 900
       assert.deepEqual(await menuFor('#comments-list .comment-item[data-comment-id="c-old"] [data-fu-comment-menu]'),
         ['delete', 'pin', 'report', 'cancel'], context + ' other comment menu (post owner)');
       // Expand replies, reply menu has no pin.
-      await page.evaluate(() =>
-        document.querySelector('#comments-list .expand-replies-btn')?.click());
+      if (await page.locator('#comments-list .expand-replies-btn').count())
+        await realClick('#comments-list .expand-replies-btn', context + ' expand replies');
       await page.waitForFunction(() =>
         document.querySelector('#comments-list .reply-item[data-comment-id="r1"]'));
       assert.deepEqual(await menuFor('#comments-list .reply-item[data-comment-id="r1"] [data-fu-comment-menu]'),
         ['edit', 'delete', 'cancel'], context + ' reply menu (no pin)');
 
+      // Unmount cleanup: destroying the mounted surface must
+      // release the shared loader listeners — no loader behaviour
+      // may survive on the detached video afterwards.
+      const wiredBefore = await page.evaluate(() => {
+        window.__deadVideo = document.querySelector('#feed video');
+        window.__deadLoader = document.querySelector('#feed [data-fu-video-loader]');
+        return { wired: window.__deadVideo._fuLoaderWired === true,
+          handlers: !!window.__deadVideo._fuLoaderHandlers,
+          observed: window.__deadVideo._fuInlineObserved === true };
+      });
+      assert.deepEqual(wiredBefore, { wired: true, handlers: true, observed: true },
+        context + ' loader wired before destroy');
       await page.evaluate(() => { FreeUpperPostSystem.close(); window.__handle.destroy(); });
       await page.waitForTimeout(300);
+      const cleanup = await page.evaluate(() => {
+        const v = window.__deadVideo;
+        const o = window.__deadLoader;
+        // Stall/ready events after unmount must do nothing: the
+        // loader stays hidden and no listener re-shows it.
+        v.dataset.shouldPlay = '1';
+        v.dispatchEvent(new Event('waiting'));
+        v.dispatchEvent(new Event('stalled'));
+        const afterStall = o.classList.contains('hide');
+        v.dispatchEvent(new Event('playing'));
+        return { wired: v._fuLoaderWired, handlers: v._fuLoaderHandlers,
+          observed: v._fuInlineObserved, paused: v.paused,
+          connected: v.isConnected, loaderHiddenAfterStall: afterStall,
+          loaderHiddenFinal: o.classList.contains('hide'),
+          feedEmpty: document.getElementById('feed').childElementCount === 0 };
+      });
+      assert.deepEqual(cleanup, { wired: false, handlers: null, observed: false,
+        paused: true, connected: false, loaderHiddenAfterStall: true,
+        loaderHiddenFinal: true, feedEmpty: true },
+        context + ' destroy releases loader listeners');
     }
 
     // Lightbox comments sheet: same sort/menu, expand refreshes sheet.
@@ -194,32 +253,30 @@ test('notes and search: loader, sorting, menus work identically', { timeout: 900
         scrollRoot: document.getElementById('scroller') });
     });
     await page.waitForSelector('#feed .ig-video-wrap');
-    await page.evaluate(() => document.querySelector('#feed .ig-video-wrap').click());
+    await realClick('#feed .ig-video-wrap', 'lightbox video tap');
     await page.waitForFunction(() => document.getElementById('lightbox')?.classList.contains('show'));
-    await page.evaluate(() => document.querySelector('#galleryLightboxFooter .comment-btn').click());
+    await realClick('#galleryLightboxFooter .comment-btn', 'lightbox comment button');
     await page.waitForFunction(() =>
       document.querySelector('#lightbox-comments-list')?.textContent.includes('old popular'));
-    await page.evaluate(() => document.getElementById('lightboxCommentSortBtn').click());
+    await realClick('#lightboxCommentSortBtn', 'lightbox sort button');
     await page.waitForFunction(() =>
       document.getElementById('commentSortModal')?.classList.contains('open'));
-    await page.evaluate(() =>
-      document.querySelector('#commentSortModal [data-sort="top"]').click());
+    await realClick('#commentSortModal [data-sort="top"]', 'lightbox sort Top option');
     await page.waitForFunction(() =>
       document.querySelector('#lightbox-comments-list .comment-item')?.dataset.commentId === 'c-old');
-    await page.evaluate(() =>
-      document.querySelector('#lightbox-comments-list .expand-replies-btn')?.click());
+    if (await page.locator('#lightbox-comments-list .expand-replies-btn').count())
+      await realClick('#lightbox-comments-list .expand-replies-btn', 'lightbox expand replies');
     await page.waitForFunction(() =>
       document.querySelector('#lightbox-comments-list .reply-item[data-comment-id="r1"]'),
       null, { timeout: 5000 });
-    await page.evaluate(() =>
-      document.querySelector('#lightbox-comments-list .comment-item[data-comment-id="c-new"] [data-fu-comment-menu]').click());
+    await realClick('#lightbox-comments-list .comment-item[data-comment-id="c-new"] [data-fu-comment-menu]',
+      'lightbox three-dot menu');
     await page.waitForTimeout(300);
     assert.deepEqual(await page.evaluate(() =>
       [...document.querySelectorAll('.action-sheet button')].map(b => b.dataset.action)),
       ['edit', 'delete', 'pin', 'cancel'], 'lightbox sheet menu');
     // Pin action reaches the API and refreshes the sheet.
-    await page.evaluate(() =>
-      document.querySelector('.action-sheet [data-action="pin"]').click());
+    await realClick('.action-sheet [data-action="pin"]', 'lightbox menu Pin');
     await page.waitForFunction(() => window.__calls.some(c => c[0] === 'pin' && c[1] === 'c-new'));
     assert.deepEqual(errors, [], 'no page errors');
   } finally {

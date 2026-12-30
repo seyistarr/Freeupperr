@@ -1523,3 +1523,70 @@
             padding-bottom: 20px;
             overscroll-behavior-y: contain;
         }
+
+        /* Interaction ownership: comment sort modal + comment/reply
+           action sheet are owned by the shared viewer — presentation
+           included. These styles previously lived only in Home's
+           inline CSS (z-index 950/960, below the z-12000 viewer), so
+           on Notes/Search the sort options and three-dot menu were
+           unstyled, in body flow, and unreachable by a real tap
+           behind the fullscreen viewer. body > specificity keeps
+           the shared rules authoritative over host page copies. */
+        body > #commentSortModal {
+            position: fixed; inset: 0; z-index: 12260;
+            background: rgba(0, 0, 0, .5);
+            display: flex; align-items: center; justify-content: center;
+            padding: 24px; box-sizing: border-box;
+            opacity: 0; pointer-events: none; transition: opacity .2s;
+            font-family: 'Inter', Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        body > #commentSortModal.open { opacity: 1; pointer-events: auto; }
+        #commentSortModal .confirm-modal, #commentSortModal .comment-sort-sheet {
+            background: var(--bg2, #fff); color: var(--text, #111827);
+            border-radius: 18px; padding: 22px 20px;
+            max-width: 320px; width: 100%; box-sizing: border-box;
+            text-align: left; transform: scale(.9); transition: transform .2s;
+        }
+        body > #commentSortModal.open .confirm-modal,
+        body > #commentSortModal.open .comment-sort-sheet { transform: scale(1); }
+        #commentSortModal h3 {
+            font-size: 1.05rem; font-weight: 800; margin: 0 0 14px;
+            color: var(--text, #111827);
+        }
+        body > .action-sheet-backdrop {
+            position: fixed; inset: 0; z-index: 12260;
+            background: rgba(0, 0, 0, .45);
+            opacity: 0; pointer-events: none; transition: opacity .2s;
+            font-family: 'Inter', Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        body > .action-sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+        body > .action-sheet-backdrop .action-sheet {
+            position: fixed; left: 0; right: 0; bottom: 0; z-index: 12261;
+            background: var(--bg2, #fff); color: var(--text, #111827);
+            border-radius: 20px 20px 0 0; box-sizing: border-box;
+            padding: 8px 0 max(env(safe-area-inset-bottom), 16px);
+            transform: translateY(100%);
+            transition: transform .25s cubic-bezier(.32, .94, .6, 1);
+        }
+        body > .action-sheet-backdrop .action-sheet.open { transform: translateY(0); }
+        body > .action-sheet-backdrop .action-sheet-handle {
+            width: 36px; height: 4px; border-radius: 2px;
+            background: var(--brd, #e5e7eb); margin: 8px auto 6px;
+        }
+        body > .action-sheet-backdrop .action-sheet button {
+            display: flex; align-items: center; gap: 12px;
+            width: 100%; padding: 14px 20px; box-sizing: border-box;
+            background: none; border: none; text-align: left;
+            font-family: inherit; font-size: .95rem; font-weight: 600;
+            color: var(--text, #111827); cursor: pointer;
+        }
+        body > .action-sheet-backdrop .action-sheet button:active { background: var(--pdim, rgba(124, 58, 237, .08)); }
+        body > .action-sheet-backdrop .action-sheet button svg {
+            width: 20px; height: 20px; flex-shrink: 0;
+            stroke: currentColor; fill: none; stroke-width: 2;
+        }
+        body > .action-sheet-backdrop .action-sheet button.danger { color: #ef4444; }
+        body > .action-sheet-backdrop .action-sheet-cancel {
+            border-top: 8px solid var(--bg3, #f3f4f6); margin-top: 6px;
+            font-weight: 700 !important; color: var(--muted, #6b7280) !important;
+        }

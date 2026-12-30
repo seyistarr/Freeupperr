@@ -1508,13 +1508,20 @@
         labelId = labelId || 'commentSortLabel';
         let modal = document.getElementById('commentSortModal');
         if (!modal) {
+            // Same structure Home ships statically; presentation is
+            // owned by post-viewer.css on every consumer.
             modal = document.createElement('div');
             modal.id = 'commentSortModal';
             modal.className = 'comment-sort-modal';
-            modal.innerHTML = '<div class="report-reason-option" data-sort="top">Top</div>' +
-                '<div class="report-reason-option" data-sort="recent">Recent</div>';
+            modal.innerHTML = '<div class="comment-sort-sheet">' +
+                '<h3>Sort replies</h3>' +
+                '<div class="report-reason-option" data-sort="top"><span>Top</span><span class="dot"></span></div>' +
+                '<div class="report-reason-option" data-sort="recent" style="border-bottom:none;"><span>Recent</span><span class="dot"></span></div>' +
+                '</div>';
             document.body.appendChild(modal);
         }
+        // Backdrop tap closes — owned here, not by a page handler.
+        modal.onclick = (e) => { if (e.target === modal) closeCommentSortModal(); };
         const active = getCommentSort(postId);
         modal.querySelectorAll('.report-reason-option').forEach(opt => {
             opt.classList.toggle('selected', opt.dataset.sort === active);
