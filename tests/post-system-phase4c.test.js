@@ -115,8 +115,8 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
             /src=["']\/?(?:js\/freeupper-time|post-system|search)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
-          .replace('<script src="search.js?v=post-interaction-v1" defer></script>',
-            `<script>${mockScript}</script><script src="search.js?v=post-interaction-v1" defer></script>`);
+          .replace('<script src="search.js?v=post-show-more-v1" defer></script>',
+            `<script>${mockScript}</script><script src="search.js?v=post-show-more-v1" defer></script>`);
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript'
         : path.endsWith('.css') ? 'text/css' : 'text/html');
@@ -308,8 +308,8 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
     readFile('post-viewer.js', 'utf8'), readFile('post-viewer.css', 'utf8'), readFile('post-runtime.js', 'utf8')
   ]);
   assert.doesNotMatch(html, /cdn\.plyr|post-(?:media|card|data|engagement|viewer|runtime)\.(?:js|css)\?v=/, 'single entry, no assembled pieces');
-  assert.match(html, /post-system\.js\?v=post-interaction-v1/);
-  assert.match(html, /post-system\.js\?v=post-interaction-v1/);
+  assert.match(html, /post-system\.js\?v=post-show-more-v1/);
+  assert.match(html, /post-system\.js\?v=post-show-more-v1/);
   // Trending parity + scroll performance structure.
   assert.match(js, /data-search-card/, 'trending posts mount full cards');
   assert.match(js, /mount\(slot, \{[\s\S]*?mode: 'full'/, 'same full card as Home via mount API');
@@ -319,11 +319,11 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(html, /touch-action:pan-y/, 'scroller touch-action');
   assert.ok(!js.includes("vid.preload = 'none'"), 'inline video not preload-blocked (Home autoplay parity)');
   assert.match(js, /\{ passive: true \}\)/, 'passive scroll listener');
-  assert.match(html, /post-system\.css\?v=post-interaction-v1/);
-  assert.match(html, /post-system\.css\?v=post-interaction-v1/);
+  assert.match(html, /post-system\.css\?v=post-show-more-v1/);
+  assert.match(html, /post-system\.css\?v=post-show-more-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
   assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
-  assert.match(html, /search\.js\?v=post-interaction-v1/);
+  assert.match(html, /search\.js\?v=post-show-more-v1/);
   assert.match(js, /FreeUpperPostSystem\.init\(\{\s*surface: 'search'/);
   assert.match(js, /FreeUpperPostSystem\.open\(id/);
   assert.match(js, /params\.get\('post'\)/, 'legacy deep link handled in place');
@@ -349,8 +349,8 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(viewerCss, /\.fu-single-post-overlay \{[\s\S]*?display: flex;/, 'text-only modal flex');
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   assert.match(profile, /post-system\.js/, 'Profile Notes mounts Post System directly (independence revision)');
-  assert.match(sw, /APP_VERSION = '2\.5\.15'/);
-  assert.match(sw, /freeupper-pwa-v82-post-interaction-v1/);
-  assert.match(sw, /search\.js\?v=post-interaction-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.15</);
+  assert.match(sw, /APP_VERSION = '2\.5\.16'/);
+  assert.match(sw, /freeupper-pwa-v83-post-show-more-v1/);
+  assert.match(sw, /search\.js\?v=post-show-more-v1/);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.16</);
 });

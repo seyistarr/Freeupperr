@@ -8,8 +8,8 @@ every other page.
 ## Install (any page — ONE entry point)
 
 ```html
-<link rel="stylesheet" href="/post-system.css?v=post-interaction-v1">
-<script src="/post-system.js?v=post-interaction-v1" defer></script>
+<link rel="stylesheet" href="/post-system.css?v=post-show-more-v1">
+<script src="/post-system.js?v=post-show-more-v1" defer></script>
 ```
 
 That is the whole install. The entry owns Plyr JS/CSS, Inter/Poppins
@@ -165,7 +165,7 @@ scroll and tabs. Removing `index.html` does not break Notes,
 Search or Notifications. 4e cleanup + grep gate remains.
 
 
-## Completeness checklist (v2.5.15)
+## Completeness checklist (v2.5.16)
 
 The standalone card carries the complete Home original; every
 consumer (Home, Search, Notifications, Profile Notes, future pages)
@@ -215,6 +215,7 @@ inherits all of it by installing the system — no per-page rebuilds:
       CSS; ONE canonical share sheet (`post-engagement.js`) on
       every consumer including Home — no host share modal or
       presentation hook, explicit Inter/Poppins typography
+- [x] Show more ownership (v2.5.16): shared runtime expands/collapses on every consumer with Home/Tailwind absent; button presentation owned; fullscreen modal media has no black lining.
 - [x] Interaction ownership (v2.5.15): video loader lifecycle owned
       by the shared media controller (waiting/stall shows, playing/
       recovery hides, pause/end/error/unmount cleans up; no inline

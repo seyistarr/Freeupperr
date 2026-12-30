@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFile,mkdir} from 'node:fs/promises';import {createServer} from 'node:http';import {chromium} from '@playwright/test';
-// Real Profile -> Notes integration (v2.5.15 independence): Notes is a
+// Real Profile -> Notes integration (v2.5.16 independence): Notes is a
 // DIRECT consumer of the independent Post System in the Profile
 // document — no index.html iframe, no Home renderer/bridge. Open,
 // back/close, exact scroll + tabs restoration, touch scrolling after

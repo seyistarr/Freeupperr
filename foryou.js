@@ -343,7 +343,6 @@
         // branches below remain for fallback (non-component) cards.
         if (e._fuHandled) return;
 
-        if (t.classList.contains('read-more-btn')) { e.stopPropagation(); toggleReadMore(article); return; }
         if (t.closest('.reaction-btn')) { e.stopPropagation(); window.toggleReaction(pid); return; }
         if (t.closest('.bookmark-badge')) { e.stopPropagation(); window.toggleBookmarkUI(article); return; }
         if (t.closest('.share-btn')) {
@@ -428,18 +427,6 @@
         }, 300);
     }
 
-    function toggleReadMore(article) {
-        isTogglingContent = true;
-        const pid = article.dataset.postId;
-        const pv = article.querySelector(`.preview-text-${pid}`), fl = article.querySelector(`.full-text-${pid}`), b = article.querySelector('.read-more-btn');
-        if (!pv || !fl) { isTogglingContent = false; return; }
-        const beforeTop = article.getBoundingClientRect().top;
-        if (fl.classList.contains('hidden')) { pv.classList.add('hidden'); fl.classList.remove('hidden'); b.textContent = window.fuT('Show less'); }
-        else { pv.classList.remove('hidden'); fl.classList.add('hidden'); b.textContent = window.fuT('Show more'); }
-        const afterTop = article.getBoundingClientRect().top;
-        window.scrollBy(0, afterTop - beforeTop);
-        isTogglingContent = false;
-    }
 
     // ─── SUGGESTED PEOPLE ────────────────────────────────────────────
     function truncateBio(bio, max = 60) {
