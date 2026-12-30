@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 
-// Post System Independence Completion (v2.5.14): ONE entry point.
+// Post System Independence Completion (v2.5.15): ONE entry point.
 // Consumers load only post-system.js/css; the entry owns Plyr JS/CSS,
 // fonts, styles and module order. A blank page with only the entry
 // (no index.html/Home, no page-assembled pieces, no pre-loaded
@@ -37,8 +37,8 @@ const PLYR_CSS = `.plyr{position:relative}.plyr__controls{height:44px;display:fl
 test('consumers load only the single entry; bundle matches module sources', async () => {
   for (const f of ['index.html', 'search.html', 'notification.html', 'profile.html']) {
     const src = await readFile(f, 'utf8');
-    assert.equal((src.match(/post-system\.js\?v=post-independence-complete-v1/g) || []).length, 1, f + ' one entry script');
-    assert.equal((src.match(/post-system\.css\?v=post-independence-complete-v1/g) || []).length, 1, f + ' one entry stylesheet');
+    assert.equal((src.match(/post-system\.js\?v=post-interaction-v1/g) || []).length, 1, f + ' one entry script');
+    assert.equal((src.match(/post-system\.css\?v=post-interaction-v1/g) || []).length, 1, f + ' one entry stylesheet');
     assert.doesNotMatch(src, /cdn\.plyr|post-(?:media|card|data|engagement|viewer|runtime)\.(?:js|css)\?v=/,
       f + ' must not assemble Post System pieces (Plyr/modules/styles)');
   }
@@ -57,10 +57,10 @@ test('consumers load only the single entry; bundle matches module sources', asyn
     assert.ok(css.includes(await readFile(m, 'utf8')), 'css bundle drift: ' + m);
   }
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.14'/);
-  assert.match(sw, /freeupper-pwa-v81-post-independence-complete-v1/);
-  assert.match(sw, /post-system\.js\?v=post-independence-complete-v1/);
-  assert.match(sw, /post-system\.css\?v=post-independence-complete-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.15'/);
+  assert.match(sw, /freeupper-pwa-v82-post-interaction-v1/);
+  assert.match(sw, /post-system\.js\?v=post-interaction-v1/);
+  assert.match(sw, /post-system\.css\?v=post-interaction-v1/);
 });
 
 test('blank page with only the entry: video controls, parity, cleanup', async () => {

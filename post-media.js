@@ -189,8 +189,8 @@
                           `;
                         }
                         return `<div class="ig-video-wrap" data-gallery-post="${p.id}" data-gallery-index="0">
-                            <video src="${item.url}" playsinline webkit-playsinline="true" muted preload="metadata" onloadeddata="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')" onplaying="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')"></video>
-                            <div class="video-loading-overlay"><div class="spinner"></div></div>
+                            <video src="${item.url}" playsinline webkit-playsinline="true" muted preload="metadata" data-fu-inline-video></video>
+                            <div class="video-loading-overlay" data-fu-video-loader aria-hidden="true"><div class="spinner"></div></div>
                           </div>`;
                     }
                     return `<div class="ig-media-container" data-gallery-post="${p.id}" data-gallery-index="0">
@@ -276,9 +276,42 @@
     // already-observed videos.
     let _inlineDefaultRoot = null;
     function setInlineScrollRoot(rootEl) { _inlineDefaultRoot = _resolveRoot(rootEl); }
+    // Video loader lifecycle is owned by this shared media
+    // controller — never inline HTML handlers or page code. Show
+    // only while genuinely waiting to play, hide the moment
+    // playback starts/recovers, and clean up on pause/end/error/
+    // unmount so a spinner can never roll over playing video.
+    function _setVideoLoader(vid, show) {
+        const overlay = vid && vid.closest('.ig-video-wrap')?.querySelector('[data-fu-video-loader], .video-loading-overlay');
+        if (overlay) overlay.classList.toggle('hide', !show);
+    }
+    function _wireVideoLoader(vid) {
+        if (!vid || vid._fuLoaderWired) return;
+        vid._fuLoaderWired = true;
+        const onWaiting = () => { if (!vid.paused || vid.dataset.shouldPlay === '1') _setVideoLoader(vid, true); };
+        const onReady = () => _setVideoLoader(vid, false);
+        vid._fuLoaderHandlers = { onWaiting, onReady };
+        ['waiting', 'stalled'].forEach(ev => vid.addEventListener(ev, onWaiting));
+        ['playing', 'canplay', 'loadeddata', 'pause', 'ended', 'error', 'emptied']
+            .forEach(ev => vid.addEventListener(ev, onReady));
+        if (vid.readyState >= 2) _setVideoLoader(vid, false);
+    }
+    function _releaseVideoLoader(vid) {
+        if (!vid) return;
+        _setVideoLoader(vid, false);
+        const h = vid._fuLoaderHandlers;
+        if (h) {
+            ['waiting', 'stalled'].forEach(ev => vid.removeEventListener(ev, h.onWaiting));
+            ['playing', 'canplay', 'loadeddata', 'pause', 'ended', 'error', 'emptied']
+                .forEach(ev => vid.removeEventListener(ev, h.onReady));
+            vid._fuLoaderHandlers = null;
+        }
+        vid._fuLoaderWired = false;
+    }
     function _inlinePause(vid) {
         if (!vid) return;
         vid.dataset.shouldPlay = '0';
+        _setVideoLoader(vid, false);
         try { (vid.plyr || vid).pause(); } catch (_) {}
         if (_inlinePlaying === vid) _inlinePlaying = null;
     }
@@ -287,6 +320,8 @@
         vid.muted = true;
         vid.dataset.shouldPlay = '1';
         if (vid.preload === 'none') vid.preload = 'metadata';
+        _wireVideoLoader(vid);
+        if (vid.readyState < 3) _setVideoLoader(vid, true);
         const p = (vid.plyr || vid).play();
         if (p && p.catch) p.catch(() => {});
         _inlinePlaying = vid;
@@ -304,11 +339,11 @@
             '.ig-video-wrap video, .video-container video, .media-scroll-row video, ' +
             '[data-fu-inline-video], .fu-protected-media-placeholder video');
         videos.forEach(vid => {
+            _wireVideoLoader(vid);
             if (!vid._fuErrorWired) {
                 vid._fuErrorWired = true;
                 vid.addEventListener('error', () => {
-                    const overlay = vid.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay');
-                    if (overlay) overlay.classList.add('hide');
+                    _setVideoLoader(vid, false);
                     _inlinePause(vid);
                 }, true);
             }
@@ -405,6 +440,7 @@
         if (!root || !root.querySelectorAll) return;
         root.querySelectorAll('video').forEach(vid => {
             _inlinePause(vid);
+            _releaseVideoLoader(vid);
             const observer = _inlineObservers.get(vid._fuInlineRoot || null);
             if (observer && vid._fuInlineObserved) observer.unobserve(vid);
             vid._fuInlineObserved = false;

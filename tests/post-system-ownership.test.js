@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 
-// Ownership leaks closed (v2.5.14): quoted posts open through the
+// Ownership leaks closed (v2.5.15): quoted posts open through the
 // Post System in place (no /home?post= navigation), the viewer is
 // isolated from host CSS (explicit avatar/layout tokens), and ONE
 // canonical share sheet serves every consumer including Home.
@@ -207,8 +207,8 @@ test('ownership gates: no Home quote/share duplicates remain', async () => {
   assert.match(files['post-engagement.js'], /fu:quote-open/);
   assert.match(files['post-card.js'], /data-fu-quote-id/);
   for (const f of ['search.html', 'profile.html', 'notification.html', 'index.html']) {
-    assert.match(files[f], /post-system\.js\?v=post-independence-complete-v1/, f + ' single entry pin');
-    assert.match(files[f], /post-system\.css\?v=post-independence-complete-v1/, f + ' single entry css pin');
+    assert.match(files[f], /post-system\.js\?v=post-interaction-v1/, f + ' single entry pin');
+    assert.match(files[f], /post-system\.css\?v=post-interaction-v1/, f + ' single entry css pin');
     assert.doesNotMatch(files[f], /cdn\.plyr|post-(?:media|card|data|engagement|viewer|runtime)\.(?:js|css)\?v=/, f + ' must not assemble Post System pieces');
   }
 });

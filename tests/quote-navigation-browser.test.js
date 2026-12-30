@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-// Quote navigation is owned by the Post System (v2.5.14): quoted
+// Quote navigation is owned by the Post System (v2.5.15): quoted
 // posts open in place through FreeUpperPostSystem.open() on the
 // originating surface. Home has no quote navigation/history code
 // and no /home?post= link exists in the card builder. Behaviour

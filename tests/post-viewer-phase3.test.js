@@ -327,7 +327,7 @@ test('viewer/comments extracted; Phase 4 surfaces untouched', async () => {
   assert.doesNotMatch(index, /id="lightbox"/);
   assert.doesNotMatch(index, /function openGalleryLightbox/);
   assert.doesNotMatch(index, /function renderCommentThread/);
-  assert.match(index, /post-system\.js\?v=post-independence-complete-v1/);
+  assert.match(index, /post-system\.js\?v=post-interaction-v1/);
   assert.doesNotMatch(index, /window\.FreeUpperPostViewerContext =/);
   assert.match(index, /FreeUpperPostSystemConfig/);
   const viewer = await readFile('post-viewer.js', 'utf8');
@@ -345,7 +345,7 @@ test('viewer/comments extracted; Phase 4 surfaces untouched', async () => {
     assert.doesNotMatch(src, /fu-post-viewer|FreeUpperPostViewer/, file);
   }
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.14'/);
-  assert.match(sw, /freeupper-pwa-v81-post-independence-complete-v1/);
-  assert.match(sw, /post-system\.js\?v=post-independence-complete-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.15'/);
+  assert.match(sw, /freeupper-pwa-v82-post-interaction-v1/);
+  assert.match(sw, /post-system\.js\?v=post-interaction-v1/);
 });
