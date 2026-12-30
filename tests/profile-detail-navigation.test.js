@@ -9,7 +9,7 @@ const module=await readFile(new URL('../profile-detail.js',import.meta.url),'utf
 const moduleURL=profile.match(/src="([^"]*profile-detail\.js[^"]*)"/)[1];
 const adapter=profile.slice(profile.indexOf('            var profileDetailNavigation ='),profile.indexOf('            function restoreProfileReturnState()'));
 const bridge=index.slice(index.indexOf('            // Profile retains its own document;'),index.indexOf('            // ─── EXPOSE GLOBALLY'));
-const close=index.slice(index.indexOf('            function closeExploreFullscreen()'),index.indexOf('            // ─── setupExploreEventDelegation'));
+const close=index.slice(index.indexOf('            function closeExploreFullscreen()'),index.indexOf('            // ─── NAVIGATION & UI RENDERING'));
 const tabs=['posts','love','share','star','market'];
 test('retained Profile detail navigation across tabs, media, profiles and history', {timeout:120000},async t=>{
  const requests=[];

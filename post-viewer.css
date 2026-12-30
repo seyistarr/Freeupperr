@@ -1472,3 +1472,53 @@
         .lightbox-comments-overlay.fu-post-comments-full #lightbox-comments-post-header {
             border-bottom: 1px solid var(--brd, #e5e7eb); margin-bottom: 8px;
         }
+
+        /* ─── EXPLORE FULLSCREEN POST MODAL (one modal, every surface) ───
+           Moved from index.html so Search/Notifications/Notes/shared
+           render byte-identical to Home. z-index above page chrome
+           (tabs/bottom nav) and below comments/share/repost sheets. */
+        .explore-fullscreen {
+            position: fixed;
+            inset: 0;
+            background: var(--bg, #fff);
+            display: flex;
+            flex-direction: column;
+            transform: translateY(100%);
+            transition: transform .35s cubic-bezier(.4, 0, .2, 1);
+            padding-top: var(--safe-top, env(safe-area-inset-top));
+            z-index: 12000;
+            overflow: hidden !important;
+            font-family: 'Inter', Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        .explore-fullscreen.open { transform: none; }
+        .explore-fullscreen-header {
+            position: relative;
+            z-index: 10;
+            background: var(--bg2, #fff);
+            border-bottom: 1px solid var(--brd, #e5e7eb);
+            padding: 10px 16px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-shrink: 0;
+            justify-content: space-between;
+        }
+        .explore-fullscreen-header .explore-category-name {
+            font-weight: 600;
+            font-size: .85rem;
+            color: var(--muted, #6b7280);
+            max-width: 60%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            text-align: right;
+        }
+        #explore-fullscreen-content {
+            flex: 1 1 0;
+            min-height: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+            -webkit-overflow-scrolling: touch;
+            padding-bottom: 20px;
+            overscroll-behavior-y: contain;
+        }

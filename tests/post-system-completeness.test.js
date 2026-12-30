@@ -101,24 +101,25 @@ test('standalone completeness: video, comment modal, share/repost sheets', { tim
 
     // Comment icon: fullscreen post + comments, card inside, visible.
     await page.evaluate(() => document.querySelector('.comment-btn').click());
-    await page.waitForSelector('#lightboxCommentsOverlay.fu-post-comments-full.open');
-    // Opacity transitions over 250ms; wait for it to finish.
-    await page.waitForFunction(() =>
-      getComputedStyle(document.getElementById('lightboxCommentsOverlay')).opacity === '1');
+    await page.waitForSelector('#explore-fullscreen.open');
     const modal = await page.evaluate(() => {
-      const o = document.getElementById('lightboxCommentsOverlay');
-      const sheet = o.querySelector('.lightbox-comments-sheet');
+      const o = document.getElementById('explore-fullscreen');
       const cs = getComputedStyle(o);
-      return { opacity: cs.opacity, height: sheet.getBoundingClientRect().height,
-        vh: innerHeight, card: !!o.querySelector('fu-post-card'),
+      return { opacity: cs.opacity, height: o.getBoundingClientRect().height,
+        vh: innerHeight, card: !!o.querySelector('.single-post-container'),
+        header: !!document.getElementById('explore-back-btn'),
+        replies: o.textContent.includes('Replies'),
+        composer: !!document.getElementById('explore-comment-textarea'),
         blackViewer: !!document.querySelector('#lightbox.show') };
     });
     assert.equal(modal.opacity, '1');
+    assert.equal(modal.header, true); assert.equal(modal.replies, true);
+    assert.equal(modal.composer, true);
     assert.ok(Math.abs(modal.height - modal.vh) <= 2, 'fullscreen height ' + JSON.stringify(modal));
     assert.equal(modal.card, true);
     assert.equal(modal.blackViewer, false);
     await page.evaluate(() => window.FreeUpperPostSystem.close());
-    await page.waitForFunction(() => !document.querySelector('#lightboxCommentsOverlay.open'));
+    await page.waitForFunction(() => !document.querySelector('#explore-fullscreen.open'));
 
     // Media tap: black fullscreen viewer, visible (no blank/white).
     await page.evaluate(() => document.querySelector('[data-gallery-post]').click());
@@ -152,12 +153,12 @@ test('completeness boundaries: no blocking font import, unified pins, checklist 
   // comments overlay (12100) and share sheet (12200).
   const repostZ = cardCss.match(/\.repost-modal-overlay \{[\s\S]*?z-index: (\d+);/);
   assert.ok(repostZ && Number(repostZ[1]) > 12200, 'repost overlay above viewer: ' + (repostZ && repostZ[1]));
-  assert.match(sw, /freeupper-pwa-v77-post-completeness-v1/);
-  assert.match(sw, /APP_VERSION = '2\.5\.10'/);
+  assert.match(sw, /freeupper-pwa-v78-post-modal-parity-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.11'/);
   for (const f of ['post-media.js', 'post-card.js', 'post-data.js', 'post-engagement.js',
     'post-viewer.js', 'post-runtime.js', 'post-card.css', 'post-viewer.css'])
-    assert.ok(sw.includes('./' + f + '?v=post-completeness-v1'), f + ' precache pin unified');
+    assert.ok(sw.includes('./' + f + '?v=post-modal-parity-v1'), f + ' precache pin unified');
   assert.ok(!searchJs.includes("vid.preload = 'none'"), 'Search video not preload-blocked');
-  assert.match(viewerCss, /fu-post-comments-full/, 'fullscreen post+comments mode styled');
+  assert.match(viewerCss, /\.explore-fullscreen \{/, 'identical Home post modal styled standalone');
   assert.match(docs, /Completeness checklist/, 'checklist documented');
 });

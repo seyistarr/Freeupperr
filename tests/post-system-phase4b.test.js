@@ -134,8 +134,8 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
             /src=["']\/?(?:js\/freeupper-routes|theme|js\/freeupper-time|post-media|post-card|post-data|post-engagement|post-viewer|post-runtime|notification)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
-          .replace('<script src="notification.js?v=post-completeness-v1" defer></script>',
-            `<script>${mockScript}</script><script src="notification.js?v=post-completeness-v1" defer></script>`);
+          .replace('<script src="notification.js?v=post-modal-parity-v1" defer></script>',
+            `<script>${mockScript}</script><script src="notification.js?v=post-modal-parity-v1" defer></script>`);
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript'
         : path.endsWith('.css') ? 'text/css' : 'text/html');
@@ -237,10 +237,9 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
       document.activeElement && document.activeElement.dataset.postId), 'post-img', 'focus returns to row');
     assert.equal(page.url(), urlBefore);
 
-    // Comment (video): comments sheet opens, target reply focused/highlighted.
+    // Comment (video): identical Home post modal, target focused.
     await page.locator('.notif-row[data-post-id="post-vid"]').click();
-    await page.waitForSelector('#lightbox.show');
-    await page.waitForSelector('#lightboxCommentsOverlay.open');
+    await page.waitForSelector('#explore-fullscreen.open');
     await page.waitForSelector('[data-comment-id="c-target"].fu-comment-focus');
     assert.equal(page.url(), urlBefore, 'no navigation on comment tap');
     const focusedVisible = await page.evaluate(() => {
@@ -250,22 +249,22 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
     });
     assert.equal(focusedVisible, true, 'target comment scrolled into view');
     // Reply in place.
-    await page.fill('#lightbox-comment-textarea', 'Reply from notifications');
-    await page.locator('#lightbox-comment-submit-btn').click();
+    await page.fill('#explore-comment-textarea', 'Reply from notifications');
+    await page.locator('#explore-comment-submit-btn').click();
     await page.waitForTimeout(200);
     calls = await page.evaluate(() => window.__calls.map(c => c[0]));
     assert.ok(calls.includes('addComment'), 'comment posted in place');
     await page.evaluate(() => window.FreeUpperPostSystem.close());
-    await page.waitForFunction(() => !document.querySelector('#lightbox.show'));
+    await page.waitForFunction(() => !document.querySelector('#explore-fullscreen.open'));
 
-    // Mention (text post): single mode card + focused comment, no navigation.
+    // Mention (text post): same identical modal + focused comment.
     await page.locator('.notif-row[data-post-id="post-text"]').click();
-    await page.waitForSelector('#fuSinglePostOverlay.show');
-    assert.match(await page.locator('#fuSinglePostBody').textContent(), /hello/);
+    await page.waitForSelector('#explore-fullscreen.open');
+    assert.match(await page.locator('#explore-fullscreen-content').textContent(), /hello/);
     await page.waitForSelector('[data-comment-id="c-text"].fu-comment-focus');
     assert.equal(page.url(), urlBefore, 'no navigation on text mention tap');
     await page.evaluate(() => window.FreeUpperPostSystem.close());
-    await page.waitForFunction(() => !document.querySelector('#fuSinglePostOverlay.show'));
+    await page.waitForFunction(() => !document.querySelector('#explore-fullscreen.open'));
 
     // Repost of deleted post: toast, stays on Notifications.
     await page.locator('.notif-row[data-post-id="post-gone"]').click();
@@ -291,12 +290,12 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
   ]);
   for (const file of ['post-media.js', 'post-data.js',
     'post-engagement.js', 'post-viewer.js']) {
-    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=post-completeness-v1'), file);
+    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=post-modal-parity-v1'), file);
   }
-  assert.match(html, /post-card\.js\?v=post-completeness-v1/);
-  assert.match(html, /post-runtime\.js\?v=post-completeness-v1/);
-  assert.match(html, /post-card\.css\?v=post-completeness-v1/);
-  assert.match(html, /post-viewer\.css\?v=post-completeness-v1/);
+  assert.match(html, /post-card\.js\?v=post-modal-parity-v1/);
+  assert.match(html, /post-runtime\.js\?v=post-modal-parity-v1/);
+  assert.match(html, /post-card\.css\?v=post-modal-parity-v1/);
+  assert.match(html, /post-viewer\.css\?v=post-modal-parity-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
   assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
   assert.match(js, /FreeUpperPostSystem\.init\(\{\s*surface: 'notifications'/);
@@ -305,8 +304,8 @@ test('Phase 4b boundaries: Notifications installs Post System, Search/Profile un
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   const search = await readFile('search.js', 'utf8');
   assert.match(search, /FreeUpperPostSystem\.open/, 'Search migrated in 4c');
-  assert.match(sw, /APP_VERSION = '2\.5\.10'/);
-  assert.match(sw, /freeupper-pwa-v77-post-completeness-v1/);
-  assert.match(sw, /notification\.js\?v=post-completeness-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.10</);
+  assert.match(sw, /APP_VERSION = '2\.5\.11'/);
+  assert.match(sw, /freeupper-pwa-v78-post-modal-parity-v1/);
+  assert.match(sw, /notification\.js\?v=post-modal-parity-v1/);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.11</);
 });

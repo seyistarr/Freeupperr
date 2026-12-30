@@ -188,6 +188,7 @@
             buildFollowButton: (id, name) => builders().buildFollowButton ? builders().buildFollowButton(id, name) : '',
             getPosts: hostPosts,
             getAppPosts: hostAppPosts,
+            onExploreBack: config.onExploreBack,
         });
     }
 
@@ -211,7 +212,7 @@
                 // surface remains open, or the row focus is consumed
                 // while the viewer is still up.
                 const viewerStillOpen = document.querySelector(
-                    '#lightbox.show, #fuSinglePostOverlay.show, #lightboxCommentsOverlay.open.fu-post-comments-full');
+                    '#lightbox.show, #fuSinglePostOverlay.show, #explore-fullscreen.open, #lightboxCommentsOverlay.open');
                 if (event.detail && event.detail.visible === false && returnFocusEl && !viewerStillOpen) {
                     const el = returnFocusEl;
                     returnFocusEl = null;
@@ -264,23 +265,21 @@
         const builders = window.FreeUpperPostBuilders || {};
         const media = builders.getMediaItems ? builders.getMediaItems(post) : [];
         const viewer = window.FreeUpperPostViewer;
-        if (viewer && options.comments && !options.commentId && viewer.openPostComments) {
-            // Comment-icon tap (any consumer): fullscreen post +
-            // comments modal, exactly like Home explore — not the
-            // black media viewer, not a bare comments sheet.
-            // A commentId (Notifications) keeps the media viewer /
-            // single mode with the target comment focused below.
-            viewer.openPostComments(post);
+        if (viewer && (options.comments || options.commentId) && viewer.openPostComments) {
+            // Comment tap (any consumer, incl. Notifications
+            // commentId): the one fullscreen post modal, identical
+            // everywhere — not black viewer, not a bare sheet.
+            viewer.openPostComments(post, { focusComment: !!options.comments && !options.commentId });
             if (options.commentId && viewer.focusComment) {
                 await viewer.focusComment(options.commentId, post.id);
             }
             return { post, close };
         } else if (viewer && media.length && options.mode !== 'single') {
             viewer.open(media, options.mediaIndex || 0, post.id);
-        } else if (viewer && viewer.openSingle) {
-            // Text post (or explicit single mode): full card overlay
-            // owned by the Post System, over the current page.
-            viewer.openSingle(post);
+        } else if (viewer && viewer.openPostComments) {
+            // Text post: same identical Home fullscreen post modal
+            // as every other surface — no single-sheet variant.
+            viewer.openPostComments(post);
         }
         if (viewer && options.commentId && viewer.focusComment) {
             await viewer.focusComment(options.commentId, post.id);
@@ -292,6 +291,7 @@
             window.FreeUpperPostViewer.close();
             if (window.FreeUpperPostViewer.closeComments) window.FreeUpperPostViewer.closeComments();
             if (window.FreeUpperPostViewer.closeSingle) window.FreeUpperPostViewer.closeSingle();
+            if (window.FreeUpperPostViewer.closePostComments) window.FreeUpperPostViewer.closePostComments();
         }
     }
     async function update(postOrId) {

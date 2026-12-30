@@ -13,7 +13,7 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   ]);
   assert.match(html, /<body class="notifications-page">/);
   assert.match(html, /href="\/notifications\.css\?v=2"/);
-  assert.match(html, /src="notification\.js\?v=post-completeness-v1"/);
+  assert.match(html, /src="notification\.js\?v=post-modal-parity-v1"/);
   assert.doesNotMatch(html, /<style>/);
   for (const id of ['bellBadge', 'tabBadge', 'filters', 'listRoot']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /bottom-nav\.css/);
@@ -40,12 +40,12 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   assert.match(js, /e\.key !== 'Escape'/);
   assert.match(js, /Could not mark as read/);
 
-  assert.match(sw, /APP_VERSION = '2\.5\.10'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v77-post-completeness-v1'/);
-  for (const asset of ['./notification.html', './notifications.css?v=2', './notification.js?v=post-completeness-v1']) {
+  assert.match(sw, /APP_VERSION = '2\.5\.11'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v78-post-modal-parity-v1'/);
+  for (const asset of ['./notification.html', './notifications.css?v=2', './notification.js?v=post-modal-parity-v1']) {
     assert.ok(sw.includes(`'${asset}'`), asset);
   }
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.10</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.11</);
   const locale = JSON.parse(en);
   for (const key of [
     'Stay connected with what matters on FreeUpper 💜', 'Notification filters', 'All', 'Follows',
@@ -154,8 +154,8 @@ test('notifications redesign filters, badges, menus, escaping and themes', { tim
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
             /src=["']\/?(?:js\/freeupper-routes|theme|js\/freeupper-time|bottom-nav|side-nav|notification)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
-          .replace('<script src="notification.js?v=post-completeness-v1" defer></script>',
-            `<script>${mockScript}</script><script src="notification.js?v=post-completeness-v1" defer></script>`);
+          .replace('<script src="notification.js?v=post-modal-parity-v1" defer></script>',
+            `<script>${mockScript}</script><script src="notification.js?v=post-modal-parity-v1" defer></script>`);
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html');
       res.end(body);
