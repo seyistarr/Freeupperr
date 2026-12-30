@@ -199,7 +199,7 @@ test('ownership gates: no duplicate Search renderers, Notes back, focus', async 
   assert.match(search, /_discoveryLoaded/);
   assert.doesNotMatch(search, /function onFocus\(\) \{ if \(!currentQuery\) renderDiscovery\(\); \}/);
   // Notes back closes in place; parent recovery exists.
-  assert.match(index, /profileNotesEmbedded/);
+  assert.match(index, /get\('profileNotes'\) === '1'[\s\S]{0,200}closePostComments/);
   assert.match(index, /fu-notes-close-viewer/);
   assert.match(profileContent, /fu-notes-close-viewer/);
   // Documented mount/open API + adapters.

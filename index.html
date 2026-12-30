@@ -3724,10 +3724,13 @@
                     history.back();
                     return;
                 }
-                if (profileNotesEmbedded) {
-                    // Close in place; closePostComments emits the one
-                    // fu:viewer-overlay(false) the Notes bridge turns
-                    // into fu-notes-overlay(false) for the parent.
+                // Profile Notes reuses the profile-overlay embed flag,
+                // but its parent (profile-content.js) only speaks
+                // fu-notes-overlay — no fu-profile-detail-back handler.
+                // Notes back closes in place; closePostComments emits
+                // the one fu:viewer-overlay(false) the bridge turns
+                // into fu-notes-overlay(false) for the parent.
+                if (profileDetailEmbedded && new URLSearchParams(location.search).get('profileNotes') === '1') {
                     window.FreeUpperPostViewer?.closePostComments();
                     return;
                 }
@@ -4466,13 +4469,6 @@
             // Profile retains its own document; this opt-in bridge reuses this renderer.
             const profileDetailEmbedded = window.parent !== window && new URLSearchParams(location.search).get('from') === 'profile-overlay';
             const profileDetailShell = profileDetailEmbedded && new URLSearchParams(location.search).get('profileShell') === '1';
-            // Profile Notes reuses the same embed flag as profile
-            // detail, but its parent (profile-content.js) only speaks
-            // fu-notes-overlay — it has no fu-profile-detail-back
-            // handler. Notes back must close the viewer in place so
-            // exactly one overlay-close reaches the parent and the
-            // iframe/scroll/tabs restore.
-            const profileNotesEmbedded = profileDetailEmbedded && new URLSearchParams(location.search).get('profileNotes') === '1';
             let profileDetailVisible = true;
             function profileDetailMessage(type, data = {}) {
                 if (profileDetailEmbedded) window.parent.postMessage({ type, ...data }, location.origin);
