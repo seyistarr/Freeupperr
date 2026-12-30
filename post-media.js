@@ -155,7 +155,7 @@
                         if (!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(id)) return '';
                         const kind = item.type === 'video' ? 'video' : 'image';
                         const poster = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.thumbnailAssetId || '') ? item.thumbnailAssetId : '';
-                        return '<div class="ig-media-container' + (kind === 'video' ? ' ig-video-wrap' : '') + ' fu-protected-media-placeholder" data-protected-asset="' + id +
+                        return '<div class="ig-media-container fu-protected-media-placeholder" data-protected-asset="' + id +
                             '" data-protected-kind="' + kind + '"' + (poster ? ' data-protected-poster="' + poster + '"' : '') + ' role="status">Loading protected ' + kind + '…</div>';
                     }).join('');
                     return tiles || '<div class="ig-media-container fu-protected-media-placeholder" role="status">Protected media unavailable</div>';
@@ -189,7 +189,7 @@
                           `;
                         }
                         return `<div class="ig-video-wrap" data-gallery-post="${p.id}" data-gallery-index="0">
-                            <video src="${item.url}" playsinline webkit-playsinline="true" muted preload="metadata" onloadeddata="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')" onplaying="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')" onerror="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')"></video>
+                            <video src="${item.url}" playsinline webkit-playsinline="true" muted preload="metadata" onloadeddata="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')" onplaying="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')"></video>
                             <div class="video-loading-overlay"><div class="spinner"></div></div>
                           </div>`;
                     }
@@ -295,6 +295,14 @@
             '.ig-video-wrap video, .video-container video, .media-scroll-row video, ' +
             '[data-fu-inline-video], .fu-protected-media-placeholder video');
         videos.forEach(vid => {
+            if (!vid._fuErrorWired) {
+                vid._fuErrorWired = true;
+                vid.addEventListener('error', () => {
+                    const overlay = vid.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay');
+                    if (overlay) overlay.classList.add('hide');
+                    _inlinePause(vid);
+                }, true);
+            }
             if (vid.preload === 'none') vid.preload = 'metadata';
             vid.muted = true;
             vid.setAttribute('playsinline', '');
@@ -321,7 +329,7 @@
     // Protected videos hydrate asynchronously through the authorized
     // client; when one lands in the DOM it joins the same inline
     // lifecycle instead of sitting as a dead spinner/controls video.
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('fu:protected-media-loaded', event => {
             const node = event.detail && event.detail.node;
             if (node && node.isConnected) initInlineMedia(node);
