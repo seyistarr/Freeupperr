@@ -4,13 +4,12 @@ import { readFile } from 'node:fs/promises';
 
 const create = await readFile(new URL('../create.html', import.meta.url), 'utf8');
 const posts = await readFile(new URL('../posts.js', import.meta.url), 'utf8');
-const home = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const home = await readFile(new URL('../post-engagement.js', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../supabase/migrations/20261214180000_edit_post_with_composer.sql', import.meta.url), 'utf8');
 
-test('homepage Edit Post opens the shared create composer with the post id', () => {
-  assert.match(home, /navWindow\.location\.href\s*=\s*'\/create\?edit='\s*\+\s*encodeURIComponent\(postId\)/);
-  assert.match(home, /post\.user_id !== cu\.id/);
-  assert.match(home, /post\.visibility !== 'public'/);
+test('canonical share Edit Post opens the shared create composer with the post id', () => {
+  assert.match(home, /'\/create\?edit='\s*\+\s*encodeURIComponent\(id\)/);
+  assert.match(home, /isOwner && post\.visibility === 'public'/);
 });
 
 test('edit composer loads the original post and restores text and media', () => {
