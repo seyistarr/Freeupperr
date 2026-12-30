@@ -247,6 +247,8 @@
     function getCurrentUser() {
         if (config.auth && config.auth.getCurrentUser) return config.auth.getCurrentUser();
         if (typeof window.getCurrentUser === 'function') return window.getCurrentUser();
+        if (window.AuthUser && typeof window.AuthUser.getCurrentUser === 'function')
+            return window.AuthUser.getCurrentUser();
         return { id: 'guest', isLoggedIn: false };
     }
     const rel = () => config.relationship || {};

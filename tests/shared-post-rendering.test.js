@@ -20,14 +20,12 @@ test('enriched shared post keeps its real count and liked state', () => {
   assert.match(result, /reaction-count">3</);
   assert.match(result, /reaction-btn reacted/);
 });
-const loaded = mediaHtml.match(/onloadeddata="([^"]*video-loading-overlay[^\"]*)"/)?.[1];
-assert.ok(loaded, 'video loading handler must be present');
-const onLoaded = new Function(loaded);
-test('video load callback tolerates absent wrapper', () => {
-  assert.doesNotThrow(() => onLoaded.call({ closest: () => null }));
-});
-test('video load callback still hides a present loading overlay', () => {
-  let hidden = false;
-  onLoaded.call({ closest: () => ({ querySelector: () => ({ classList: { add(value) { hidden = value === 'hide'; } } }) }) });
-  assert.equal(hidden, true);
+// Loader lifecycle is owned by the shared media controller
+// (v2.5.15), not inline HTML handlers.
+test('video loader is controller-owned, no inline handlers', () => {
+  assert.doesNotMatch(mediaHtml, /onloadeddata=|onplaying=/);
+  assert.match(mediaHtml, /data-fu-video-loader/);
+  assert.match(mediaHtml, /_wireVideoLoader/);
+  assert.match(mediaHtml, /'waiting', 'stalled'/);
+  assert.match(mediaHtml, /'playing', 'canplay', 'loadeddata', 'pause', 'ended', 'error', 'emptied'/);
 });

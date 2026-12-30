@@ -712,7 +712,7 @@
                           <div class="replies-views-line">${svgEye()}<span>${formatCount(post.views||0)} views</span></div>
                           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
                             <h3 class="font-heading font-extrabold text-lg" style="color:var(--text);margin:0;">Replies</h3>
-                            <button class="comment-sort-btn" id="commentSortBtn">
+                            <button type="button" class="comment-sort-btn" id="commentSortBtn" data-fu-comment-sort data-list-id="comments-list" data-label-id="commentSortLabel">
                               <span id="commentSortLabel">${getCommentSort(post.id)==='recent'?'Recent':'Top'}</span>${svgChevronDown()}
                             </button>
                           </div>
@@ -807,6 +807,7 @@
     function openPostComments(post, opts) {
         if (!post || !post.id) return false;
         ensureViewer();
+        setupCommentControlsDelegation();
         if (opts && opts.surface) S._surface = opts.surface;
         setupExploreModal();
         const fs = document.getElementById('explore-fullscreen');
@@ -1314,7 +1315,7 @@
                 <div class="lb-sheet-meta-row">
                     <span class="lb-sheet-views">${svgEye()}${formatCount(post.views||0)} views</span>
                     <span class="lb-sheet-date">${formatRelativeTime(post.timestamp || post.date)}</span>
-                    <button class="comment-sort-btn" id="lightboxCommentSortBtn">
+                    <button type="button" class="comment-sort-btn" id="lightboxCommentSortBtn" data-fu-comment-sort data-list-id="lightbox-comments-list" data-label-id="lightboxCommentSortLabel">
                         <span id="lightboxCommentSortLabel">${sortLbl}</span>${svgChevronDown()}
                     </button>
                 </div>
@@ -1323,6 +1324,7 @@
 
     function openLightboxCommentsSheet(postId) {
         ensureViewer();
+        setupCommentControlsDelegation();
         window.FUSound?.interaction?.('comment');
         const overlay = document.getElementById('lightboxCommentsOverlay');
         if (!overlay) return;
@@ -1345,8 +1347,6 @@
             header.appendChild(card);
         } else if (header) {
             header.innerHTML = buildLbSheetHeaderHTML(post);
-            const sortBtn = header.querySelector('#lightboxCommentSortBtn');
-            if (sortBtn) sortBtn.onclick = () => openCommentSortModal(postId, 'lightbox-comments-list', 'lightboxCommentSortLabel');
             const authorRow = header.querySelector('.lb-sheet-author-row');
             if (authorRow) authorRow.addEventListener('click', (e) => {
                 if (e.target.closest('.follow-btn')) return;
@@ -1483,6 +1483,23 @@
         if (mediaRemoveBtn) mediaRemoveBtn.addEventListener('click', () => clearCommentMedia('lightbox'));
     }
 
+    // One comment-surface resolution for every shared control
+    // (sort, menus, expand, edit/delete/pin): whichever viewer
+    // surface is actually open owns the refresh — never a
+    // hardcoded explore list while the lightbox sheet is showing.
+    function activeCommentSurface(postId) {
+        const exploreOpen = document.getElementById('explore-fullscreen')?.classList.contains('open');
+        if (exploreOpen) return { postId: postId || S.currentPostId, listId: 'comments-list' };
+        const sheetOpen = document.getElementById('lightboxCommentsOverlay')?.classList.contains('open');
+        if (sheetOpen) return { postId: postId || S._lightboxCommentsPostId, listId: 'lightbox-comments-list' };
+        return { postId: postId || S.currentPostId || S._lightboxCommentsPostId ||
+            (S._galleryState && S._galleryState.postId), listId: 'comments-list' };
+    }
+    function refreshActiveComments(postId) {
+        const surface = activeCommentSurface(postId);
+        if (surface.postId) return refreshCommentsList(surface.postId, surface.listId);
+    }
+
     // ─── COMMENT SORT ────────────────────────────────────────────────
     function getCommentSort(postId) { return S.currentCommentSort[postId] || 'top'; }
 
@@ -1491,22 +1508,32 @@
         labelId = labelId || 'commentSortLabel';
         let modal = document.getElementById('commentSortModal');
         if (!modal) {
+            // Same structure Home ships statically; presentation is
+            // owned by post-viewer.css on every consumer.
             modal = document.createElement('div');
             modal.id = 'commentSortModal';
             modal.className = 'comment-sort-modal';
-            modal.innerHTML = '<div class="report-reason-option" data-sort="top">Top</div>' +
-                '<div class="report-reason-option" data-sort="recent">Recent</div>';
+            modal.innerHTML = '<div class="comment-sort-sheet">' +
+                '<h3>Sort replies</h3>' +
+                '<div class="report-reason-option" data-sort="top"><span>Top</span><span class="dot"></span></div>' +
+                '<div class="report-reason-option" data-sort="recent" style="border-bottom:none;"><span>Recent</span><span class="dot"></span></div>' +
+                '</div>';
             document.body.appendChild(modal);
         }
+        // Backdrop tap closes — owned here, not by a page handler.
+        modal.onclick = (e) => { if (e.target === modal) closeCommentSortModal(); };
         const active = getCommentSort(postId);
         modal.querySelectorAll('.report-reason-option').forEach(opt => {
             opt.classList.toggle('selected', opt.dataset.sort === active);
             opt.onclick = () => {
                 S.currentCommentSort[postId] = opt.dataset.sort;
-                const lbl = document.getElementById(labelId);
-                if (lbl) lbl.textContent = opt.dataset.sort === 'top' ? 'Top' : 'Recent';
+                ['commentSortLabel', 'lightboxCommentSortLabel', labelId].forEach(id => {
+                    const lbl = id && document.getElementById(id);
+                    if (lbl) lbl.textContent = opt.dataset.sort === 'top' ? 'Top' : 'Recent';
+                });
                 closeCommentSortModal();
-                refreshCommentsList(postId, listId);
+                const surface = activeCommentSurface(postId);
+                refreshCommentsList(postId, surface.listId || listId);
             };
         });
         modal.classList.add('open');
@@ -1595,7 +1622,7 @@
             rh = `<div class="replies-thread">${shown.map(r => renderReplyItem(r, allComments, postId)).join('')}</div>`;
         }
         if (hiddenCount > 0) {
-            rh += `<button type="button" class="view-replies-btn expand-replies-btn" data-comment-id="${c.id}" data-post-id="${postId}">${svgChevronDown()} View ${formatCount(hiddenCount)} ${shown.length ? 'more ' : ''}repl${hiddenCount !== 1 ? 'ies' : 'y'} <span class="reply-sort-toggle" onclick="event.stopPropagation();openCommentSortModal('${postId}')">▾</span></button>`;
+            rh += `<button type="button" class="view-replies-btn expand-replies-btn" data-comment-id="${c.id}" data-post-id="${postId}">${svgChevronDown()} View ${formatCount(hiddenCount)} ${shown.length ? 'more ' : ''}repl${hiddenCount !== 1 ? 'ies' : 'y'} <span class="reply-sort-toggle" data-fu-comment-sort data-post-id="${postId}">▾</span></button>`;
         } else if (userExpanded && ordered.length > ownerReplies.length) {
             rh += `<button type="button" class="hide-replies-btn collapse-replies-btn" data-comment-id="${c.id}" data-post-id="${postId}">${svgChevronUp()} Hide replies</button>`;
         }
@@ -1607,7 +1634,7 @@
         const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(verifiedStatus) : '';
         const renderedMsg = linkifyContent(c.message, c.mentions);
         const commentMediaHtml = c.imageUrl
-            ? `<img class="comment-media" src="${escapeHtml(c.imageUrl)}" alt="Comment media" loading="lazy" onclick="event.stopPropagation(); window.openCommentImageViewer(this.currentSrc || this.src)">`
+            ? `<img class="comment-media" src="${escapeHtml(c.imageUrl)}" alt="Comment media" loading="lazy" data-fu-comment-media>`
             : '';
 
         const _ov = S.locallyLikedComments.get(c.id);
@@ -1623,7 +1650,7 @@
                         <div class="comment-username" data-user-id="${c.userId}">${pinnedBadgeHtml}${escapeHtml(username)} ${badgeHtml}</div>
                         <div class="comment-menu-actions">
                             ${(isPostOwner && isLiked) ? `<span class="owner-like-badge"><svg viewBox="0 0 24 24" fill="#DC2626" stroke="#DC2626"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></span>` : ''}
-                            <button class="comment-menu-btn-top" onclick="openCommentActionsMenu(event, '${c.id}', ${isMine}, ${isPostOwner}, ${isPinned})">⋯</button>
+                            <button type="button" class="comment-menu-btn-top" data-fu-comment-menu data-comment-id="${c.id}" data-post-id="${postId}" aria-label="Comment actions">⋯</button>
                         </div>
                     </div>
                     <div class="comment-text${il?' collapsed':''}" data-cid="${c.id}" data-edit-message="${escapeHtml(cleanReplyEditText(c.message, ''))}">${renderedMsg}${editedTagHtml}</div>
@@ -1665,7 +1692,7 @@
         const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(verifiedStatus) : '';
         const renderedMsg = linkifyContent(cleanReplyEditText(r.message, ru), r.mentions);
         const replyMediaHtml = r.imageUrl
-            ? `<img class="reply-media" src="${escapeHtml(r.imageUrl)}" alt="Reply media" loading="lazy" onclick="event.stopPropagation(); window.openCommentImageViewer(this.currentSrc || this.src)">`
+            ? `<img class="reply-media" src="${escapeHtml(r.imageUrl)}" alt="Reply media" loading="lazy" data-fu-comment-media>`
             : '';
 
         const _ov = S.locallyLikedComments.get(r.id);
@@ -1681,7 +1708,7 @@
                         <div class="reply-username" data-user-id="${r.userId}">${escapeHtml(username)} ${badgeHtml}</div>
                         <div class="reply-menu-actions">
                             ${(isPostOwner && isLiked) ? `<span class="owner-like-badge"><svg viewBox="0 0 24 24" fill="#DC2626" stroke="#DC2626"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></span>` : ''}
-                            <button class="reply-menu-btn-top" onclick="openCommentActionsMenu(event, '${r.id}', ${isMine}, ${isPostOwner}, false)">⋯</button>
+                            <button type="button" class="reply-menu-btn-top" data-fu-comment-menu data-comment-id="${r.id}" data-post-id="${postId}" data-is-reply="1" aria-label="Reply actions">⋯</button>
                         </div>
                     </div>
                     <div class="comment-text reply-text${il?' collapsed':''}" data-cid="${r.id}" data-edit-message="${escapeHtml(cleanReplyEditText(r.message, ru))}">${mn}${renderedMsg}${editedTagHtml}</div>
@@ -1700,7 +1727,7 @@
     }
 
     // ─── COMMENT ACTION FUNCTIONS ──────────────────────────────────
-    function openCommentActionsMenu(event, commentId, isMine, isPostOwner, isPinned) {
+    function openCommentActionsMenu(event, commentId, isMine, isPostOwner, isPinned, opts) {
         try {
             event.stopPropagation();
             closeActionSheet();
@@ -1715,7 +1742,7 @@
             let buttons = '';
             if (isMine) buttons += `<button data-action="edit">${icons.edit} Edit comment</button>`;
             if (isMine || isPostOwner) buttons += `<button data-action="delete" class="danger">${icons.delete} Delete comment</button>`;
-            if (isPostOwner) buttons += `<button data-action="pin">${icons.pin} ${isPinned ? 'Unpin comment' : 'Pin comment'}</button>`;
+            if (isPostOwner && !(opts && opts.isReply)) buttons += `<button data-action="pin">${icons.pin} ${isPinned ? 'Unpin comment' : 'Pin comment'}</button>`;
             if (!isMine) buttons += `<button data-action="report" class="danger">${icons.report} Report comment</button>`;
 
             if (!buttons) { showToast(fuT("Nothing to do here"), "o"); return; }
@@ -1741,9 +1768,10 @@
                     try {
                         const action = btn.dataset.action;
                         closeActionSheet();
-                        if (action === 'edit') startEditComment(commentId);
-                        else if (action === 'delete') confirmDeleteComment(commentId);
-                        else if (action === 'pin') togglePinCommentUI(commentId);
+                        const menuPostId = opts && opts.postId;
+                        if (action === 'edit') startEditComment(commentId, menuPostId);
+                        else if (action === 'delete') confirmDeleteComment(commentId, menuPostId);
+                        else if (action === 'pin') togglePinCommentUI(commentId, menuPostId);
                         else if (action === 'report') reportCommentUI(commentId);
                     } catch (innerErr) {
                         console.error('Comment action failed:', innerErr);
@@ -1779,7 +1807,7 @@
         }
         return value.replace(/(?:\s*\(edited\))+\s*$/gi, '').trim();
     }
-    function startEditComment(commentId) {
+    function startEditComment(commentId, postId) {
         const el = document.querySelector('.comment-text[data-cid="' + commentId + '"]');
         if (!el) return;
         const originalHtml = el.innerHTML;
@@ -1801,7 +1829,7 @@
             try {
                 await window.PostsAPI.editComment(commentId, newText);
                 showToast(fuT('Comment updated'), 'g');
-                refreshCommentsList(S.currentPostId, 'comments-list');
+                refreshActiveComments(postId);
             } catch (err) {
                 showToast(err.message || 'Failed to edit comment', 'r');
                 el.innerHTML = originalHtml;
@@ -1809,7 +1837,7 @@
         };
     }
 
-    function confirmDeleteComment(commentId) {
+    function confirmDeleteComment(commentId, postId) {
         const backdrop = document.createElement('div');
         backdrop.className = 'confirm-modal-backdrop';
         backdrop.innerHTML = `<div class="confirm-modal">
@@ -1833,10 +1861,11 @@
                 window.PostsAPI.deleteComment(commentId)
                     .then(() => {
                         showToast(fuT('Comment deleted'), 'g');
-                        const p = ctxAppPosts().find(p => p.id === S.currentPostId);
+                        const delPostId = postId || activeCommentSurface().postId;
+                        const p = ctxAppPosts().find(p => p.id === delPostId);
                         if (p) p.comments = Math.max(0, getCommentCount(p) - 1);
-                        updateCommentCount(S.currentPostId);
-                        refreshCommentsList(S.currentPostId, 'comments-list');
+                        updateCommentCount(delPostId);
+                        refreshActiveComments(postId);
                     })
                     .catch(err => showToast(err.message || 'Failed to delete comment', 'r'));
             } catch (err) {
@@ -1846,12 +1875,12 @@
         };
     }
 
-    function togglePinCommentUI(commentId) {
+    function togglePinCommentUI(commentId, postId) {
         try {
             window.PostsAPI.togglePinComment(commentId)
                 .then(({ pinned }) => {
                     showToast(pinned ? 'Comment pinned' : 'Comment unpinned', 'g');
-                    refreshCommentsList(S.currentPostId, 'comments-list');
+                    refreshActiveComments(postId);
                 })
                 .catch(err => showToast(err.message || 'Failed to pin comment', 'r'));
         } catch (err) {
@@ -1943,14 +1972,59 @@
 
     function expandReplies(commentId, postId) { S.expandedThreads.set(commentId, (S.expandedThreads.get(
             commentId) || 0) + REPLY_BATCH);
-        refreshCommentsList(postId, 'comments-list'); }
+        refreshActiveComments(postId); }
 
     function collapseReplies(commentId, postId) { S.expandedThreads.delete(commentId);
-        refreshCommentsList(postId, 'comments-list'); }
+        refreshActiveComments(postId); }
 
     function loadMoreComments(postId) { setCommentsVisible(postId, getVisibleComments(postId) +
             COMMENT_LOAD_MORE);
-        refreshCommentsList(postId, 'comments-list'); }
+        refreshActiveComments(postId); }
+
+    // ONE delegated binding owns comment sort, three-dot menus and
+    // comment media on every surface (explore modal, lightbox
+    // sheet, any consumer). No inline handlers, no page globals,
+    // no per-surface onclick wiring. Permissions are derived at
+    // tap time from the shared cache + current user, never baked
+    // into rendered HTML.
+    let _commentControlsWired = false;
+    function setupCommentControlsDelegation() {
+        if (_commentControlsWired || typeof document === 'undefined') return;
+        _commentControlsWired = true;
+        document.addEventListener('click', e => {
+            const sortEl = e.target.closest('[data-fu-comment-sort]');
+            if (sortEl) {
+                e.preventDefault(); e.stopPropagation();
+                const surface = activeCommentSurface(sortEl.dataset.postId);
+                openCommentSortModal(surface.postId,
+                    sortEl.dataset.listId || surface.listId,
+                    sortEl.dataset.labelId || undefined);
+                return;
+            }
+            const menuBtn = e.target.closest('[data-fu-comment-menu]');
+            if (menuBtn) {
+                const commentId = menuBtn.dataset.commentId;
+                const surface = activeCommentSurface(menuBtn.dataset.postId);
+                const postId = surface.postId;
+                const comments = S._commentsCache[postId] || [];
+                const comment = comments.find(c => String(c.id) === String(commentId));
+                const cu = getCurrentUser();
+                const post = ctxAppPosts().find(p => p.id === postId) ||
+                    (window.FreeUpperPostData && window.FreeUpperPostData.get(postId));
+                const isMine = !!(cu && comment && String(cu.id) === String(comment.userId));
+                const isPostOwner = !!(cu && post && String(post.user_id) === String(cu.id));
+                openCommentActionsMenu(e, commentId, isMine, isPostOwner,
+                    !!(comment && comment.pinned),
+                    { postId, isReply: menuBtn.dataset.isReply === '1' || !!(comment && comment.parentId) });
+                return;
+            }
+            const mediaEl = e.target.closest('[data-fu-comment-media]');
+            if (mediaEl) {
+                e.stopPropagation();
+                openCommentImageViewer(mediaEl.currentSrc || mediaEl.src);
+            }
+        });
+    }
 
     // ─── setupCommentListDelegation ─────────────────────────────────
     function setupCommentListDelegation(container, postId) {
@@ -1981,7 +2055,7 @@
             }
             if (t.closest('.expand-replies-btn')) {
                 const btn = t.closest('.expand-replies-btn');
-                if (e.target.closest('.reply-sort-toggle')) { openCommentSortModal(pid()); return; }
+                if (e.target.closest('.reply-sort-toggle')) return; // shared delegation owns sort
                 const ci = btn.dataset.commentId;
                 if (ci) expandReplies(ci, pid());
                 return;
@@ -2002,7 +2076,6 @@
                 else showToast(fuT('User not found'));
                 return;
             }
-            if (t.closest('#commentSortBtn')) { openCommentSortModal(pid()); return; }
         });
     }
 
@@ -2162,7 +2235,7 @@
                 const topAncestorId = findTopAncestorId(pi, existingComments) || pi;
                 S.expandedThreads.set(topAncestorId, (S.expandedThreads.get(topAncestorId) || 0) + 1);
             }
-            await refreshCommentsList(S.currentPostId, 'comments-list');
+            await refreshActiveComments(S.currentPostId);
             updateCommentCount(S.currentPostId);
             showToast(pi ? 'Reply posted' : 'Comment posted');
         } catch (err) {
@@ -2207,7 +2280,7 @@
                 const topAncestorId = findTopAncestorId(pi, existingComments) || pi;
                 S.expandedThreads.set(topAncestorId, (S.expandedThreads.get(topAncestorId) || 0) + 1);
             }
-            await refreshCommentsList(S.currentPostId, 'comments-list');
+            await refreshActiveComments(S.currentPostId);
             updateCommentCount(S.currentPostId);
             showToast(pi ? 'Reply posted' : 'Comment posted');
         } catch (err) {
