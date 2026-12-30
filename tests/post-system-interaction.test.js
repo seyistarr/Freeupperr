@@ -4,10 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 
-// Interaction ownership completeness (v2.5.15): visual reuse is not
+// Interaction ownership completeness (v2.5.16): visual reuse is not
 // enough — loader, comment sorting and three-dot menus are owned by
 // the shared Post System on every consumer. Reproduced first on
-// v2.5.15: loader never re-showed on stall and relied on inline
+// v2.5.16: loader never re-showed on stall and relied on inline
 // handlers; sort wiring was split (explore delegation vs lightbox
 // onclick vs inline reply toggle); menus used inline handlers with
 // permissions baked into HTML, pin offered on replies, and
@@ -45,8 +45,8 @@ test('interaction controls have one shared owner (static gates)', async () => {
   assert.doesNotMatch(viewer, /refreshCommentsList\(S\.currentPostId, 'comments-list'\)/,
     'no hardcoded explore refresh from shared controls');
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.15'/);
-  assert.match(sw, /freeupper-pwa-v82-post-interaction-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.16'/);
+  assert.match(sw, /freeupper-pwa-v83-post-show-more-v1/);
 });
 
 test('notes and search: loader, sorting, menus work identically', { timeout: 90000 }, async () => {

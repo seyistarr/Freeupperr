@@ -21,7 +21,7 @@ test('enriched shared post keeps its real count and liked state', () => {
   assert.match(result, /reaction-btn reacted/);
 });
 // Loader lifecycle is owned by the shared media controller
-// (v2.5.15), not inline HTML handlers.
+// (v2.5.16), not inline HTML handlers.
 test('video loader is controller-owned, no inline handlers', () => {
   assert.doesNotMatch(mediaHtml, /onloadeddata=|onplaying=/);
   assert.match(mediaHtml, /data-fu-video-loader/);

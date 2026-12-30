@@ -1873,6 +1873,33 @@ window.FreeUpperPostCard={render:buildPostHTML};
         if (hooks.repostOpen) return hooks.repostOpen(postId);
     }
 
+
+    // Show more/less is owned by the shared Post System: the card
+    // emits fu:content-toggle and this controller expands/collapses
+    // in place on whichever surface mounted the card. No page
+    // (Home foryou.js included) provides its own handler.
+    function contentToggle(detail) {
+        const d = detail || {};
+        const btn = d.source;
+        const root = d.article || (btn && btn.closest('article, fu-post-card, .single-post-container'));
+        if (!btn || !root) return;
+        const pid = d.postId;
+        const pv = root.querySelector('.preview-text-' + pid) || btn.previousElementSibling?.previousElementSibling;
+        const fl = root.querySelector('.full-text-' + pid) || btn.previousElementSibling;
+        if (!pv || !fl) return;
+        const scrollRoot = d.surface && d.surface.scrollRoot;
+        const scroller = scrollRoot && scrollRoot.nodeType === 1 ? scrollRoot : null;
+        const beforeTop = root.getBoundingClientRect().top;
+        const expanding = fl.classList.contains('hidden');
+        pv.classList.toggle('hidden', expanding);
+        fl.classList.toggle('hidden', !expanding);
+        const label = expanding ? 'Show less' : 'Show more';
+        btn.textContent = window.fuT ? window.fuT(label) : label;
+        btn.setAttribute('aria-expanded', expanding ? 'true' : 'false');
+        const delta = root.getBoundingClientRect().top - beforeTop;
+        if (delta) { if (scroller) scroller.scrollTop += delta; else window.scrollBy(0, delta); }
+    }
+
     const HANDLERS = {
         'fu:quote-open': d => quoteOpen(d),
         'fu:like': d => toggleLike(d.postId),
@@ -1886,6 +1913,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
         'fu:media-open': d => mediaOpen(d.postId, d.mediaIndex, d.source, d.surface),
         'fu:link-open': d => linkOpen(d.url),
         'fu:hashtag-open': d => hashtagOpen(d.hashtag),
+        'fu:content-toggle': d => contentToggle(d),
     };
 
     // Attach default handling to a container (or document). Cards emit
@@ -1899,13 +1927,37 @@ window.FreeUpperPostCard={render:buildPostHTML};
                 handler(event.detail || {});
             });
         });
+        // Legacy fallback cards: Home's createPostCard falls back to the
+        // render-shim HTML string only when FreeUpperPostCard.create()
+        // returns null, which happens only when Custom Elements are
+        // unavailable (defineElements() false). That plain <article> has
+        // no element to emit fu:content-toggle, so the shared controller
+        // also owns a direct .read-more-btn click for any card rendered
+        // outside <fu-post-card>. Component cards are excluded here —
+        // they already emitted the intent above, so no double toggle.
+        // No page (Home included) provides its own Show more handler.
+        target.addEventListener('click', event => {
+            if (event._fuContentToggleHandled) return;
+            const btn = event.target && event.target.closest
+                ? event.target.closest('.read-more-btn') : null;
+            if (!btn || btn.closest('fu-post-card')) return;
+            const article = btn.closest('article, .single-post-container');
+            if (!article) return;
+            event._fuContentToggleHandled = true;
+            event.stopPropagation();
+            contentToggle({
+                source: btn,
+                article,
+                postId: article.dataset ? article.dataset.postId : null,
+            });
+        }, true); // capture: beat page container tap-to-open handlers
         return target;
     }
 
     window.FreeUpperPostEngagement = {
         attach, toggleLike, toggleBookmark, share, repost, follow,
         quoteOpen, openShareSheet, closeShareSheet,
-        commentOpen, mediaOpen, authorOpen, hashtagOpen, linkOpen,
+        commentOpen, mediaOpen, authorOpen, hashtagOpen, linkOpen, contentToggle,
         _setHooks(h) { hooks = h || {}; },
     };
 })();

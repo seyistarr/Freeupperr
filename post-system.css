@@ -1490,6 +1490,16 @@ button.fu-quote-card {
 .fu-preview-author-name{font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .fu-preview-views{font-size:11px;font-weight:700;}
 
+        /* Show more/less: presentation owned by the Post System.
+           Without this reset the button inherited Tailwind preflight
+           on Home (plain text) but the native grey pill elsewhere. */
+        .read-more-btn {
+            background: transparent; border: 0; padding: 0;
+            margin-top: .25rem; color: #7C3AED; font: inherit;
+            font-size: .875rem; line-height: 1.25rem; font-weight: 600;
+            cursor: pointer; -webkit-appearance: none; appearance: none;
+        }
+
 
 /* ===== post-viewer.css ===== */
 /* FreeUpper post viewer (gallery lightbox) styles — extracted from index.html (post system Phases 1+3). Rules and order unchanged. */
@@ -3083,4 +3093,19 @@ button.fu-quote-card {
         body > .action-sheet-backdrop .action-sheet-cancel {
             border-top: 8px solid var(--bg3, #f3f4f6); margin-top: 6px;
             font-weight: 700 !important; color: var(--muted, #6b7280) !important;
+        }
+
+        /* Fullscreen post modal: media sits on the modal surface —
+           no black lining/letterbox frame. The intentional black
+           fullscreen media viewer (.lightbox-modal) is unchanged. */
+        .explore-fullscreen .ig-media-container,
+        .explore-fullscreen .ig-media-container img,
+        .explore-fullscreen .ig-video-wrap,
+        .explore-fullscreen .ig-video-wrap video,
+        .explore-fullscreen .ig-video-wrap .plyr--video,
+        .explore-fullscreen .video-container,
+        .explore-fullscreen .video-container video,
+        .explore-fullscreen .video-container .plyr--video,
+        .explore-fullscreen .media-scroll-row .scroll-media-item {
+            background: transparent;
         }
