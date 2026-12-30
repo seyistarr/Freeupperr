@@ -8,16 +8,16 @@ every other page.
 ## Install (any page, root files)
 
 ```html
-<link rel="stylesheet" href="/post-card.css?v=post-independence-v1">
-<link rel="stylesheet" href="/post-viewer.css?v=post-independence-v1">
+<link rel="stylesheet" href="/post-card.css?v=post-ownership-v1">
+<link rel="stylesheet" href="/post-viewer.css?v=post-ownership-v1">
 <script src="/posts.js" data-fu-quotes defer></script>
 <script src="/protected-media-client.js" defer></script>
-<script src="/post-media.js?v=post-independence-v1" defer></script>
-<script src="/post-card.js?v=post-independence-v1" defer></script>
-<script src="/post-data.js?v=post-independence-v1" defer></script>
-<script src="/post-engagement.js?v=post-independence-v1" defer></script>
-<script src="/post-viewer.js?v=post-independence-v1" defer></script>
-<script src="/post-runtime.js?v=post-independence-v1" defer></script>
+<script src="/post-media.js?v=post-ownership-v1" defer></script>
+<script src="/post-card.js?v=post-ownership-v1" defer></script>
+<script src="/post-data.js?v=post-ownership-v1" defer></script>
+<script src="/post-engagement.js?v=post-ownership-v1" defer></script>
+<script src="/post-viewer.js?v=post-ownership-v1" defer></script>
+<script src="/post-runtime.js?v=post-ownership-v1" defer></script>
 ```
 
 ## Public API
@@ -81,8 +81,9 @@ FreeUpperPostSystem.destroy();                // close viewer, pause media, unlo
 - Engagements (like, bookmark, share, repost, follow, comment/media
   open, author, hashtag, link) are handled by the shared controller
   over PostsAPI/AuthUser/Router by default. A host may inject policy
-  hooks via `init({ engagements: { share, commentOpen, ... } })` —
-  optional, never required.
+  hooks via `init({ engagements: { commentOpen, notInterested, ... } })` —
+  optional, never required. Share presentation is never host-injected:
+  one canonical sheet serves every consumer.
 - Protected media never exposes raw URLs: placeholders hydrate only
   through the authorized protected-media client, and hydrated videos
   join the same inline lifecycle (`fu:protected-media-loaded`).
@@ -152,7 +153,7 @@ scroll and tabs. Removing `index.html` does not break Notes,
 Search or Notifications. 4e cleanup + grep gate remains.
 
 
-## Completeness checklist (v2.5.12)
+## Completeness checklist (v2.5.13)
 
 The standalone card carries the complete Home original; every
 consumer (Home, Search, Notifications, Profile Notes, future pages)
@@ -192,3 +193,13 @@ inherits all of it by installing the system — no per-page rebuilds:
       bridge) with back/close restoring exact scroll/tabs, Search
       focus never rebuilds Discovery, blank-page proof without
       index.html
+- [x] Ownership leaks closed (v2.5.13): quoted posts open through
+      `FreeUpperPostSystem.open()` in place on the originating
+      surface (no Home post-link navigation anywhere in the Post
+      System or Home; nested quote back returns to the outer post;
+      failed hydration leaves the origin untouched and the next
+      tap retries); the fullscreen viewer owns its layout/typography
+      tokens and explicit avatar sizing, isolated from host-page
+      CSS; ONE canonical share sheet (`post-engagement.js`) on
+      every consumer including Home — no host share modal or
+      presentation hook, explicit Inter/Poppins typography

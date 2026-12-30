@@ -63,13 +63,15 @@
     function all() { return Array.from(store.values()); }
     function invalidate(postOrId) { store.delete(idOf(postOrId)); }
 
-    async function refresh(postOrId) {
+    async function refresh(postOrId, opts) {
         const id = idOf(postOrId);
         if (!id) return null;
         const a = api();
         if (!a || typeof a.loadPostById !== 'function') return get(id);
         const fresh = await a.loadPostById(id);
-        if (!fresh) return get(id);
+        // Strict refresh (quote open): a null load is a real failure,
+        // not a reason to silently serve the slim quoted embed.
+        if (!fresh) return opts && opts.strict ? null : get(id);
         return register(fresh, 'refresh');
     }
 
@@ -85,7 +87,9 @@
             post = register(postOrId, 'silent');
             const stale = postOrId._fuStale === true ||
                 typeof postOrId.likedByMe === 'undefined';
-            if (mode === 'always' || (mode === 'if-stale' && stale && options.awaitRefresh)) {
+            if (mode === 'always') {
+                post = await refresh(post.id, { strict: true });
+            } else if (mode === 'if-stale' && stale && options.awaitRefresh) {
                 post = await refresh(post.id) || post;
             } else if (mode === 'if-stale' && stale) {
                 refresh(post.id).catch(() => {});
@@ -97,7 +101,7 @@
             if (mode === 'if-stale') refresh(post.id).catch(() => {});
             return post;
         }
-        return refresh(postOrId);
+        return refresh(postOrId, { strict: mode === 'always' });
     }
 
     // Apply an engagement patch (counts / liked / bookmarked / shared /

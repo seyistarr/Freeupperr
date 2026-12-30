@@ -125,6 +125,8 @@ test('fu-post-card element: registration, wrappers, shim parity, events, update,
       out.notesCards = notes.querySelectorAll('fu-post-card').length;
       notes.querySelector('.reaction-btn').click();
       notes.querySelector('.share-btn').click();
+      out.shareModalOpen = !!document.querySelector('#share-modal.open');
+      document.getElementById('share-close-btn')?.click();
       notes.querySelector('[data-gallery-post]').click();
       notes.querySelector('.tag-badge').click();
       notes.querySelector('.follow-plus-btn').click();
@@ -172,8 +174,9 @@ test('fu-post-card element: registration, wrappers, shim parity, events, update,
     assert.equal(result.protectedUrlLeaked, false);
     assert.equal(result.shimParity, true);
     assert.equal(result.notesCards, 1);
+    assert.equal(result.shareModalOpen, true, 'canonical share sheet opens (no host hook)');
     assert.deepEqual(result.calls, [
-      ['like', 'p1'], ['share', 'p1'], ['media', 'p1', 0],
+      ['like', 'p1'], ['media', 'p1', 0],
       ['hashtag', 'freeupper'], ['follow', 'creator', true], ['comment', 'p1', true],
     ]);
     assert.equal(result.updatedCards, 1);
@@ -202,8 +205,8 @@ test('Home creates elements, Notes mounts Post System directly, viewer extracted
   assert.doesNotMatch(foryou, /FU_EVENT_HANDLERS/);
   const index = await readFile('index.html', 'utf8');
   assert.match(index, /FreeUpperPostCard\.updateById\(row\.id, post/);
-  assert.match(index, /post-card\.js\?v=post-independence-v1/);
-  assert.match(index, /post-viewer\.js\?v=post-independence-v1/);
+  assert.match(index, /post-card\.js\?v=post-ownership-v1/);
+  assert.match(index, /post-viewer\.js\?v=post-ownership-v1/);
   const search = await readFile('search.js', 'utf8');
-  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.12)');
+  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.13)');
 });

@@ -165,21 +165,21 @@ test('Phase 4a boundaries: runtime owns context, Home is consumer', async () => 
   assert.doesNotMatch(index, /window\.FreeUpperPostViewerContext =/);
   assert.match(index, /FreeUpperPostSystemConfig/);
   for (const file of ['post-data.js', 'post-engagement.js']) {
-    assert.match(index, new RegExp(file.replace('.', '\\.') + '\\?v=post-independence-v1'));
+    assert.match(index, new RegExp(file.replace('.', '\\.') + '\\?v=post-ownership-v1'));
     const src = await readFile(file, 'utf8');
     assert.doesNotMatch(src, /supabase\.from|sb\.from/, file);
   }
-  assert.match(index, /post-runtime\.js\?v=post-independence-v1/);
+  assert.match(index, /post-runtime\.js\?v=post-ownership-v1/);
   const runtime = await readFile('post-runtime.js', 'utf8');
   assert.match(runtime, /FreeUpperPostSystem\.init/);
   assert.match(runtime, /createCard/);
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.12'/);
-  assert.match(sw, /freeupper-pwa-v79-post-independence-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.13'/);
+  assert.match(sw, /freeupper-pwa-v80-post-ownership-v1/);
   for (const file of ['post-data.js', 'post-engagement.js']) {
-    assert.match(sw, new RegExp(file.replace('.', '\\.') + '\\?v=post-independence-v1'));
+    assert.match(sw, new RegExp(file.replace('.', '\\.') + '\\?v=post-ownership-v1'));
   }
-  // 4c Search migrated in v2.5.12 (consumer, no duplicate viewer).
+  // 4c Search migrated in v2.5.13 (consumer, no duplicate viewer).
   const search = await readFile('search.js', 'utf8');
   assert.match(search, /FreeUpperPostSystem\.open/);
   const notification = await readFile('notification.js', 'utf8');

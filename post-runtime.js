@@ -540,15 +540,29 @@
     async function open(postOrId, opts) {
         init();
         const options = opts || {};
-        let post = await window.FreeUpperPostData.resolve(postOrId, {
-            refresh: options.refresh || 'if-stale',
-        });
+        let post = null;
+        try {
+            post = await window.FreeUpperPostData.resolve(postOrId, {
+                refresh: options.refresh || 'if-stale',
+            });
+        } catch (err) {
+            // Failed hydration must not strand the user on a blank
+            // page: drop the stale entry so the next tap retries a
+            // fresh load, and stay on the originating surface.
+            window.FreeUpperPostData.invalidate(postOrId);
+            toast('Post not available — tap again to retry', 'o');
+            return null;
+        }
         if (!post && config.getPosts) {
             const host = config.getPosts().find(p => p.id === postOrId) ||
                 (config.getAppPosts ? config.getAppPosts().find(p => p.id === postOrId) : null);
             if (host) post = window.FreeUpperPostData.register(host, 'silent');
         }
-        if (!post) { toast('Post not available', 'o'); return null; }
+        if (!post) {
+            window.FreeUpperPostData.invalidate(postOrId);
+            toast('Post not available — tap again to retry', 'o');
+            return null;
+        }
         window.FreeUpperPostData.register(post, 'silent');
         if (options.returnFocus) returnFocusEl = options.returnFocus;
         // The viewer receives the originating surface: its scroll
@@ -564,7 +578,7 @@
             // Comment tap (any consumer, incl. Notifications
             // commentId): the one fullscreen post modal, identical
             // everywhere — not black viewer, not a bare sheet.
-            viewer.openPostComments(post, { focusComment: !!options.comments && !options.commentId, surface });
+            viewer.openPostComments(post, { focusComment: !!options.comments && !options.commentId, surface, nested: !!options.nested });
             if (options.commentId && viewer.focusComment) {
                 await viewer.focusComment(options.commentId, post.id);
             }
@@ -574,7 +588,7 @@
         } else if (viewer && viewer.openPostComments) {
             // Text post: same identical Home fullscreen post modal
             // as every other surface — no single-sheet variant.
-            viewer.openPostComments(post, { surface });
+            viewer.openPostComments(post, { surface, nested: !!options.nested });
         }
         if (viewer && options.commentId && viewer.focusComment) {
             await viewer.focusComment(options.commentId, post.id);

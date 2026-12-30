@@ -114,6 +114,7 @@
         _singleScrollLocked: false,
         _surface: null,
         _overlayVisible: false,
+        _exploreStack: [],
     };
 
     const VIEWER_TEMPLATE = `
@@ -768,6 +769,17 @@
                 const postId = S.currentPostId;
                 if (!postId || t.closest('#comments-list')) return;
                 if (t.closest('.plyr__controls') || t.closest('.plyr__control--overlaid')) return;
+                const quoteEl = t.closest('[data-fu-quote]');
+                if (quoteEl) {
+                    e.preventDefault();
+                    const outer = findPost(postId);
+                    document.dispatchEvent(new CustomEvent('fu:quote-open', { bubbles: true, detail: {
+                        postId, quotedPostId: quoteEl.dataset.fuQuoteId || null,
+                        quotedPost: (outer && outer.quotedPost) || null,
+                        source: quoteEl, surface: S._surface || null,
+                    } }));
+                    return;
+                }
                 if (t.closest('#single-share-btn')) { openShareModal(postId); return; }
                 if (t.closest('.bookmark-badge')) { toggleBookmarkUI(fc.querySelector('.single-post-container')); return; }
                 if (t.closest('.reaction-btn')) { toggleReaction(postId); return; }
@@ -800,6 +812,14 @@
         const fs = document.getElementById('explore-fullscreen');
         const fc = document.getElementById('explore-fullscreen-content');
         if (!fs || !fc) return false;
+        if (opts && opts.nested && fs.classList.contains('open') &&
+            S.currentPostId && S.currentPostId !== post.id) {
+            // Quote opened from inside the viewer: remember the outer
+            // post + its scroll so back returns to it in place.
+            S._exploreStack.push({ postId: S.currentPostId, scrollTop: fc.scrollTop });
+        } else if (!(opts && opts._restore)) {
+            S._exploreStack = [];
+        }
         S._postCommentsFull = true;
         S.currentPostId = post.id;
         S.exploreReplyTarget = null;
@@ -865,7 +885,20 @@
     // close methods with overlapping state transitions.
     function closeViewer() {
         const explore = document.getElementById('explore-fullscreen');
-        if (explore && explore.classList.contains('open')) { closePostComments(); return 'post-comments'; }
+        if (explore && explore.classList.contains('open')) {
+            if (S._exploreStack.length) {
+                const prev = S._exploreStack.pop();
+                const prevPost = findPost(prev.postId) ||
+                    (window.FreeUpperPostData && window.FreeUpperPostData.get(prev.postId));
+                if (prevPost) {
+                    openPostComments(prevPost, { surface: S._surface, _restore: true, alreadyLocked: true });
+                    const fc = document.getElementById('explore-fullscreen-content');
+                    if (fc) fc.scrollTop = prev.scrollTop || 0;
+                    return 'post-comments-restore';
+                }
+            }
+            closePostComments(); return 'post-comments';
+        }
         const lightbox = document.getElementById('lightbox');
         if (lightbox && lightbox.classList.contains('show')) { closeLightbox(); return 'lightbox'; }
         const single = document.getElementById('fuSinglePostOverlay');
