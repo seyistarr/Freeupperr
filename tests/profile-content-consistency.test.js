@@ -21,7 +21,8 @@ for(const width of [390,1280])test(`owner, visitor and guest share built Notes/G
     const label=role+' '+route;
     await page.goto(h.origin+route ,{waitUntil:'domcontentloaded'});
     await page.waitForSelector('.profile-content-tabs');
-    await page.waitForFunction(()=>document.querySelector('iframe[title="Profile Notes"]')?.contentDocument?.querySelector('.feed-post'));
+    await page.waitForFunction(()=>document.querySelector('#panel-posts .profile-notes-root .feed-post'));
+    assert.equal(await page.locator('#panel-posts iframe').count(),0,label+' Notes direct, no iframe');
     assert.equal(await page.evaluate(()=>document.body.classList.contains('is-owner')),role==='owner',label);
     if(role==='owner')assert.equal(await page.locator('#actionRow button').count(),0,label);
     else {
@@ -32,13 +33,13 @@ for(const width of [390,1280])test(`owner, visitor and guest share built Notes/G
     assert.equal(await page.evaluate(()=>typeof FreeUpperInlineVideo?.play),'function',label);
     const nav=page.locator('#panel-posts .profile-content-tabs');
     assert.equal(await nav.evaluate(el=>getComputedStyle(el).display),'flex',label);
-    const notes=page.frameLocator('iframe[title="Profile Notes"]');
+    const notes=page.locator('#panel-posts .profile-notes-root');
     const snapshot={
      nav:await styles(nav),tabs:await styles(nav.locator('button')),
      card:await styles(notes.locator('.feed-post')),
      author:await styles(notes.locator('.feed-post [data-author-name]')),
      actions:await styles(notes.locator('.feed-post .post-actions-row')),
-     frame:await styles(page.locator('iframe[title="Profile Notes"]')),
+     frame:await styles(page.locator('#panel-posts .profile-notes-root')),
     };
     assert.equal(await nav.locator('[aria-selected="true"]').evaluate(el=>getComputedStyle(el).borderBottomColor),'rgb(124, 58, 237)',label);
     await nav.getByRole('tab',{name:'Gallery',exact:true}).click();
