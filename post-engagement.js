@@ -398,13 +398,13 @@
         };
     }
 
-    function commentOpen(postId, source) {
+    function commentOpen(postId, source, surface) {
         if (hooks.commentOpen) return hooks.commentOpen(postId, source);
-        return window.FreeUpperPostSystem.open(postId, { comments: true });
+        return window.FreeUpperPostSystem.open(postId, { comments: true, surface, returnFocus: source });
     }
-    function mediaOpen(postId, mediaIndex, source) {
+    function mediaOpen(postId, mediaIndex, source, surface) {
         if (hooks.mediaOpen) return hooks.mediaOpen(postId, mediaIndex, source);
-        return window.FreeUpperPostSystem.open(postId, { mediaIndex: mediaIndex || 0 });
+        return window.FreeUpperPostSystem.open(postId, { mediaIndex: mediaIndex || 0, surface, returnFocus: source });
     }
     function authorOpen(authorId) {
         if (hooks.authorOpen) return hooks.authorOpen(authorId);
@@ -427,11 +427,11 @@
         'fu:bookmark': d => toggleBookmark(d.postId, d.article),
         'fu:share': d => share(d.postId),
         'fu:repost': d => repost(d.postId, d.source),
-        'fu:comment-open': d => commentOpen(d.postId, d.source),
+        'fu:comment-open': d => commentOpen(d.postId, d.source, d.surface),
         'fu:follow': d => follow(d.authorId, d.source),
         'fu:author-open': d => authorOpen(d.authorId),
         'fu:repost-open': d => repostOpen(d.postId),
-        'fu:media-open': d => mediaOpen(d.postId, d.mediaIndex, d.source),
+        'fu:media-open': d => mediaOpen(d.postId, d.mediaIndex, d.source, d.surface),
         'fu:link-open': d => linkOpen(d.url),
         'fu:hashtag-open': d => hashtagOpen(d.hashtag),
     };

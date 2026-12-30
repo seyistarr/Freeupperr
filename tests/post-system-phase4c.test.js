@@ -300,7 +300,7 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
   }
 });
 
-test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profile untouched, pins', async () => {
+test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profile direct, pins', async () => {
   const [html, js, sw, settings, profile, cardCss, viewerJs, viewerCss, runtimeJs] = await Promise.all([
     readFile('search.html', 'utf8'), readFile('search.js', 'utf8'),
     readFile('service-worker.js', 'utf8'), readFile('settings.html', 'utf8'),
@@ -351,7 +351,7 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(viewerCss, /\.lightbox-modal \{[\s\S]*?background: #000;[\s\S]*?display: flex;[\s\S]*?flex-direction: column;/, 'black flex media modal');
   assert.match(viewerCss, /\.fu-single-post-overlay \{[\s\S]*?display: flex;/, 'text-only modal flex');
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
-  assert.doesNotMatch(profile, /post-runtime\.js/, 'Profile migration is 4d');
+  assert.match(profile, /post-runtime\.js/, 'Profile Notes mounts Post System directly (independence revision)');
   assert.match(sw, /APP_VERSION = '2\.5\.12'/);
   assert.match(sw, /freeupper-pwa-v79-post-independence-v1/);
   assert.match(sw, /search\.js\?v=post-independence-v1/);

@@ -14,8 +14,9 @@ import { chromium } from '@playwright/test';
 const PAGE = `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/post-card.css">
 <link rel="stylesheet" href="/post-viewer.css">
-<style>#scroller{height:500px;overflow-y:auto}.spacer{height:900px}</style></head><body>
+<style>#scroller,#scroller2{height:500px;overflow-y:auto}.spacer{height:900px}</style></head><body>
 <div id="scroller"><div id="feed"></div><div id="grid"></div><div class="spacer"></div></div>
+<div id="scroller2"><div id="feed2"></div><div class="spacer"></div></div>
 <script>
 window.__calls = [];
 const profile = { id: 'creator', display_name: 'Creator', username: 'creator', verified_status: 'verified', avatar_url: '' };
@@ -24,7 +25,7 @@ const base = { user_id: 'creator', profile, reactions: { like: 4 }, comments: 2,
   likedByMe: false, bookmarkedByMe: false, visibility: 'public',
   timestamp: '2026-08-08T00:00:00Z' };
 window.__posts = [
-  { ...base, id: 'vid1', title: 'Video one', content: 'v1', media: [{ type: 'video', url: '/clip.mp4' }] },
+  { ...base, id: 'vid1', title: 'Video one', content: 'v1', media: [{ type: 'video', url: '/clip.webm' }] },
   { ...base, id: 'img1', title: 'Image one', content: 'i1', media: [{ type: 'image', url: '/x.png' }] },
   { ...base, id: 'prot1', title: 'Protected', content: 'p1',
     media: [{ type: 'video', assetId: '123e4567-e89b-12d3-a456-426614174000', protected: true }] },
@@ -61,9 +62,21 @@ test('blank page: mount/open/preview/scroll-lock/cleanup without Home', { timeou
     try {
       const path = new URL(req.url, 'http://fixture').pathname;
       if (path === '/') { res.setHeader('Content-Type', 'text/html'); res.end(PAGE); return; }
-      if (path === '/clip.mp4') {
-        const body = await readFile('tests/fixtures/gallery-ui-video.mp4');
-        res.setHeader('Content-Type', 'video/mp4'); res.end(body); return;
+      if (path === '/clip.webm') {
+        // VP8/WebM clip stored base64 (snapshot pushes are UTF-8 only);
+        // H.264 fixtures do not decode in every Chromium build.
+        const body = Buffer.from(await readFile('tests/fixtures/post-system-clip.webm.b64.txt', 'utf8'), 'base64');
+        res.setHeader('Content-Type', 'video/webm');
+        res.setHeader('Accept-Ranges', 'bytes');
+        const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+        if (range) {
+          const start = range[1] ? Number(range[1]) : 0;
+          const end = range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+          res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${body.length}`,
+            'Content-Length': end - start + 1 });
+          res.end(body.subarray(start, end + 1)); return;
+        }
+        res.setHeader('Content-Length', body.length); res.end(body); return;
       }
       const body = await readFile('.' + path);
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'image/png');
@@ -123,7 +136,7 @@ test('blank page: mount/open/preview/scroll-lock/cleanup without Home', { timeou
     await page.evaluate(() => {
       const node = document.querySelector('#grid [data-protected-asset]');
       const vid = document.createElement('video');
-      vid.src = '/clip.mp4'; vid.muted = true; vid.loop = true; vid.playsInline = true;
+      vid.src = '/clip.webm'; vid.muted = true; vid.loop = true; vid.playsInline = true;
       vid.dataset.fuCompact = '1';
       node.replaceChildren(vid);
       document.dispatchEvent(new CustomEvent('fu:protected-media-loaded', { detail: { node, kind: 'video' } }));
@@ -158,6 +171,96 @@ test('blank page: mount/open/preview/scroll-lock/cleanup without Home', { timeou
     assert.equal(restored.scrollTop, 120, 'exact container scroll restored');
     assert.equal(restored.overflow, '');
 
+    // Per-surface ownership: mounting a second consumer with a
+    // different scrollRoot must not retarget the first surface.
+    // Opening from surface 2 locks only scroller2; closing via the
+    // one authoritative close emits exactly one overlay-close.
+    const surface2 = await page.evaluate(async () => {
+      window.__handle2 = FreeUpperPostSystem.mount('#feed2', {
+        posts: [window.__posts[1]], mode: 'full', context: 'notes', scrollRoot: '#scroller2'
+      });
+      document.getElementById('scroller').scrollTop = 200;
+      document.getElementById('scroller2').scrollTop = 150;
+      window.__closeEvents = 0;
+      window.addEventListener('fu:viewer-overlay', e => {
+        if (e.detail && e.detail.visible === false) window.__closeEvents++;
+      });
+      await FreeUpperPostSystem.open('img1', {
+        comments: true, context: 'notes',
+        scrollRoot: document.getElementById('scroller2')
+      });
+      return {
+        s1Overflow: document.getElementById('scroller').style.overflow,
+        s2Overflow: document.getElementById('scroller2').style.overflow,
+      };
+    });
+    assert.equal(surface2.s1Overflow, '', 'first surface untouched by second mount/open');
+    assert.equal(surface2.s2Overflow, 'hidden', 'originating surface locked');
+    const closedOnce = await page.evaluate(() => {
+      const first = FreeUpperPostSystem.close();
+      const second = FreeUpperPostSystem.close();
+      return {
+        first, second, closeEvents: window.__closeEvents,
+        s2ScrollTop: document.getElementById('scroller2').scrollTop,
+        s2Overflow: document.getElementById('scroller2').style.overflow,
+        s1ScrollTop: document.getElementById('scroller').scrollTop,
+      };
+    });
+    assert.equal(closedOnce.first, 'post-comments');
+    assert.equal(closedOnce.second, null, 'second close is a no-op');
+    assert.equal(closedOnce.closeEvents, 1, 'exactly one overlay-close');
+    assert.equal(closedOnce.s2ScrollTop, 150, 'originating surface scroll restored');
+    assert.equal(closedOnce.s2Overflow, '');
+    assert.equal(closedOnce.s1ScrollTop, 200, 'other surface scroll untouched');
+    await page.evaluate(() => window.__handle2.destroy());
+
+    // Retained preview disposal: destroying tracked previews
+    // releases them and is idempotent.
+    const disposal = await page.evaluate(() => {
+      const preview = FreeUpperPostSystem.createPreview(window.__posts[0], {
+        variant: 'video', context: 'search', scrollRoot: '#scroller'
+      });
+      document.getElementById('grid').appendChild(preview);
+      const liveBefore = preview._fuPreviewLive;
+      preview.destroy();
+      preview.destroy();
+      return { liveBefore, liveAfter: preview._fuPreviewLive, connected: preview.isConnected };
+    });
+    assert.deepEqual(disposal, { liveBefore: true, liveAfter: false, connected: false });
+
+    // Mostly-offscreen pause: scroll so the playing video is
+    // <40% visible; it must pause without leaving the container.
+    await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; });
+    try {
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll('#feed video')].some(v => !v.paused), null, { timeout: 8000 });
+    } catch (e) {
+      const state = await page.evaluate(async () => {
+        const feedVid = document.querySelector('#feed video');
+        let manual = 'ok';
+        try { feedVid.muted = true; await feedVid.play(); } catch (err) { manual = String(err); }
+        return [{ manual, error: feedVid.error && { code: feedVid.error.code, message: feedVid.error.message },
+          readyState: feedVid.readyState, networkState: feedVid.networkState,
+          currentTime: feedVid.currentTime, duration: feedVid.duration, src: feedVid.currentSrc,
+          plyr: !!feedVid.plyr }, ...document.querySelectorAll('video')].map(v => v.manual ? v : ({
+        inFeed: !!v.closest('#feed'), paused: v.paused, ended: v.ended,
+        shouldPlay: v.dataset.shouldPlay, observed: !!v._fuInlineObserved,
+        rect: v.getBoundingClientRect().toJSON(),
+        scroller: document.getElementById('scroller').getBoundingClientRect().toJSON(),
+        scrollTop: document.getElementById('scroller').scrollTop,
+      })); });
+      assert.fail('feed video did not resume: ' + JSON.stringify(state));
+    }
+    await page.evaluate(() => {
+      const scroller = document.getElementById('scroller');
+      const vid = document.querySelector('#feed video');
+      const rect = vid.getBoundingClientRect();
+      const sRect = scroller.getBoundingClientRect();
+      scroller.scrollTop += (rect.bottom - sRect.top) - rect.height * 0.25;
+    });
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('#feed video')].every(v => v.paused), null, { timeout: 8000 });
+
     // Offscreen pause: scroll the container past the videos.
     await page.evaluate(() => { document.getElementById('scroller').scrollTop = 5000; });
     await page.waitForFunction(() =>
@@ -183,11 +286,13 @@ test('blank page: mount/open/preview/scroll-lock/cleanup without Home', { timeou
   }
 });
 
-test('ownership gates: no duplicate Search renderers, Notes back, focus', async () => {
-  const [search, searchHtml, index, profileContent, runtime, docs] = await Promise.all([
+test('ownership gates: direct Notes, per-surface scroll, single close, disposal', async () => {
+  const [search, searchHtml, index, profileContent, profileHtml, runtime, viewer, media, docs] = await Promise.all([
     readFile('search.js', 'utf8'), readFile('search.html', 'utf8'),
     readFile('index.html', 'utf8'), readFile('profile-content.js', 'utf8'),
-    readFile('post-runtime.js', 'utf8'), readFile('docs/post-system.md', 'utf8'),
+    readFile('profile.html', 'utf8'),
+    readFile('post-runtime.js', 'utf8'), readFile('post-viewer.js', 'utf8'),
+    readFile('post-media.js', 'utf8'), readFile('docs/post-system.md', 'utf8'),
   ]);
   // Canonical Search cards + compact previews on the shared engine.
   assert.doesNotMatch(search, /vidCardHtml|pcardHtml|squareForPost/);
@@ -198,10 +303,30 @@ test('ownership gates: no duplicate Search renderers, Notes back, focus', async 
   // Focus never rebuilds Discovery.
   assert.match(search, /_discoveryLoaded/);
   assert.doesNotMatch(search, /function onFocus\(\) \{ if \(!currentQuery\) renderDiscovery\(\); \}/);
-  // Notes back closes in place; parent recovery exists.
-  assert.match(index, /get\('profileNotes'\) === '1'[\s\S]{0,200}closePostComments/);
-  assert.match(index, /fu-notes-close-viewer/);
-  assert.match(profileContent, /fu-notes-close-viewer/);
+  // Notes is a direct consumer: no iframe, no index.html boot, no
+  // Home bridge anywhere. Profile installs the Post System and
+  // mounts Notes through the documented API.
+  assert.doesNotMatch(profileContent, /notesFrame|ProfileNotesRenderer|profileNotes=1|fu-notes-/);
+  assert.doesNotMatch(index, /ProfileNotesRenderer|profileNotes|fu-notes-/);
+  assert.match(profileContent, /FreeUpperPostSystem\.mount\(root, \{[\s\S]{0,160}context: "notes"/);
+  assert.match(profileHtml, /post-runtime\.js\?v=post-independence-v1/);
+  assert.match(profileHtml, /post-card\.css\?v=post-independence-v1/);
+  // Per-surface scroll ownership: mount never writes shared config.
+  assert.doesNotMatch(runtime, /config\.scrollContainer = options/);
+  assert.doesNotMatch(runtime, /setScrollRoot\(config/);
+  assert.match(runtime, /const surface = makeSurface/);
+  // One authoritative close, exactly once.
+  assert.match(viewer, /function closeViewer\(\)/);
+  assert.doesNotMatch(runtime, /closeComments\(\)|closeSingle\(\)|closePostComments\(\)/);
+  assert.match(runtime, /viewer\.closeViewer\(\)/);
+  // Search preview disposal is retained on every DOM replacement.
+  assert.match(search, /_livePreviews/);
+  assert.match(search, /function disposeSearchComponents/);
+  assert.match(search, /function replaceResults/);
+  assert.doesNotMatch(search, /resultsContainer'\)\.innerHTML =/);
+  // Mostly-offscreen video pause policy.
+  assert.match(media, /intersectionRatio < 0\.4/);
+  assert.match(media, /_inlineObservers/);
   // Documented mount/open API + adapters.
   assert.match(runtime, /function mount\(/);
   assert.match(runtime, /function createPreview\(/);

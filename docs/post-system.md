@@ -49,10 +49,32 @@ FreeUpperPostSystem.destroy();                // close viewer, pause media, unlo
   presentation, never a second implementation. The returned handle
   owns cleanup: `destroy()`/`unmount()` releases video/Plyr,
   observers and listeners; remounting the same container is safe.
-- `scrollContainer`/`scrollRoot` declares the page's actual
-  scroller. Scroll-lock freezes/restores that container exactly and
-  the inline-video IntersectionObserver uses it as root. Pages that
-  scroll the document omit it.
+- `scrollContainer`/`scrollRoot` declares a surface's actual
+  scroller. Ownership is per-surface: each `mount()` creates its own
+  surface `{ context, scrollRoot }`, cards/previews carry it, and
+  `open()` receives the originating surface (from the card/preview
+  intent, or explicit `open(id, { context, scrollRoot })`).
+  Scroll-lock freezes/restores that surface's container exactly and
+  its inline-video IntersectionObserver uses it as root. Mounting or
+  opening one consumer never mutates another consumer's scroll
+  target — there is no shared global scroll configuration.
+  `init({ scrollContainer })` only declares the page's default
+  surface for opens without an originating mount. Pages that scroll
+  the document omit it.
+- `close()` is one authoritative operation: the viewer determines
+  its active surface (fullscreen post modal, black viewer, single,
+  comments sheet) and cleans up exactly once, emitting exactly one
+  `fu:viewer-overlay` close transition. Back closes in place on the
+  originating surface; a host back-navigation hook applies only to
+  the Home surface.
+- Preview/card disposal is retained: `createPreview` elements and
+  mount handles expose idempotent `destroy()`; consumers that
+  replace result DOM (Search) destroy tracked previews and unmount
+  card slots before replacement, so subscriptions, observers and
+  players never outlive the visible result.
+- Video visibility policy: inline video autoplays muted at ≥60%
+  visible and pauses once mostly offscreen (<40% visible), one
+  active at a time, per-surface observer root.
 - Supplied post objects render immediately; stale objects (no
   interaction state, or `_fuStale: true`) refresh through PostsAPI and
   every mounted instance syncs counts/state.
@@ -109,8 +131,25 @@ reusable fu-post-card instances inline (Home parity, v2.5.8/v2.5.9);
 compact tiles remain for videos/photos. Media taps open the
 shared viewer in place over Search, duplicate
 lightbox/actions/comments deleted, legacy `/search?post=` opens in
-place and share emits Router URLs. 4d removes the Profile Notes
-iframe; 4e cleanup + grep gate.
+place and share emits Router URLs.
+
+Consumers are equal and direct — Home, Search, Notifications and
+Profile Notes each install the Post System and mount/open through
+the same documented API. Notes (v2.5.12) mounts directly in the
+Profile document:
+
+```js
+FreeUpperPostSystem.mount(notesContainer, {
+  posts, mode: 'full', context: 'notes',
+  scrollRoot: document.getElementById('mainScroll')
+});
+```
+
+There is no Notes iframe, no `index.html` boot for Notes, no
+`ProfileNotesRenderer` and no Home bridge; the viewer opens in the
+Profile/Notes context and back/close restores Profile's exact
+scroll and tabs. Removing `index.html` does not break Notes,
+Search or Notifications. 4e cleanup + grep gate remains.
 
 
 ## Completeness checklist (v2.5.12)
@@ -145,7 +184,11 @@ inherits all of it by installing the system — no per-page rebuilds:
 
 - [x] Independence (v2.5.12): documented mount/open/unmount API,
       compact previews on the shared engine (no Search duplicate
-      renderers), container-aware scroll-lock + observer root,
-      protected inline video registration, Notes back closes in
-      place with exactly one parent overlay-close, Search focus
-      never rebuilds Discovery, blank-page proof without index.html
+      renderers), per-surface scroll ownership (mount/open carry
+      their own scrollRoot; no global mutation), one authoritative
+      close exactly once, retained Search preview disposal,
+      mostly-offscreen video pause, protected inline video
+      registration, Notes direct mount in Profile (no iframe/Home
+      bridge) with back/close restoring exact scroll/tabs, Search
+      focus never rebuilds Discovery, blank-page proof without
+      index.html

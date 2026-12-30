@@ -432,6 +432,33 @@
   // full card — only the presentation is compact. Search emits a
   // slot; mountSearchPreviews fills it. No Search-local post
   // renderer, thumbnail logic or video player remains.
+  // Retained disposal: every preview/card Search creates is tracked
+  // and destroyed before its DOM is replaced, so subscriptions,
+  // media observers and Plyr instances never outlive the result.
+  const _livePreviews = new Set();
+  function _trackPreview(preview) {
+    _livePreviews.add(preview);
+    const destroy = preview.destroy.bind(preview);
+    preview.destroy = () => { _livePreviews.delete(preview); destroy(); };
+    return preview;
+  }
+  function disposeSearchComponents(scope) {
+    const root = scope || document.getElementById('resultsContainer');
+    if (!root) return;
+    [..._livePreviews].forEach(preview => {
+      if (root.contains(preview)) preview.destroy();
+    });
+    root.querySelectorAll('.fu-post-preview').forEach(preview => {
+      if (preview.destroy) preview.destroy();
+    });
+    root.querySelectorAll('[data-search-card]').forEach(slot => {
+      if (window.FreeUpperPostSystem) window.FreeUpperPostSystem.unmount(slot);
+    });
+  }
+  function replaceResults(container, html) {
+    disposeSearchComponents(container);
+    container.innerHTML = html;
+  }
   function previewSlot(p, variant, withPage) {
     _rememberPost(p);
     if (p && p.id && !_cardPosts.has(p.id)) _cardPosts.set(p.id, p);
@@ -449,11 +476,12 @@
       const post = _cardPosts.get(slot.dataset.searchPreview) ||
         (window.FreeUpperPostData && window.FreeUpperPostData.get(slot.dataset.searchPreview));
       if (!post || !window.FreeUpperPostSystem) return;
-      const preview = window.FreeUpperPostSystem.createPreview(post, {
+      const preview = _trackPreview(window.FreeUpperPostSystem.createPreview(post, {
         variant: slot.dataset.previewVariant || 'photo',
         context: 'search',
+        scrollRoot: document.getElementById('mainScroll'),
         pageBadge: slot.dataset.previewPage === '1'
-      });
+      }));
       slot.replaceWith(preview);
     });
   }
@@ -491,9 +519,10 @@
       const post = _cardPosts.get(dead.dataset.fuPostId) ||
         (window.FreeUpperPostData && window.FreeUpperPostData.get(dead.dataset.fuPostId));
       if (!post || !window.FreeUpperPostSystem) return;
-      dead.replaceWith(window.FreeUpperPostSystem.createPreview(post, {
-        variant: dead.dataset.fuPreview || 'photo', context: 'search'
-      }));
+      dead.replaceWith(_trackPreview(window.FreeUpperPostSystem.createPreview(post, {
+        variant: dead.dataset.fuPreview || 'photo', context: 'search',
+        scrollRoot: document.getElementById('mainScroll')
+      })));
     });
     mountSearchPreviews(scope);
   }
@@ -592,7 +621,8 @@
     const returnFocus = event && event.currentTarget ? event.currentTarget : null;
     const known = _cardPosts.get(id);
     const opened = await window.FreeUpperPostSystem.open(id, {
-      returnFocus, refresh: known && known._fuStale ? 'always' : 'if-stale'
+      returnFocus, context: 'search', scrollRoot: main,
+      refresh: known && known._fuStale ? 'always' : 'if-stale'
     });
     if (!opened) _viewerReturnScroll = null;
   }
@@ -737,7 +767,7 @@
         return `<div class="recent-pill">${ICON.clock}<span onclick="${action}">${escapeHtml(r)}</span><span class="x-btn" onclick="event.stopPropagation();Search.removeRecent('${escapeHtml(r).replace(/'/g,"\\'")}')"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span></div>`;
       }).join('')}</div></div>`;
     }
-    c.innerHTML = recentHtml + `<div class="center-loading"><span class="spin-icon"></span>Loading</div>`;
+    replaceResults(c, recentHtml + `<div class="center-loading"><span class="spin-icon"></span>Loading</div>`);
     await loadFollowSets();
     const [hashtags, users, posts, videos, photos, market] = await Promise.all([
       fetchTrendingHashtags(4), fetchSuggestedUsers(6), fetchTrendingPosts(3),
@@ -760,7 +790,7 @@
     }
     if (photos.length) html += `<div class="discovery-block"><div class="section-title">${ICON.photo}Trending Photos</div>${renderSquareGrid(photos, false)}</div>`;
     if (market.length) html += `<div class="discovery-block"><div class="section-title">${ICON.market}Trending Marketplace</div><div class="sugg-scroll">${market.map(m => `<div style="flex-shrink:0;width:132px;cursor:pointer;" onclick="window.Router.openListing('${m.id}')"><div style="width:132px;height:132px;border-radius:16px;overflow:hidden;background:#eee;"><img src="${(m.images&&m.images[0]&&m.images[0].url)||''}" style="width:100%;height:100%;object-fit:cover;" loading="lazy" decoding="async"></div><div style="font-size:14px;font-weight:800;margin-top:7px;color:var(--p);">₦${Number(m.price||0).toLocaleString()}</div><div style="font-size:12px;color:#6b7280;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(m.title||'')}</div></div>`).join('')}</div></div>`;
-    c.innerHTML = html || (recentHtml + emptyState('Nothing to discover yet'));
+    replaceResults(c, html || (recentHtml + emptyState('Nothing to discover yet')));
     _discoveryLoaded = true;
     _discoveryLoading = false;
     mountSearchCards(c);
@@ -777,7 +807,7 @@
     const myToken = replace ? ++_searchReqToken : _searchReqToken;
     if (replace) {
       ts.offset = 0; ts.hasMore = true; ts.cache = null;
-      container.innerHTML = `<div class="center-loading"><span class="spin-icon"></span>Loading</div>`;
+      replaceResults(container, `<div class="center-loading"><span class="spin-icon"></span>Loading</div>`);
     }
     await loadFollowSets();
     if (myToken !== _searchReqToken) return;
@@ -832,7 +862,7 @@
       if (!html) html = emptyState('No results found', `We couldn't find anything for "${q}"`);
     }
     if (myToken !== _searchReqToken) return;
-    if (replace) container.innerHTML = headHtml + html;
+    if (replace) replaceResults(container, headHtml + html);
     else container.insertAdjacentHTML('beforeend', html);
     mountSearchCards(container);
     ts.offset += dataCount;
@@ -880,7 +910,7 @@
     document.getElementById('clearBtn').classList.remove('show');
     const ts = paging.hashtags;
     ts.offset = 0; ts.hasMore = true; ts.cache = null;
-    document.getElementById('resultsContainer').innerHTML = '';
+    replaceResults(document.getElementById('resultsContainer'), '');
     await loadHashtagResults(true);
   }
 
@@ -888,7 +918,7 @@
     hashtagView = view;
     document.querySelectorAll('#hashtagSubtabs button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
     paging.hashtags.offset = 0; paging.hashtags.hasMore = true; paging.hashtags.cache = null;
-    document.getElementById('resultsContainer').innerHTML = '';
+    replaceResults(document.getElementById('resultsContainer'), '');
     document.getElementById('mainScroll').scrollTop = 0;
     loadHashtagResults(true);
   }
@@ -896,7 +926,7 @@
   async function loadHashtagResults(replace = true) {
     const container = document.getElementById('resultsContainer');
     const ts = paging.hashtags;
-    if (replace) { ts.offset = 0; ts.hasMore = true; container.innerHTML = ''; }
+    if (replace) { ts.offset = 0; ts.hasMore = true; replaceResults(container, ''); }
     const [posts, count] = await Promise.all([
       searchHashtagPosts(currentHashtag, hashtagSort, ts.offset),
       replace ? getHashtagCount(currentHashtag) : Promise.resolve(null)
@@ -910,7 +940,7 @@
     else if (hashtagView === 'videos') { const vids = posts.filter(p => tileMediaType(p) === 'video'); html = vids.length ? `<div class="vid-grid">${vids.map(p => previewSlot(p, 'video')).join('')}</div>` : ''; }
     else html = posts.length ? `<div class="search-trending-posts">${posts.map(fullPostCardSlot).join('')}</div>` : '';
     if (!html) html = emptyState('No posts yet', `Be the first to post with #${currentHashtag}`);
-    if (replace) container.innerHTML = html;
+    if (replace) replaceResults(container, html);
     else container.insertAdjacentHTML('beforeend', html);
     mountSearchCards(container);
     ts.offset += posts.length;
@@ -931,7 +961,7 @@
     renderTabsBar();
     const cached = paging[tab].cache;
     if (cached && cached.query === currentQuery) {
-      document.getElementById('resultsContainer').innerHTML = cached.html;
+      replaceResults(document.getElementById('resultsContainer'), cached.html);
       mountSearchCards(document.getElementById('resultsContainer'));
       if (main) requestAnimationFrame(() => { main.scrollTop = paging[tab].scrollY || 0; });
       createSentinel(); startInfiniteScroll();
@@ -945,10 +975,10 @@
   async function renderHashtagsTabDiscovery() {
     showNormalHeader(true); showTabs(true); renderTabsBar(); disconnectObserver();
     const c = document.getElementById('resultsContainer');
-    c.innerHTML = `<div class="center-loading"><span class="spin-icon"></span>Loading</div>`;
+    replaceResults(c, `<div class="center-loading"><span class="spin-icon"></span>Loading</div>`);
     const hashtags = await fetchTrendingHashtags(30);
-    c.innerHTML = `<div class="results-head"><h2>Hashtags<span class="cnt">(${formatCount(hashtags.length)} found)</span></h2></div>` +
-      (hashtags.length ? hashtags.map(h => `<div class="tag-row" onclick="Search.openHashtag('${escapeHtml(h.tag)}')"><div class="box">${ICON.hashtag}</div><div class="info"><div class="name">#${escapeHtml(h.tag)}</div><div class="cnt">${formatCount(h.count)} posts</div></div><div class="chev">${ICON.chevRight}</div></div>`).join('') : emptyState('No hashtags yet'));
+    replaceResults(c, `<div class="results-head"><h2>Hashtags<span class="cnt">(${formatCount(hashtags.length)} found)</span></h2></div>` +
+      (hashtags.length ? hashtags.map(h => `<div class="tag-row" onclick="Search.openHashtag('${escapeHtml(h.tag)}')"><div class="box">${ICON.hashtag}</div><div class="info"><div class="name">#${escapeHtml(h.tag)}</div><div class="cnt">${formatCount(h.count)} posts</div></div><div class="chev">${ICON.chevRight}</div></div>`).join('') : emptyState('No hashtags yet')));
   }
 
   function onQueryInput(val) {
@@ -1015,7 +1045,7 @@
       if (container.querySelector('.center-loading')) return {controls};
       return {controls, paging, html:container.innerHTML, posts:[..._postStore], cardPosts:[..._cardPosts], following:[...followingSet], followers:[...followerSet], bookmarks:[], header:document.getElementById('hashtagHeader').innerHTML};
     },
-    dispose() { clearTimeout(searchDebounce); ++_searchReqToken; disconnectObserver(); _postStore.clear(); _cardPosts.clear(); }
+    dispose() { clearTimeout(searchDebounce); ++_searchReqToken; disconnectObserver(); disposeSearchComponents(); [..._livePreviews].forEach(p => p.destroy()); _postStore.clear(); _cardPosts.clear(); }
   });
   function restoreSearch(snapshot) {
     if (!snapshot?.controls) return false;
@@ -1035,7 +1065,7 @@
       followingSet=new Set(snapshot.following);followerSet=new Set(snapshot.followers);followSetsLoaded=true;
       showNormalHeader(!hashtagMode);showTabs(!!currentQuery && !hashtagMode);renderTabsBar();
       const header=document.getElementById('hashtagHeader');header.innerHTML=snapshot.header;header.style.display=hashtagMode?'block':'none';
-      document.getElementById('resultsContainer').innerHTML=snapshot.html;
+      replaceResults(document.getElementById('resultsContainer'), snapshot.html);
       mountSearchCards(document.getElementById('resultsContainer'));
       if (currentQuery || hashtagMode) { createSentinel();startInfiniteScroll(); }
       window.FreeUpperScreen?.ready();

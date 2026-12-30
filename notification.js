@@ -572,6 +572,7 @@
             const opened = await window.FreeUpperPostSystem.open(postId, {
                 commentId,
                 comments: !!commentId || ['comment', 'reply', 'mention'].includes(type),
+                context: 'notifications',
                 returnFocus: el
             });
             if (!opened) showToast(window.fuT('This post is no longer available'));

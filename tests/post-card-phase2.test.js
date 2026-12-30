@@ -92,7 +92,7 @@ test('fu-post-card element: registration, wrappers, shim parity, events, update,
     page.on('pageerror', e => errors.push(e.message));
     await page.route(url => url.origin !== origin, r => r.abort());
     await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.FreeUpperPostCard && FreeUpperPostCard.registered && window.renderProfileNotes);
+    await page.waitForFunction(() => window.FreeUpperPostCard && FreeUpperPostCard.registered && window.FreeUpperPostSystem);
 
     const result = await page.evaluate(async () => {
       const out = {};
@@ -118,9 +118,10 @@ test('fu-post-card element: registration, wrappers, shim parity, events, update,
       shimArticle.querySelectorAll('.tag-badge, .follow-plus-btn').forEach(el => el.removeAttribute('onclick'));
       out.shimParity = clone.outerHTML === shimArticle.outerHTML;
 
-      // Events through the real foryou delegation wiring (Notes path).
+      // Events through the direct Notes mount (same documented API
+      // Profile uses; no Home renderer).
       const notes = document.getElementById('notes');
-      renderProfileNotes(notes, [__posts[0]]);
+      FreeUpperPostSystem.mount(notes, { posts: [__posts[0]], mode: 'full', context: 'notes' });
       out.notesCards = notes.querySelectorAll('fu-post-card').length;
       notes.querySelector('.reaction-btn').click();
       notes.querySelector('.share-btn').click();
@@ -194,10 +195,10 @@ test('fu-post-card element: registration, wrappers, shim parity, events, update,
   }
 });
 
-test('Home and Notes create elements; search/notifications untouched, viewer extracted Phase 3', async () => {
+test('Home creates elements, Notes mounts Post System directly, viewer extracted Phase 3', async () => {
   const foryou = await readFile('foryou.js', 'utf8');
   assert.match(foryou, /FreeUpperPostCard\.create\(post, index/);
-  assert.match(foryou, /replaceWithCards\(container, posts\)/);
+  assert.doesNotMatch(foryou, /renderProfileNotes/, 'Notes no longer renders through Home');
   assert.doesNotMatch(foryou, /FU_EVENT_HANDLERS/);
   const index = await readFile('index.html', 'utf8');
   assert.match(index, /FreeUpperPostCard\.updateById\(row\.id, post/);

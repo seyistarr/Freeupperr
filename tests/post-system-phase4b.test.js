@@ -283,7 +283,7 @@ test('Phase 4b: notification taps open Post System in place, comment focused, ex
   }
 });
 
-test('Phase 4b boundaries: Notifications installs Post System, Search/Profile untouched, release pins', async () => {
+test('Phase 4b boundaries: Notifications installs Post System, release pins', async () => {
   const [html, js, sw, settings] = await Promise.all([
     readFile('notification.html', 'utf8'), readFile('notification.js', 'utf8'),
     readFile('service-worker.js', 'utf8'), readFile('settings.html', 'utf8')

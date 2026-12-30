@@ -2355,7 +2355,7 @@
             const _vfn = name => (...a) => _viewer() && _viewer()[name] ? _viewer()[name](...a) : undefined;
             const registerPostView = _vfn('registerPostView');
             const openGalleryLightbox = _vfn('open');
-            const closeLightbox = _vfn('close');
+            const closeLightbox = _vfn('closeLightbox');
             const openLightboxCommentsSheet = _vfn('openComments');
             const closeLightboxCommentsSheet = _vfn('closeComments');
             const getCommentSort = (...a) => _viewer() ? _viewer().getCommentSort(...a) : 'top';
@@ -3724,16 +3724,6 @@
                     history.back();
                     return;
                 }
-                // Profile Notes reuses the profile-overlay embed flag,
-                // but its parent (profile-content.js) only speaks
-                // fu-notes-overlay — no fu-profile-detail-back handler.
-                // Notes back closes in place; closePostComments emits
-                // the one fu:viewer-overlay(false) the bridge turns
-                // into fu-notes-overlay(false) for the parent.
-                if (profileDetailEmbedded && new URLSearchParams(location.search).get('profileNotes') === '1') {
-                    window.FreeUpperPostViewer?.closePostComments();
-                    return;
-                }
                 if (profileDetailEmbedded) { profileDetailMessage('fu-profile-detail-back'); return; }
                 if (window.IndexRender && typeof window.IndexRender.resume === 'function') {
                     window.IndexRender.resume();
@@ -4627,37 +4617,6 @@
                 if(post.bookmarkedByMe)bookmarksSet.add(post.id);else bookmarksSet.delete(post.id);
                 window.FreeUpperFeed?.patchPost(post.id,post);updateReactionsUI(post.id);updateCommentCount(post.id);
             });
-            window.ProfileNotesRenderer = {
-                async show(posts, viewer) {
-                    if (!profileDetailShell || viewer !== (getCurrentUser()?.isLoggedIn ? getCurrentUser().id : 'guest')) return false;
-                    pauseAllVideos(); allPosts = structuredClone(posts); appData.posts=allPosts;
-                    let root=document.getElementById('profile-notes-root');
-                    if(!root){root=document.createElement('main');root.id='profile-notes-root';document.body.append(root);
-                        const style=document.createElement('style');style.textContent='html,body{overflow:hidden!important}body{padding:0!important;min-height:0!important}body>header,body>side-nav,body>bottom-nav,#pull-indicator,#category-chips,#user-content,#fu-site-footer,#global-comment-bar,#refresh-spinner{display:none!important}#profile-notes-root{display:block;width:100%}#profile-notes-root .feed-post{content-visibility:auto;contain-intrinsic-size:auto 640px}';document.head.append(style);
-                        let previousOverlay=false;
-                        const anyOverlay=()=>['explore-fullscreen','share-modal','homeRepostOverlay','fuRepostOverlay','repostQuoteOverlay','lightbox','lightboxCommentsOverlay','fuSinglePostOverlay','commentImageViewer','tagsModal','repostersModalOverlay','inapp-webview-overlay'].some(id=>{const el=document.getElementById(id);return !!el&&(el.classList.contains('show')||el.classList.contains('open'));});const sendOverlay=(visible)=>{visible=!!visible||anyOverlay();if(visible!==previousOverlay){previousOverlay=visible;parent.postMessage({type:'fu-notes-overlay',visible},location.origin);}};
-                        // Explicit viewer signal: class/opacity transitions must not gate the parent overlay.
-                        window.addEventListener('fu:viewer-overlay',e=>sendOverlay(e.detail?.visible));
-                        window.addEventListener('message',e=>{if(e.origin===location.origin&&e.source===window.parent&&e.data?.type==='fu-notes-close-viewer'){window.FreeUpperPostSystem?.close();sendOverlay(false);}});
-                        let overlayCheckQueued=false;
-                        new MutationObserver(()=>{
-                            if(overlayCheckQueued)return;overlayCheckQueued=true;
-                            requestAnimationFrame(()=>{overlayCheckQueued=false;
-                                const ids=['explore-fullscreen','share-modal','homeRepostOverlay','fuRepostOverlay','repostQuoteOverlay','lightbox','lightboxCommentsOverlay','fuSinglePostOverlay','commentImageViewer','tagsModal','repostersModalOverlay','inapp-webview-overlay'];
-                                sendOverlay(ids.some(id=>{const el=document.getElementById(id);return !!el&&(el.classList.contains('show')||el.classList.contains('open')||el.style.display==='flex'||el.style.display==='block');}));
-                            });
-                        }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden']});
-                        let lastNotesHeight=0,heightQueued=false;
-                        const sendHeight=()=>{if(heightQueued)return;heightQueued=true;requestAnimationFrame(()=>{heightQueued=false;const h=root.scrollHeight;if(Math.abs(h-lastNotesHeight)>1){lastNotesHeight=h;parent.postMessage({type:'fu-notes-height',height:h},location.origin);}});};
-                        new ResizeObserver(sendHeight).observe(root);
-                    }
-                    window.renderProfileNotes(root,allPosts);
-                    window.openExplorePost=(id)=>{const post=allPosts.find(p=>p.id===id);if(post)window.FreeUpperPostViewer.openPostComments(post,{focusComment:true});};
-                    parent.postMessage({type:'fu-notes-height',height:root.scrollHeight},location.origin);
-                    return true;
-                },
-                pause:pauseAllVideos
-            };
             const initializePage = profileDetailEmbedded ? () => init().catch(error => {
                 console.warn('Profile detail could not load:', error);
                 profileDetailMessage('fu-profile-detail-ready', {available:false});

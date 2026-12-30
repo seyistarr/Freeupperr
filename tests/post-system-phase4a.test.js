@@ -159,7 +159,7 @@ test('blank page: standalone Post System without index.html or Home globals', { 
   }
 });
 
-test('Phase 4a boundaries: runtime owns context, Home is consumer, Search untouched', async () => {
+test('Phase 4a boundaries: runtime owns context, Home is consumer', async () => {
   const index = await readFile('index.html', 'utf8');
   assert.doesNotMatch(index, /window\.FreeUpperPostContext =/);
   assert.doesNotMatch(index, /window\.FreeUpperPostViewerContext =/);
