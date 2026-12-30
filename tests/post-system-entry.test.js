@@ -90,7 +90,9 @@ test('blank page with only the entry: video controls, parity, cleanup', async ()
     } catch { res.statusCode = 404; res.end('nf'); }
   });
   await new Promise(r => server.listen(0, r));
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({
+    executablePath: process.env.FREEUPPER_CHROMIUM || undefined,
+    args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors = [];
