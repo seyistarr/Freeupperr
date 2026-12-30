@@ -527,6 +527,30 @@
                 handler(event.detail || {});
             });
         });
+        // Legacy fallback cards: Home's createPostCard falls back to the
+        // render-shim HTML string only when FreeUpperPostCard.create()
+        // returns null, which happens only when Custom Elements are
+        // unavailable (defineElements() false). That plain <article> has
+        // no element to emit fu:content-toggle, so the shared controller
+        // also owns a direct .read-more-btn click for any card rendered
+        // outside <fu-post-card>. Component cards are excluded here —
+        // they already emitted the intent above, so no double toggle.
+        // No page (Home included) provides its own Show more handler.
+        target.addEventListener('click', event => {
+            if (event._fuContentToggleHandled) return;
+            const btn = event.target && event.target.closest
+                ? event.target.closest('.read-more-btn') : null;
+            if (!btn || btn.closest('fu-post-card')) return;
+            const article = btn.closest('article, .single-post-container');
+            if (!article) return;
+            event._fuContentToggleHandled = true;
+            event.stopPropagation();
+            contentToggle({
+                source: btn,
+                article,
+                postId: article.dataset ? article.dataset.postId : null,
+            });
+        }, true); // capture: beat page container tap-to-open handlers
         return target;
     }
 

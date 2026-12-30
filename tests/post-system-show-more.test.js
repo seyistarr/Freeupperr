@@ -155,3 +155,124 @@ test('all consumers: show more/less identical, Home and Tailwind absent', { time
     server.close();
   }
 });
+
+// Mia HOLD gate (PR #162): Home's click handler keeps fallback branches
+// for non-component cards. Prove that path cannot strand Show more:
+// (a) the only shipped markup emitting .read-more-btn is the shared
+// builder (post-card.js; post-system.js is its generated bundle), and
+// the viewer content block uses noPreview so it emits no button;
+// (b) Home's fallback renders only when FreeUpperPostCard.create()
+// returns null, i.e. Custom Elements unavailable; and (c) even then the
+// shared controller owns the tap via direct delegation — exercised
+// below with the exact render-shim HTML Home's fallback inserts.
+test('legacy Home fallback card: Show more still shared-owned', { timeout: 90000 }, async () => {
+  const { readdir } = await import('node:fs/promises');
+  const shipped = (await readdir('.')).filter(f => /\.(js|html)$/.test(f));
+  for (const f of shipped) {
+    if (['post-card.js', 'post-engagement.js', 'post-system.js'].includes(f)) continue;
+    assert.doesNotMatch(await readFile(f, 'utf8'), /read-more-btn/,
+      f + ' must not emit or handle Show more outside the Post System');
+  }
+  const card = await readFile('post-card.js', 'utf8');
+  assert.match(card, /function defineElements\(\) \{\s*if \(typeof HTMLElement === 'undefined' \|\| !window\.customElements\) return false;/,
+    'create() is null only without Custom Elements');
+  const foryou = await readFile('foryou.js', 'utf8');
+  assert.match(foryou, /window\.FreeUpperPostCard\.create\s*\?\s*window\.FreeUpperPostCard\.create\(post, index, \{ mode: 'full' \}\)\s*:\s*null/,
+    'Home prefers the component; fallback is render-shim only');
+  const engagement = await readFile('post-engagement.js', 'utf8');
+  assert.match(engagement, /closest\('\.read-more-btn'\)/,
+    'shared controller owns fallback Show more clicks');
+
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url, 'http://x').pathname;
+    try {
+      if (path === '/') { res.setHeader('Content-Type', 'text/html'); return res.end(PAGE); }
+      if (path === '/posts.js') {
+        res.setHeader('Content-Type', 'text/javascript');
+        return res.end('window.PostsAPI={loadPostById:async()=>null,loadComments:async()=>[],incrementView:async()=>({success:true,views:1}),recordShare:async()=>({count:1}),findSimilarPosts:async()=>[]};');
+      }
+      if (path === '/protected-media-client.js') {
+        res.setHeader('Content-Type', 'text/javascript');
+        return res.end('window.FreeUpperProtectedMedia={release(){}};');
+      }
+      const ext = path.slice(path.lastIndexOf('.'));
+      res.setHeader('Content-Type', { '.js': 'text/javascript', '.css': 'text/css' }[ext] || 'application/octet-stream');
+      res.end(await readFile('.' + path));
+    } catch { res.statusCode = 404; res.end('nf'); }
+  });
+  await new Promise(r => server.listen(0, r));
+  const browser = await chromium.launch({
+    executablePath: process.env.FREEUPPER_CHROMIUM || undefined, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.route('https://cdn.plyr.io/3.7.8/plyr.js', r =>
+      r.fulfill({ contentType: 'text/javascript', body: 'window.Plyr=class{constructor(el){this.media=el}};' }));
+    await page.route('https://cdn.plyr.io/3.7.8/plyr.css', r =>
+      r.fulfill({ contentType: 'text/css', body: '.plyr{position:relative}' }));
+    await page.route('https://fonts.googleapis.com/**', r =>
+      r.fulfill({ contentType: 'text/css', body: '' }));
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    // Exact Home fallback construction (foryou.js createPostCard):
+    // template + FreeUpperPostCard.render HTML, plain article, and a
+    // page container tap-to-open handler that must not fire.
+    await page.evaluate(async () => {
+      await window.FreeUpperPostSystemReady;
+      FreeUpperPostSystem.init({ context: 'home' });
+      const me = { id: 'me', display_name: 'Me', username: 'me', avatar_url: '' };
+      const post = { id: 'legacy1', user_id: 'me', profile: me, title: 'Legacy',
+        content: 'Long caption sentence. '.repeat(30) + 'ENDMARKER',
+        media: [{ type: 'image', url: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }],
+        reactions: { like: 1 }, comments: 0, repostCount: 0, shareCount: 0,
+        bookmarkCount: 0, views: 5, visibility: 'public',
+        timestamp: '2026-08-08T00:00:00Z' };
+      const t = document.createElement('template');
+      t.innerHTML = window.FreeUpperPostCard.render(post, 0).trim();
+      const feed = document.getElementById('feed');
+      window.__pageTaps = 0;
+      feed.addEventListener('click', () => { window.__pageTaps++; });
+      feed.appendChild(t.content.firstElementChild);
+    });
+    await page.waitForSelector('#feed .read-more-btn');
+    const shape = await page.evaluate(() => ({
+      component: !!document.querySelector('#feed fu-post-card'),
+      article: !!document.querySelector('#feed article.feed-post'),
+      bg: getComputedStyle(document.querySelector('#feed .read-more-btn')).backgroundColor,
+    }));
+    assert.deepEqual(shape, { component: false, article: true, bg: 'rgba(0, 0, 0, 0)' },
+      'fallback is a plain article with shared styling, no grey pill');
+    for (let round = 0; round < 2; round++) {
+      const loc = page.locator('#feed .read-more-btn').first();
+      await loc.scrollIntoViewIfNeeded();
+      const box = await loc.boundingBox();
+      assert.ok(box && box.width > 0 && box.height > 0, 'fallback Show more tappable');
+      const hit = await page.evaluate(({ x, y }) => {
+        const top = document.elementFromPoint(x, y);
+        const target = document.querySelector('#feed .read-more-btn');
+        return !!top && (top === target || target.contains(top));
+      }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      assert.ok(hit, 'fallback Show more centre not intercepted');
+      await loc.click();
+      let state = await page.evaluate(() => ({
+        full: !document.querySelector('#feed .full-text-legacy1').classList.contains('hidden'),
+        label: document.querySelector('#feed .read-more-btn').textContent,
+        expanded: document.querySelector('#feed .read-more-btn').getAttribute('aria-expanded'),
+        pageTaps: window.__pageTaps }));
+      assert.deepEqual(state, { full: true, label: 'Show less', expanded: 'true', pageTaps: 0 },
+        'fallback expanded round ' + round + ', page tap handler not fired');
+      await loc.click();
+      state = await page.evaluate(() => ({
+        full: !document.querySelector('#feed .full-text-legacy1').classList.contains('hidden'),
+        label: document.querySelector('#feed .read-more-btn').textContent,
+        expanded: document.querySelector('#feed .read-more-btn').getAttribute('aria-expanded'),
+        pageTaps: window.__pageTaps }));
+      assert.deepEqual(state, { full: false, label: 'Show more', expanded: 'false', pageTaps: 0 },
+        'fallback collapsed round ' + round);
+    }
+    assert.deepEqual(errors, [], 'no page errors');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
