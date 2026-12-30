@@ -5,20 +5,32 @@ feature. Any page installs it; `index.html` is just another consumer.
 If `index.html` were removed tomorrow, the system would still work on
 every other page.
 
-## Install (any page, root files)
+## Install (any page — ONE entry point)
 
 ```html
-<link rel="stylesheet" href="/post-card.css?v=post-ownership-v1">
-<link rel="stylesheet" href="/post-viewer.css?v=post-ownership-v1">
-<script src="/posts.js" data-fu-quotes defer></script>
-<script src="/protected-media-client.js" defer></script>
-<script src="/post-media.js?v=post-ownership-v1" defer></script>
-<script src="/post-card.js?v=post-ownership-v1" defer></script>
-<script src="/post-data.js?v=post-ownership-v1" defer></script>
-<script src="/post-engagement.js?v=post-ownership-v1" defer></script>
-<script src="/post-viewer.js?v=post-ownership-v1" defer></script>
-<script src="/post-runtime.js?v=post-ownership-v1" defer></script>
+<link rel="stylesheet" href="/post-system.css?v=post-independence-complete-v1">
+<script src="/post-system.js?v=post-independence-complete-v1" defer></script>
 ```
+
+That is the whole install. The entry owns Plyr JS/CSS, Inter/Poppins
+fonts, card/viewer styles and the internal modules
+(`post-media/card/data/engagement/viewer/runtime.js`) in the correct
+order — generated into `post-system.js/css` by
+`scripts/build-post-system.mjs` (edit modules, rerun it; a drift test
+fails otherwise). Consumers never load Plyr, fonts, styles or modules
+themselves, so a consumer can never again ship Plyr JS without its
+CSS (the Profile Notes oversized-controls defect). Home, Search,
+Notifications and Profile Notes each load only this entry, then
+`init` with their surface context/scroll container, supply data and
+`mount`.
+
+Explicit adapters (app infrastructure shared beyond the Post System,
+not Post System internals): `PostsAPI` (`posts.js`) and the
+protected-media client. Pages that already load them for other
+features keep doing so; a page that has not gets them loaded by the
+entry itself, and `window.FreeUpperPostSystemReady` resolves when
+Plyr + adapters are in. A blank page with only the entry works with
+no `index.html`, Home globals, CSS or DOM.
 
 ## Public API
 
@@ -153,7 +165,7 @@ scroll and tabs. Removing `index.html` does not break Notes,
 Search or Notifications. 4e cleanup + grep gate remains.
 
 
-## Completeness checklist (v2.5.13)
+## Completeness checklist (v2.5.14)
 
 The standalone card carries the complete Home original; every
 consumer (Home, Search, Notifications, Profile Notes, future pages)
@@ -193,7 +205,7 @@ inherits all of it by installing the system — no per-page rebuilds:
       bridge) with back/close restoring exact scroll/tabs, Search
       focus never rebuilds Discovery, blank-page proof without
       index.html
-- [x] Ownership leaks closed (v2.5.13): quoted posts open through
+- [x] Ownership leaks closed (v2.5.14): quoted posts open through
       `FreeUpperPostSystem.open()` in place on the originating
       surface (no Home post-link navigation anywhere in the Post
       System or Home; nested quote back returns to the outer post;

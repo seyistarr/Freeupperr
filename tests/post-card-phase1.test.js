@@ -65,10 +65,27 @@ test('protected media never renders a public URL; hostile text stays escaped', a
   assert.doesNotMatch(xss, /<script>alert|<img src=x onerror/);
 });
 
-test('index.html loads extracted CSS/JS and no longer defines the builders', async () => {
+test('index.html loads the single Post System entry, which owns the extracted CSS/JS builders', async () => {
   const index = await readFile('index.html', 'utf8');
-  for (const asset of ['post-card.css', 'post-viewer.css', 'post-media.js', 'post-card.js']) assert(index.includes(asset), asset);
+  // Independence completion: Home is one consumer of the single entry
+  // point; it must not hand-assemble the internal pieces itself.
+  for (const asset of ['post-system.css', 'post-system.js']) assert(index.includes(asset), asset);
+  for (const asset of ['post-card.css', 'post-viewer.css', 'post-media.js', 'post-card.js', 'post-data.js', 'post-engagement.js', 'post-viewer.js', 'post-runtime.js']) {
+    assert(!new RegExp(`(?:href|src)="[^"]*${asset.replace('.', '\\.')}`).test(index),
+      asset + ' must not be loaded independently by index.html');
+  }
+  // The entry owns the extracted styles and builders (Phase 1 guarantee,
+  // now behind post-system.css/post-system.js instead of page-level tags).
+  const entryCss = await readFile('post-system.css', 'utf8');
+  for (const mod of ['post-card.css', 'post-viewer.css']) {
+    assert(entryCss.includes(`/* ===== ${mod} ===== */`), 'post-system.css must bundle ' + mod);
+  }
+  const entryJs = await readFile('post-system.js', 'utf8');
+  for (const mod of ['post-media.js', 'post-card.js', 'post-data.js', 'post-engagement.js', 'post-viewer.js', 'post-runtime.js']) {
+    assert(entryJs.includes(`/* ===== ${mod} ===== */`), 'post-system.js must bundle ' + mod);
+  }
   for (const fn of ['function buildMediaHTML', 'function buildActionsRow', 'function buildContentBlockHTML', 'function buildQuotedPostCard', 'function getMediaItems']) {
     assert(!index.includes(fn), fn + ' still defined in index.html');
+    assert(entryJs.includes(fn), fn + ' must live in the Post System entry');
   }
 });

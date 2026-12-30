@@ -4,23 +4,17 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.13';
-const CACHE_NAME = 'freeupper-pwa-v80-post-ownership-v1';
+const APP_VERSION = '2.5.14';
+const CACHE_NAME = 'freeupper-pwa-v81-post-independence-complete-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
   './posts.js?v=notes-gallery-v1',
-  './foryou.js?v=post-ownership-v1',
+  './foryou.js?v=post-independence-complete-v1',
   './gallery-viewer.html',
-  './post-media.js?v=post-ownership-v1',
-  './post-card.js?v=post-ownership-v1',
-  './post-data.js?v=post-ownership-v1',
-  './post-engagement.js?v=post-ownership-v1',
-  './post-viewer.js?v=post-ownership-v1',
-  './post-runtime.js?v=post-ownership-v1',
-  './post-card.css?v=post-ownership-v1',
-  './post-viewer.css?v=post-ownership-v1',
-  './profile-content.js?v=post-ownership-v1',
+  './post-system.js?v=post-independence-complete-v1',
+  './post-system.css?v=post-independence-complete-v1',
+  './profile-content.js?v=post-independence-complete-v1',
   './gallery-api.js?v=gallery-v1',
   './gallery-preview.js?v=gallery-v1',
   './inline-video.js',
@@ -40,7 +34,7 @@ const URLS_TO_CACHE = [
   './chat.html',
   './notification.html',
   './notifications.css?v=2',
-  './notification.js?v=post-ownership-v1',
+  './notification.js?v=post-independence-complete-v1',
   './js/freeupper-routes.js?v=clean-urls-v1',
   './chat.js?v=e2ee-default-v13',
   './ui-sounds.js?v=4',
@@ -76,7 +70,7 @@ const URLS_TO_CACHE = [
   './bottom-nav.css?v=clean-urls-v1',
   './router.js?v=clean-urls-v1',
   './posts.js?v=clean-urls-v1',
-  './search.js?v=post-ownership-v1',
+  './search.js?v=post-independence-complete-v1',
   './profile-detail.js?v=clean-urls-v1',
   './header-badges.js?v=sounds-v3-clean-urls-v1',
   './protected-media-client.js?v=clean-urls-v1',

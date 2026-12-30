@@ -205,8 +205,8 @@ test('Home creates elements, Notes mounts Post System directly, viewer extracted
   assert.doesNotMatch(foryou, /FU_EVENT_HANDLERS/);
   const index = await readFile('index.html', 'utf8');
   assert.match(index, /FreeUpperPostCard\.updateById\(row\.id, post/);
-  assert.match(index, /post-card\.js\?v=post-ownership-v1/);
-  assert.match(index, /post-viewer\.js\?v=post-ownership-v1/);
+  assert.match(index, /post-system\.js\?v=post-independence-complete-v1/);
+  assert.match(index, /post-system\.js\?v=post-independence-complete-v1/);
   const search = await readFile('search.js', 'utf8');
-  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.13)');
+  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.14)');
 });
