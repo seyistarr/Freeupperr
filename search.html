@@ -16,8 +16,8 @@
 <link rel="stylesheet" href="bottom-nav.css?v=clean-urls-v1" />
 <link rel="stylesheet" href="side-nav.css?v=sidebar-v1" />
 <link rel="stylesheet" href="https://cdn.plyr.io/3.7.8/plyr.css" />
-<link rel="stylesheet" href="/post-card.css?v=post-modal-parity-v1">
-<link rel="stylesheet" href="/post-viewer.css?v=post-modal-parity-v1">
+<link rel="stylesheet" href="/post-card.css?v=post-independence-v1">
+<link rel="stylesheet" href="/post-viewer.css?v=post-independence-v1">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Poppins:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 
 <style>
@@ -131,7 +131,9 @@ body.fu-modal-open{overflow:hidden;}
 /* Scroll performance: offscreen cards/tiles skip layout+paint.
    contain-intrinsic-size reserves space so the scrollbar and
    scroll position stay stable while scrolling fast. */
-.sq-item,.vid-card,.pcard,.market-card,.sugg-card,.trend-tag-card{content-visibility:auto;contain-intrinsic-size:auto 220px;}
+.market-card,.sugg-card,.trend-tag-card{content-visibility:auto;contain-intrinsic-size:auto 220px;}
+.fu-post-preview--photo{content-visibility:auto;contain-intrinsic-size:auto 180px;}
+.fu-post-preview--video{content-visibility:auto;contain-intrinsic-size:auto 340px;}
 .search-trending-posts{content-visibility:visible;}
 
 /* ── User row ── */
@@ -161,41 +163,36 @@ body.fu-modal-open{overflow:hidden;}
 .tag-row .chev{color:#C7CAD1;flex-shrink:0;}
 .tag-row .chev svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2.3;stroke-linecap:round;}
 
-/* ── Photo grid ── */
+/* ── Compact Post System previews (shared engine, compact layout) ── */
 .sq-grid{column-count:2;column-gap:10px;}
-.sq-item{position:relative;break-inside:avoid;margin-bottom:10px;border-radius:14px;overflow:hidden;background:#eee;display:inline-block;width:100%;}
-.sq-item img{width:100%;height:auto;display:block;}
-.sq-item video{width:100%;height:auto;display:block;}
 @media (min-width:768px) and (max-width:1023px){ .sq-grid{column-count:4;} }
 @media (min-width:1024px){ .sq-grid{column-count:5;} }
-.sq-item .heart-badge{position:absolute;bottom:8px;left:8px;display:flex;align-items:center;gap:4px;color:#fff;font-size:12px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.6);}
-.sq-item .page-badge{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.6);color:#fff;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:100px;}
-.sq-text-preview{width:100%;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:#fff;font-size:11px;font-weight:700;line-height:1.3;}
-
-/* ── Video grid ── */
+.fu-post-preview{cursor:pointer;outline:none;}
+.fu-post-preview:focus-visible{box-shadow:0 0 0 2px var(--p);border-radius:14px;}
+.fu-preview-media{position:relative;border-radius:14px;overflow:hidden;background:#000;}
+.fu-preview-media img,.fu-preview-media video{width:100%;height:100%;object-fit:cover;display:block;}
+.fu-preview-text{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:#fff;font-size:11px;font-weight:700;line-height:1.3;background:linear-gradient(135deg,#7C3AED,#5B21B6);}
+.fu-preview-play{position:absolute;inset:0;margin:auto;width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.45);}
+.fu-preview-play::after{content:'';position:absolute;left:15px;top:11px;border-left:13px solid #fff;border-top:8px solid transparent;border-bottom:8px solid transparent;}
+.fu-preview-views{color:#fff;font-size:11.5px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.7);}
+.fu-post-preview--photo{position:relative;break-inside:avoid;margin-bottom:10px;display:inline-block;width:100%;}
+.fu-post-preview--photo .fu-preview-media img,.fu-post-preview--photo .fu-preview-media video{height:auto;}
+.fu-post-preview--photo .fu-preview-views{position:absolute;bottom:8px;left:8px;}
+.fu-post-preview--photo .fu-preview-likes{position:absolute;bottom:8px;right:8px;color:#fff;font-size:11.5px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.7);}
+.fu-preview-page{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.6);color:#fff;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:100px;z-index:1;}
 .vid-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
 @media (min-width:768px) and (max-width:1023px){ .vid-grid{grid-template-columns:repeat(4,1fr);} }
 @media (min-width:1024px){ .vid-grid{grid-template-columns:repeat(5,1fr);} }
-.vid-card .thumb{position:relative;width:100%;aspect-ratio:9/16;border-radius:14px;overflow:hidden;background:#000;}
-.vid-card .thumb img{width:100%;height:100%;object-fit:cover;}
-.vid-card .dur{position:absolute;top:8px;left:8px;background:rgba(0,0,0,.6);color:#fff;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:100px;}
-.vid-card .title{font-weight:700;font-size:12px;line-height:1.3;margin-top:8px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;}
-.vid-card .author-row{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px;}
-.vid-card .author{display:flex;align-items:center;gap:5px;min-width:0;flex:1;cursor:pointer;}
-.vid-card .author img{width:17px;height:17px;border-radius:50%;object-fit:cover;background:#eee;flex-shrink:0;}
-.vid-card .au-name{font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70px;}
-.vid-card .views{font-size:10.5px;color:#9CA3AF;flex-shrink:0;white-space:nowrap;}
-
-/* ── Post cards ── */
-.pcard-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;}
-.pcard .head{display:flex;align-items:center;gap:8px;margin-bottom:9px;cursor:pointer;}
-.pcard .head img{width:28px;height:28px;border-radius:50%;object-fit:cover;background:#eee;flex-shrink:0;}
-.pcard .head .nm{font-weight:700;font-size:12.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.pcard .media{position:relative;width:100%;aspect-ratio:1/1;border-radius:14px;overflow:hidden;background:#eee;}
-.pcard .media img{width:100%;height:100%;object-fit:cover;}
-.pcard .stats{position:absolute;bottom:9px;left:9px;display:flex;gap:11px;color:#fff;font-size:12px;font-weight:700;text-shadow:0 1px 3px rgba(0,0,0,.5);}
-.pcard .stats span{display:flex;align-items:center;gap:4px;}
-.pcard .stats svg{width:14px;height:14px;fill:#fff;stroke:none;}
+.fu-post-preview--video .fu-preview-media{width:100%;aspect-ratio:9/16;}
+.fu-preview-title{font-weight:700;font-size:12px;line-height:1.3;margin-top:8px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;}
+.fu-preview-author-row{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px;}
+.fu-preview-author{display:flex;align-items:center;gap:5px;min-width:0;flex:1;cursor:pointer;}
+.fu-preview-author img{width:17px;height:17px;border-radius:50%;object-fit:cover;background:#eee;flex-shrink:0;}
+.fu-preview-author-name{font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70px;}
+.fu-post-preview--video .fu-preview-views{color:#9CA3AF;font-size:10.5px;text-shadow:none;flex-shrink:0;white-space:nowrap;}
+.fu-post-preview--rail{flex-shrink:0;width:120px;position:relative;}
+.fu-post-preview--rail .fu-preview-media{width:120px;height:160px;border-radius:16px;}
+.fu-post-preview--rail .fu-preview-views{position:absolute;bottom:9px;left:9px;}
 
 /* ── Market cards ── */
 .market-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
@@ -303,18 +300,18 @@ body.fu-modal-open{overflow:hidden;}
 <script src="auth.js?v=profile-setup-v1"></script>
 <script src="posts.js?v=notes-gallery-v1" data-fu-quotes defer></script>
 <script src="protected-media-client.js?v=clean-urls-v1" defer></script>
-<script src="post-media.js?v=post-modal-parity-v1" defer></script>
-<script src="post-card.js?v=post-modal-parity-v1" defer></script>
-<script src="post-data.js?v=post-modal-parity-v1" defer></script>
-<script src="post-engagement.js?v=post-modal-parity-v1" defer></script>
-<script src="post-viewer.js?v=post-modal-parity-v1" defer></script>
-<script src="post-runtime.js?v=post-modal-parity-v1" defer></script>
+<script src="post-media.js?v=post-independence-v1" defer></script>
+<script src="post-card.js?v=post-independence-v1" defer></script>
+<script src="post-data.js?v=post-independence-v1" defer></script>
+<script src="post-engagement.js?v=post-independence-v1" defer></script>
+<script src="post-viewer.js?v=post-independence-v1" defer></script>
+<script src="post-runtime.js?v=post-independence-v1" defer></script>
 <script src="listings.js"></script>
 <script src="hashtags.js?v=clean-urls-v1"></script>
 <script src="router.js?v=clean-urls-v1" defer></script>
 <script src="bottom-nav.js?v=interaction-sounds-v4" defer></script>
 <script src="side-nav.js?v=interaction-sounds-v4" defer></script>
-<script src="search.js?v=post-modal-parity-v1" defer></script>
+<script src="search.js?v=post-independence-v1" defer></script>
 
 </body>
 </html>

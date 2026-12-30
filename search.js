@@ -5,9 +5,11 @@
 //
 // Post viewing/engagements/comments are owned by the standalone
 // Post System (post-runtime.js et al.) — Search is just a consumer:
-// Trending Posts + Top post results render as full reusable
+// Trending Posts, Top and Hashtag Top render as full reusable
 // fu-post-card instances inline (Home appearance/attributes/
-// behaviour); compact tiles remain for videos/photos. Media taps
+// behaviour); Videos/Photos/Trending discovery stay compact but
+// are Post System previews on the same media/data/viewer engine
+// (inline video, protected hydration, count sync). Media taps
 // open the shared viewer in place over Search, close returns to
 // the exact scroll position. No duplicate
 // lightbox/actions/comments implementation lives in this file.
@@ -39,6 +41,8 @@
   let followerSet = new Set();
   let followSetsLoaded = false;
   let _searchReqToken = 0;
+  let _discoveryLoaded = false;
+  let _discoveryLoading = false;
 
   const paging = {
     top:      { offset: 0, hasMore: true, cache: null, scrollY: 0 },
@@ -308,19 +312,15 @@
   }
   async function fetchTrendingVideos(limit = 10) {
     const { data, error } = await window.sb.from('posts')
-      .select('id,title,media_url,media_type,views')
+      .select('*, profiles:user_id(id,display_name,username,avatar_url,verified_status)')
       .is('deleted_at', null).eq('media_type', 'video').order('views', { ascending: false }).limit(limit);
-    const rows = error ? [] : (data || []);
-    rows.forEach(_rememberPost);
-    return rows;
+    return _canonicalCardPosts(error ? [] : (data || []));
   }
   async function fetchTrendingPhotos(limit = 9) {
     const { data, error } = await window.sb.from('posts')
-      .select('id,title,media_url,media_type,views')
+      .select('*, profiles:user_id(id,display_name,username,avatar_url,verified_status)')
       .is('deleted_at', null).eq('media_type', 'image').order('views', { ascending: false }).limit(limit);
-    const rows = error ? [] : (data || []);
-    rows.forEach(_rememberPost);
-    return rows;
+    return _canonicalCardPosts(error ? [] : (data || []));
   }
   async function fetchTrendingMarket(limit = 6) {
     const { data } = await window.ListingsAPI.getListings({ status: 'active', order_by: 'views_count', limit });
@@ -356,7 +356,7 @@
       .is('deleted_at', null).eq('media_type', 'video')
       .or(`title.ilike.${like},content.ilike.${like}`)
       .order('created_at', { ascending: false }).range(offset, offset + PAGE_SIZE - 1);
-    const rows = error ? [] : (data || []); rows.forEach(_rememberPost); return rows;
+    return _canonicalCardPosts(error ? [] : (data || []));
   }
   async function searchPhotos(q, offset = 0) {
     const like = `%${q}%`;
@@ -364,7 +364,7 @@
       .is('deleted_at', null).eq('media_type', 'image')
       .or(`title.ilike.${like},content.ilike.${like}`)
       .order('created_at', { ascending: false }).range(offset, offset + PAGE_SIZE - 1);
-    const rows = error ? [] : (data || []); rows.forEach(_rememberPost); return rows;
+    return _canonicalCardPosts(error ? [] : (data || []));
   }
   async function searchListings(q, offset = 0) {
     const { data } = await window.ListingsAPI.getListings({ search: q, limit: PAGE_SIZE, offset });
@@ -390,14 +390,14 @@
         .is('deleted_at', null).in('id', postIds)
         .order(sort === 'latest' ? 'created_at' : 'views', { ascending: false })
         .range(offset, offset + PAGE_SIZE - 1);
-      const rows = error ? [] : (data || []); rows.forEach(_rememberPost); return rows;
+      return _canonicalCardPosts(error ? [] : (data || []));
     }
     const { data, error } = await window.sb.from('posts')
       .select('*, profiles:user_id(id,display_name,username,avatar_url,verified_status)')
       .is('deleted_at', null).contains('tags', [tag])
       .order(sort === 'latest' ? 'created_at' : 'views', { ascending: false })
       .range(offset, offset + PAGE_SIZE - 1);
-    const rows = error ? [] : (data || []); rows.forEach(_rememberPost); return rows;
+    return _canonicalCardPosts(error ? [] : (data || []));
   }
   async function getHashtagCount(tag) {
     if (window.Hashtags && typeof window.Hashtags.fetchHashtagPostIds === 'function') {
@@ -424,77 +424,47 @@
   }
   function tileMediaType(p) {
     const media = Array.isArray(p.media) ? p.media : [];
-    return p.media_type || p.mediaType || (media[0] && (media[0].type || media[0].media_type)) || '';
+    return p.mediaType || p.media_type || (media[0] && (media[0].type || media[0].media_type)) || '';
+  }
+  // Compact discovery previews are Post System components
+  // (createPreview): same canonical data, inline-video lifecycle,
+  // protected-media hydration, count sync and shared viewer as the
+  // full card — only the presentation is compact. Search emits a
+  // slot; mountSearchPreviews fills it. No Search-local post
+  // renderer, thumbnail logic or video player remains.
+  function previewSlot(p, variant, withPage) {
+    _rememberPost(p);
+    if (p && p.id && !_cardPosts.has(p.id)) _cardPosts.set(p.id, p);
+    return `<div data-search-preview="${p.id}" data-preview-variant="${variant}"${withPage ? ' data-preview-page="1"' : ''}></div>`;
   }
   function renderSquareGrid(posts, withPage) {
     if (!posts || !posts.length) return '';
-    return `<div class="sq-grid">${posts.map(p => squareForPost(p, withPage)).join('')}</div>`;
+    return `<div class="sq-grid">${posts.map(p => previewSlot(p, 'photo', withPage)).join('')}</div>`;
   }
-  function squareForPost(p, withPage) {
-    _rememberPost(p);
-    const mediaType = p.media_type || p.mediaType;
-    const mediaUrl = p.media_url || p.mediaUrl;
-    const media = Array.isArray(p.media) ? p.media : [];
-    let inner;
-    if (mediaUrl) {
-      const thumb = mediaType === 'video' ? getThumb(mediaUrl) : mediaUrl;
-      inner = `<img src="${thumb}" loading="lazy" decoding="async" draggable="false" onerror="this.parentElement.innerHTML='<div class=\\'sq-text-preview\\' style=\\'background:#7C3AED\\'>${escapeHtml(p.title||'').replace(/'/g,"\\'")}</div>'">`;
-    } else {
-      const hue = Math.abs((String(p.id) || '').split('').reduce((a, c) => a + c.charCodeAt(0), 0)) % 360;
-      inner = `<div class="sq-text-preview" style="background:linear-gradient(135deg,hsl(${hue},60%,35%),hsl(${(hue+40)%360},60%,25%))">${escapeHtml((p.title || p.content || '').slice(0, 80))}</div>`;
-    }
-    if (withPage && media.length > 1) inner += `<span class="page-badge">1/${media.length}</span>`;
-    inner += `<span class="heart-badge" data-search-views="${p.id}">${formatCount(p.views || 0)} views</span>`;
-    return `<div class="sq-item" data-search-post="${p.id}" tabindex="0" onclick="Search._openPost('${p.id}',event)">${inner}</div>`;
+  function mountSearchPreviews(root) {
+    initPostSystem();
+    const scope = root || document;
+    scope.querySelectorAll('[data-search-preview]').forEach(slot => {
+      if (slot.querySelector('.fu-post-preview')) return; // already mounted
+      const post = _cardPosts.get(slot.dataset.searchPreview) ||
+        (window.FreeUpperPostData && window.FreeUpperPostData.get(slot.dataset.searchPreview));
+      if (!post || !window.FreeUpperPostSystem) return;
+      const preview = window.FreeUpperPostSystem.createPreview(post, {
+        variant: slot.dataset.previewVariant || 'photo',
+        context: 'search',
+        pageBadge: slot.dataset.previewPage === '1'
+      });
+      slot.replaceWith(preview);
+    });
   }
-  function vidCardHtml(p) {
-    _rememberPost(p);
-    const profile = p.profiles || p.profile || {};
-    const author = getAuthor(profile);
-    const thumb = getThumb(tileMediaUrl(p));
-    const pid = profileIdOf(profile);
-    return `<div class="vid-card" data-search-post="${p.id}" tabindex="0" onclick="Search._openPost('${p.id}',event)">
-      <div class="thumb">
-        ${thumb ? `<img src="${escapeHtml(thumb)}" loading="lazy" decoding="async">` : `<div class="sq-text-preview" style="background:linear-gradient(135deg,#7C3AED,#5B21B6)">${escapeHtml((p.title || p.content || '').slice(0, 80))}</div>`}
-        ${p.duration ? `<span class="dur">${p.duration}</span>` : ''}
-      </div>
-      <div class="title">${escapeHtml(p.title||'')}</div>
-      <div class="author-row">
-        <div class="author" onclick="_searchOpenProfile(event,'${pid}')"><img src="${author.avatar||''}" onerror="this.style.display='none'"><span class="au-name">${escapeHtml(author.name)}</span>${badgeHTML(author.verified_status)}</div>
-        <span class="views" data-search-views="${p.id}">${formatCount(p.views||0)} views</span>
-      </div>
-    </div>`;
-  }
-  function pcardHtml(p) {
-    _rememberPost(p);
-    const profile = p.profiles || p.profile || {};
-    const author = getAuthor(profile);
-    const mediaType = tileMediaType(p);
-    const mediaUrl = tileMediaUrl(p);
-    const thumb = mediaType === 'video' ? getThumb(mediaUrl) : mediaUrl;
-    const pid = profileIdOf(profile);
-    return `<div class="pcard">
-      <div class="head" onclick="_searchOpenProfile(event,'${pid}')">
-        <img src="${author.avatar||''}" onerror="this.style.display='none'">
-        <span class="nm">${escapeHtml(author.name)}</span>${badgeHTML(author.verified_status)}
-      </div>
-      <div class="media" data-search-post="${p.id}" tabindex="0" onclick="Search._openPost('${p.id}',event)">
-        ${thumb ? `<img src="${escapeHtml(thumb)}" loading="lazy" decoding="async">` : `<div class="sq-text-preview" style="background:linear-gradient(135deg,#7C3AED,#5B21B6)">${escapeHtml((p.title || p.content || '').slice(0, 80))}</div>`}
-        <div class="stats">
-          <span data-search-likes="${p.id}">${ICON.heart}${formatCount(p.like_count || p.likes || 0)}</span>
-          <span data-search-views="${p.id}">${ICON.play}${formatCount(p.views||0)}</span>
-        </div>
-      </div>
-    </div>`;
-  }
-  // Trending Posts / Top post results: the SAME full reusable
+  // Trending Posts / Top / Hashtag Top: the SAME full reusable
   // fu-post-card as Home, inline — author, title/content, media,
   // engagement row with counts and instant behaviour. No compact
   // row, no tap-to-single-overlay substitute. The placeholder is
   // mounted after innerHTML so the element gets the canonical post
   // object; content-visibility keeps offscreen cards out of layout
   // and paint while scrolling (Search scroll-lag fix).
-  function trendingPostCard(p) {
+  function fullPostCardSlot(p) {
     _rememberPost(p);
     if (p && p.id && !_cardPosts.has(p.id)) _cardPosts.set(p.id, p);
     return `<div class="search-post-card" data-search-card="${p.id}"></div>`;
@@ -503,23 +473,29 @@
     initPostSystem();
     const scope = root || document;
     scope.querySelectorAll('[data-search-card]').forEach(slot => {
+      const live = slot.querySelector('fu-post-card');
+      if (live && live.post) return; // load-more never remounts a live card
       const post = _cardPosts.get(slot.dataset.searchCard) ||
         (window.FreeUpperPostData && window.FreeUpperPostData.get(slot.dataset.searchCard));
-      if (!post) return;
-      slot.innerHTML = '';
-      const card = window.FreeUpperPostSystem
-        ? window.FreeUpperPostSystem.createCard(post, { mode: 'full' })
-        : null;
-      if (!card) return;
-      slot.appendChild(card); // renders on connect
-      // Inline video plays like Home (standalone controller in
-      // post-media.js, started by the card itself): muted autoplay
-      // when visible, pause offscreen. Images decode off main path.
-      card.querySelectorAll('video').forEach(vid => {
-        if (!vid.poster && post.thumbnailUrl) vid.poster = post.thumbnailUrl;
+      if (!post || !window.FreeUpperPostSystem) return;
+      window.FreeUpperPostSystem.mount(slot, {
+        posts: [post], mode: 'full', context: 'search',
+        scrollRoot: document.getElementById('mainScroll')
       });
-      card.querySelectorAll('img').forEach(img => { img.decoding = 'async'; });
+      slot.querySelectorAll('img').forEach(img => { img.decoding = 'async'; });
     });
+    // Revive previews serialized into tab/snapshot cache (dead DOM
+    // without listeners) by replacing them with live components.
+    scope.querySelectorAll('.fu-post-preview[data-fu-post-id]').forEach(dead => {
+      if (dead._fuPreviewLive) return;
+      const post = _cardPosts.get(dead.dataset.fuPostId) ||
+        (window.FreeUpperPostData && window.FreeUpperPostData.get(dead.dataset.fuPostId));
+      if (!post || !window.FreeUpperPostSystem) return;
+      dead.replaceWith(window.FreeUpperPostSystem.createPreview(post, {
+        variant: dead.dataset.fuPreview || 'photo', context: 'search'
+      }));
+    });
+    mountSearchPreviews(scope);
   }
   // ★ FIX: added data-user-id to the follow button.
   function userRowHtml(u) {
@@ -576,6 +552,7 @@
     _postSystemReady = true;
     window.FreeUpperPostSystem.init({
       surface: 'search',
+      scrollContainer: document.getElementById('mainScroll'),
       notify: (msg, type) => showToast(msg, type),
       relationship: { getRelationshipState: id => relationshipState(id) },
       // Host policy hook: Search owns relationship sets, so viewer
@@ -674,10 +651,11 @@
   }
 
   function createSentinel() {
-    if (document.getElementById('searchSentinel')) return;
-    const s = document.createElement('div');
-    s.id = 'searchSentinel';
-    document.getElementById('resultsContainer')?.appendChild(s);
+    const container = document.getElementById('resultsContainer');
+    if (!container) return;
+    let s = document.getElementById('searchSentinel');
+    if (!s) { s = document.createElement('div'); s.id = 'searchSentinel'; }
+    container.appendChild(s); // always last, even after load-more appends
   }
   function showLoadingMore(show) {
     let el = document.getElementById('loadingMore');
@@ -744,6 +722,7 @@
 
   async function renderDiscovery() {
     if(window.FreeUpperScreen?.isDisposed())return;
+    _discoveryLoading = true;
     ++_searchReqToken;
     showNormalHeader(true);
     if (!currentQuery && !hashtagMode) showTabs(false);
@@ -775,16 +754,15 @@
         return `<div class="sugg-card" onclick="window.Router.openProfile('${u.id}')"><div class="sugg-avatar"><img src="${u.avatar_url||''}" onerror="this.style.display='none'">${showBadge?`<span class="vb">${ICON.check}</span>`:''}</div><div class="name">${escapeHtml(u.display_name||u.username||'')}</div><div class="handle">@${escapeHtml(u.username||'')}</div><div onclick="event.stopPropagation()">${btn}</div></div>`;
       }).join('')}</div></div>`;
     }
-    if (posts.length) html += `<div class="discovery-block search-trending-posts"><div class="section-title">${ICON.trendUp}Trending Posts</div>${posts.map(trendingPostCard).join('')}</div>`;
+    if (posts.length) html += `<div class="discovery-block search-trending-posts"><div class="section-title">${ICON.trendUp}Trending Posts</div>${posts.map(fullPostCardSlot).join('')}</div>`;
     if (videos.length) {
-      html += `<div class="discovery-block"><div class="section-title">${ICON.video}Trending Videos</div><div class="sugg-scroll">${videos.map(v => {
-        const thumb = getThumb(tileMediaUrl(v));
-        return `<div style="flex-shrink:0;width:120px;cursor:pointer;" data-search-post="${v.id}" tabindex="0" onclick="Search._openPost('${v.id}',event)"><div style="position:relative;width:120px;height:160px;border-radius:16px;overflow:hidden;background:#000;">${thumb ? `<img src="${escapeHtml(thumb)}" style="width:100%;height:100%;object-fit:cover;" loading="lazy" decoding="async">` : `<div class="sq-text-preview" style="background:linear-gradient(135deg,#7C3AED,#5B21B6);height:100%">${escapeHtml((v.title || '').slice(0, 80))}</div>`}<span data-search-views="${v.id}" style="position:absolute;bottom:9px;left:9px;color:#fff;font-weight:700;font-size:11.5px;text-shadow:0 1px 4px rgba(0,0,0,.7);">${formatCount(v.views)} views</span></div></div>`;
-      }).join('')}</div></div>`;
+      html += `<div class="discovery-block"><div class="section-title">${ICON.video}Trending Videos</div><div class="sugg-scroll">${videos.map(v => previewSlot(v, 'rail')).join('')}</div></div>`;
     }
     if (photos.length) html += `<div class="discovery-block"><div class="section-title">${ICON.photo}Trending Photos</div>${renderSquareGrid(photos, false)}</div>`;
     if (market.length) html += `<div class="discovery-block"><div class="section-title">${ICON.market}Trending Marketplace</div><div class="sugg-scroll">${market.map(m => `<div style="flex-shrink:0;width:132px;cursor:pointer;" onclick="window.Router.openListing('${m.id}')"><div style="width:132px;height:132px;border-radius:16px;overflow:hidden;background:#eee;"><img src="${(m.images&&m.images[0]&&m.images[0].url)||''}" style="width:100%;height:100%;object-fit:cover;" loading="lazy" decoding="async"></div><div style="font-size:14px;font-weight:800;margin-top:7px;color:var(--p);">₦${Number(m.price||0).toLocaleString()}</div><div style="font-size:12px;color:#6b7280;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(m.title||'')}</div></div>`).join('')}</div></div>`;
     c.innerHTML = html || (recentHtml + emptyState('Nothing to discover yet'));
+    _discoveryLoaded = true;
+    _discoveryLoading = false;
     mountSearchCards(c);
     window.FreeUpperScreen?.ready();
   }
@@ -814,7 +792,7 @@
       const posts = await searchVideos(q, ts.offset);
       if (myToken !== _searchReqToken) return;
       dataCount = posts.length;
-      html = posts.length ? `<div class="vid-grid">${posts.map(vidCardHtml).join('')}</div>` : emptyState('No videos found', `No videos match "${q}"`);
+      html = posts.length ? `<div class="vid-grid">${posts.map(p => previewSlot(p, 'video')).join('')}</div>` : emptyState('No videos found', `No videos match "${q}"`);
       if (replace) headHtml = `<div class="results-head"><div><h2 style="margin-bottom:2px;">Videos</h2><div class="sub">Top videos matching "${escapeHtml(q)}"</div></div></div>`;
     } else if (tabForCall === 'photos') {
       const posts = await searchPhotos(q, ts.offset);
@@ -845,7 +823,7 @@
       result.market.slice(0, 4).forEach(m => mixed.push({ type: 'market', item: m }));
       result.hashtags.slice(0, 3).forEach(t => mixed.push({ type: 'hashtag', item: t }));
       html = mixed.map(e => {
-        if (e.type === 'post') return trendingPostCard(e.item);
+        if (e.type === 'post') return fullPostCardSlot(e.item);
         if (e.type === 'user') return userRowHtml(e.item);
         if (e.type === 'market') return `<div class="market-grid" style="grid-template-columns:1fr;">${marketCardHtml(e.item)}</div>`;
         if (e.type === 'hashtag') return `<div class="tag-row" onclick="Search.openHashtag('${escapeHtml(e.item)}')"><div class="box">${ICON.hashtag}</div><div class="info"><div class="name">#${escapeHtml(e.item)}</div></div><div class="chev">${ICON.chevRight}</div></div>`;
@@ -897,6 +875,7 @@
     hashtagMode = true; currentHashtag = tag; hashtagView = 'top'; hashtagSort = 'top'; currentQuery = '';
     showNormalHeader(false); showTabs(false); disconnectObserver();
     renderHashtagHeaderShell();
+    document.getElementById('mainScroll').scrollTop = 0;
     document.getElementById('searchInput').value = '';
     document.getElementById('clearBtn').classList.remove('show');
     const ts = paging.hashtags;
@@ -910,6 +889,7 @@
     document.querySelectorAll('#hashtagSubtabs button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
     paging.hashtags.offset = 0; paging.hashtags.hasMore = true; paging.hashtags.cache = null;
     document.getElementById('resultsContainer').innerHTML = '';
+    document.getElementById('mainScroll').scrollTop = 0;
     loadHashtagResults(true);
   }
 
@@ -927,11 +907,12 @@
     }
     let html;
     if (hashtagView === 'photos') html = renderSquareGrid(posts.filter(p => tileMediaType(p) !== 'video'), true);
-    else if (hashtagView === 'videos') html = posts.length ? `<div class="vid-grid">${posts.filter(p=>tileMediaType(p)==='video').map(vidCardHtml).join('')}</div>` : '';
-    else html = `<div class="pcard-grid">${posts.map(pcardHtml).join('')}</div>`;
+    else if (hashtagView === 'videos') { const vids = posts.filter(p => tileMediaType(p) === 'video'); html = vids.length ? `<div class="vid-grid">${vids.map(p => previewSlot(p, 'video')).join('')}</div>` : ''; }
+    else html = posts.length ? `<div class="search-trending-posts">${posts.map(fullPostCardSlot).join('')}</div>` : '';
     if (!html) html = emptyState('No posts yet', `Be the first to post with #${currentHashtag}`);
     if (replace) container.innerHTML = html;
     else container.insertAdjacentHTML('beforeend', html);
+    mountSearchCards(container);
     ts.offset += posts.length;
     ts.hasMore = posts.length === PAGE_SIZE;
     if (replace) cacheCurrentTab(container.innerHTML);
@@ -980,7 +961,12 @@
     searchDebounce = setTimeout(() => { addRecentSearch(currentQuery); renderSearchResults(currentQuery, true); }, 350);
   }
   function runSearch(q) { document.getElementById('searchInput').value = q; onQueryInput(q); }
-  function onFocus() { if (!currentQuery) renderDiscovery(); }
+  function onFocus() {
+    // Focusing the input must never rebuild Discovery: that
+    // collapsed scroll, refetched everything and destroyed playing
+    // inline video. Only load when Discovery has never rendered.
+    if (!currentQuery && !hashtagMode && !_discoveryLoaded && !_discoveryLoading) renderDiscovery();
+  }
   function clear() {
     ++_searchReqToken;
     document.getElementById('searchInput').value = '';

@@ -548,6 +548,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
             get postId() { return this._post ? this._post.id : this.dataset.postId; }
 
             connectedCallback() {
+                if (this.getAttribute('mode')) this.mode = this.getAttribute('mode');
                 registry.add(this);
                 this.addEventListener('click', this._onClick);
                 if (this._post && !this._rendered) this.renderCard();

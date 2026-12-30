@@ -58,8 +58,8 @@
     <link rel="stylesheet" href="global.css?v=theme-v1" />
     <link rel="stylesheet" href="bottom-nav.css?v=clean-urls-v1" />
     <link rel="stylesheet" href="side-nav.css?v=sidebar-v1" />
-    <link rel="stylesheet" href="post-card.css?v=post-modal-parity-v1" />
-    <link rel="stylesheet" href="post-viewer.css?v=post-modal-parity-v1" />
+    <link rel="stylesheet" href="post-card.css?v=post-independence-v1" />
+    <link rel="stylesheet" href="post-viewer.css?v=post-independence-v1" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
@@ -3724,6 +3724,13 @@
                     history.back();
                     return;
                 }
+                if (profileNotesEmbedded) {
+                    // Close in place; closePostComments emits the one
+                    // fu:viewer-overlay(false) the Notes bridge turns
+                    // into fu-notes-overlay(false) for the parent.
+                    window.FreeUpperPostViewer?.closePostComments();
+                    return;
+                }
                 if (profileDetailEmbedded) { profileDetailMessage('fu-profile-detail-back'); return; }
                 if (window.IndexRender && typeof window.IndexRender.resume === 'function') {
                     window.IndexRender.resume();
@@ -4459,6 +4466,13 @@
             // Profile retains its own document; this opt-in bridge reuses this renderer.
             const profileDetailEmbedded = window.parent !== window && new URLSearchParams(location.search).get('from') === 'profile-overlay';
             const profileDetailShell = profileDetailEmbedded && new URLSearchParams(location.search).get('profileShell') === '1';
+            // Profile Notes reuses the same embed flag as profile
+            // detail, but its parent (profile-content.js) only speaks
+            // fu-notes-overlay — it has no fu-profile-detail-back
+            // handler. Notes back must close the viewer in place so
+            // exactly one overlay-close reaches the parent and the
+            // iframe/scroll/tabs restore.
+            const profileNotesEmbedded = profileDetailEmbedded && new URLSearchParams(location.search).get('profileNotes') === '1';
             let profileDetailVisible = true;
             function profileDetailMessage(type, data = {}) {
                 if (profileDetailEmbedded) window.parent.postMessage({ type, ...data }, location.origin);
@@ -4628,6 +4642,7 @@
                         const anyOverlay=()=>['explore-fullscreen','share-modal','homeRepostOverlay','fuRepostOverlay','repostQuoteOverlay','lightbox','lightboxCommentsOverlay','fuSinglePostOverlay','commentImageViewer','tagsModal','repostersModalOverlay','inapp-webview-overlay'].some(id=>{const el=document.getElementById(id);return !!el&&(el.classList.contains('show')||el.classList.contains('open'));});const sendOverlay=(visible)=>{visible=!!visible||anyOverlay();if(visible!==previousOverlay){previousOverlay=visible;parent.postMessage({type:'fu-notes-overlay',visible},location.origin);}};
                         // Explicit viewer signal: class/opacity transitions must not gate the parent overlay.
                         window.addEventListener('fu:viewer-overlay',e=>sendOverlay(e.detail?.visible));
+                        window.addEventListener('message',e=>{if(e.origin===location.origin&&e.source===window.parent&&e.data?.type==='fu-notes-close-viewer'){window.FreeUpperPostSystem?.close();sendOverlay(false);}});
                         let overlayCheckQueued=false;
                         new MutationObserver(()=>{
                             if(overlayCheckQueued)return;overlayCheckQueued=true;
@@ -4660,13 +4675,13 @@
     <!-- Page modules (depend on functions defined in the main module) -->
     <script src="market.js?v=interaction-sounds-v4" defer></script>
     <script src="explore.js" defer></script>
-    <script src="post-media.js?v=post-modal-parity-v1" defer></script>
-    <script src="post-card.js?v=post-modal-parity-v1" defer></script>
-    <script src="post-data.js?v=post-modal-parity-v1" defer></script>
-    <script src="post-engagement.js?v=post-modal-parity-v1" defer></script>
-    <script src="post-viewer.js?v=post-modal-parity-v1" defer></script>
-    <script src="post-runtime.js?v=post-modal-parity-v1" defer></script>
-    <script src="foryou.js?v=post-modal-parity-v1" defer></script>
+    <script src="post-media.js?v=post-independence-v1" defer></script>
+    <script src="post-card.js?v=post-independence-v1" defer></script>
+    <script src="post-data.js?v=post-independence-v1" defer></script>
+    <script src="post-engagement.js?v=post-independence-v1" defer></script>
+    <script src="post-viewer.js?v=post-independence-v1" defer></script>
+    <script src="post-runtime.js?v=post-independence-v1" defer></script>
+    <script src="foryou.js?v=post-independence-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->
     <div class="tags-modal" id="tagsModal">

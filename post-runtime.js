@@ -4,7 +4,11 @@
 // feature. Any page installs it with the root post-* files and:
 //
 //   FreeUpperPostSystem.init({ surface: 'home' });   // all options optional
+//   const handle = FreeUpperPostSystem.mount(container,
+//       { posts, mode: 'full', context: 'search', scrollRoot });
+//   handle.update(posts); handle.destroy();          // cleanup/remount
 //   const card = FreeUpperPostSystem.createCard(postOrId);
+//   const tile = FreeUpperPostSystem.createPreview(postOrId, { variant: 'video' });
 //   await FreeUpperPostSystem.open(postOrId, { mediaIndex, commentId });
 //   FreeUpperPostSystem.close();
 //   await FreeUpperPostSystem.update(postOrId);      // refresh + sync
@@ -13,6 +17,8 @@
 // init options (every one optional; defaults wire PostsAPI / AuthUser /
 // Router / protected-media when present):
 //   surface      label for diagnostics ('home', 'search', ...)
+//   scrollContainer  element/selector of the page's actual scroller
+//                    (scroll-lock + inline-video observer root)
 //   data         { loadPostById } override for the data adapter
 //   auth         { getCurrentUser } override
 //   navigation   { openProfile, openHashtag, getPostShareUrl }
@@ -99,9 +105,30 @@
     }
 
     // ─── Owned scroll-lock / media pause / toast ─────────────────────
+    // Scroll locking targets the page's ACTUAL scroller. Pages that
+    // scroll inside a container (Search #mainScroll) declare it via
+    // init({ scrollContainer }) / mount(..., { scrollRoot }); the
+    // lock then freezes and exactly restores that container instead
+    // of fighting document.body/window.scrollTo. Default (Home,
+    // Notifications, blank page) is the document scroller.
+    let lockedContainer = null;
+    let lockedContainerOverflow = '';
+    function resolveScrollContainer() {
+        const declared = config.scrollContainer || config.scrollRoot;
+        if (!declared) return null;
+        const el = typeof declared === 'string' ? document.querySelector(declared) : declared;
+        return el && el !== document.body && el !== document.documentElement ? el : null;
+    }
     function lockBodyScroll() {
         if (config.lockBodyScroll) return config.lockBodyScroll();
         if (scrollLockCount++ > 0) return;
+        lockedContainer = resolveScrollContainer();
+        if (lockedContainer) {
+            lockedScrollY = lockedContainer.scrollTop;
+            lockedContainerOverflow = lockedContainer.style.overflow;
+            lockedContainer.style.overflow = 'hidden';
+            return;
+        }
         lockedScrollY = window.scrollY;
         document.documentElement.style.overflow = 'hidden';
         document.body.style.position = 'fixed';
@@ -115,6 +142,13 @@
         if (config.unlockBodyScroll) return config.unlockBodyScroll();
         if (--scrollLockCount > 0) return;
         scrollLockCount = 0;
+        if (lockedContainer) {
+            const el = lockedContainer;
+            lockedContainer = null;
+            el.style.overflow = lockedContainerOverflow;
+            el.scrollTop = lockedScrollY;
+            return;
+        }
         document.documentElement.style.overflow = '';
         document.body.style.position = '';
         document.body.style.top = '';
@@ -198,6 +232,10 @@
             delete window.FreeUpperPostSystemConfig;
         }
         config = Object.assign({}, config, opts || {});
+        const declaredRoot = config.scrollContainer || config.scrollRoot;
+        if (declaredRoot && window.FreeUpperPostMedia && window.FreeUpperPostMedia.setScrollRoot) {
+            window.FreeUpperPostMedia.setScrollRoot(declaredRoot);
+        }
         if (config.data && window.FreeUpperPostData) window.FreeUpperPostData._setApi(config.data);
         if (window.FreeUpperPostEngagement) {
             window.FreeUpperPostEngagement._setHooks(Object.assign(
@@ -229,6 +267,7 @@
     function createCard(postOrId, opts) {
         init();
         const options = opts || {};
+        if (options.mode === 'preview') return createPreview(postOrId, options);
         const el = document.createElement('fu-post-card');
         if (options.mode) el.setAttribute('mode', options.mode);
         if (options.context) el.context = options.context;
@@ -246,6 +285,183 @@
                 .catch(() => {});
         }
         return el;
+    }
+
+    // ─── Compact preview (same engine, smaller presentation) ────────
+    // Discovery grids (Search Videos/Photos/Trending) stay compact,
+    // but the preview is owned by the Post System: canonical data,
+    // shared inline-video lifecycle (muted autoplay, pause
+    // offscreen, one active), protected-media placeholder/hydration,
+    // count sync and tap-to-shared-viewer. Pages supply layout CSS
+    // for .fu-post-preview variants; they never build a second
+    // post renderer or video player.
+    function previewMedia(post) {
+        const builders = window.FreeUpperPostBuilders || {};
+        const items = builders.getMediaItems ? builders.getMediaItems(post) : [];
+        return items[0] || null;
+    }
+    function createPreview(postOrId, opts) {
+        init();
+        const options = opts || {};
+        const variant = options.variant || 'photo';
+        const el = document.createElement('div');
+        el.className = 'fu-post-preview fu-post-preview--' + variant;
+        el.dataset.fuPreview = variant;
+        el.tabIndex = 0;
+        el.setAttribute('role', 'button');
+        let post = postOrId && typeof postOrId === 'object'
+            ? window.FreeUpperPostData.register(postOrId, 'silent') : null;
+        const render = () => {
+            if (!post) { el.innerHTML = ''; return; }
+            el.dataset.searchPost = post.id;
+            el.dataset.fuPostId = post.id;
+            const item = previewMedia(post);
+            const author = getAuthorFromProfile(post.profile || post.profiles ||
+                { id: post.user_id || post.userId, display_name: post.authorName, username: post.authorUsername, avatar_url: post.authorAvatar });
+            const title = post.title || post.content || '';
+            let mediaHtml = '';
+            const isProtected = item && (item.protected || item.assetId || item.asset_id);
+            if (isProtected && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.assetId || item.asset_id || '')) {
+                const assetId = item.assetId || item.asset_id;
+                const kind = item.type === 'video' ? 'video' : 'image';
+                const poster = item.thumbnailAssetId || '';
+                mediaHtml = `<div class="fu-preview-media fu-protected-media-placeholder" data-protected-asset="${escapeHtml(assetId)}" data-protected-kind="${kind}"${poster ? ` data-protected-poster="${escapeHtml(poster)}"` : ''} role="status">Loading protected ${kind}…</div>`;
+            } else if (item && item.type === 'video' && item.url &&
+                !(window.FreeUpperPostBuilders && window.FreeUpperPostBuilders.isYouTubeUrl(item.url))) {
+                const poster = post.thumbnailUrl || post.thumbnail_url || item.thumbnailUrl || item.thumbnail_url || '';
+                mediaHtml = `<div class="fu-preview-media"><video data-fu-inline-video data-fu-compact="1" src="${escapeHtml(item.url)}" muted loop playsinline preload="metadata"${poster ? ` poster="${escapeHtml(poster)}"` : ''}></video></div>`;
+            } else {
+                let thumb = '';
+                if (item && item.url) {
+                    thumb = item.type === 'video'
+                        ? (post.thumbnailUrl || post.thumbnail_url || item.thumbnailUrl || item.thumbnail_url ||
+                           (window.FreeUpperPostBuilders && window.FreeUpperPostBuilders.isYouTubeUrl(item.url)
+                               ? `https://img.youtube.com/vi/${window.FreeUpperPostBuilders.extractYouTubeId(item.url)}/hqdefault.jpg` : ''))
+                        : item.url;
+                }
+                mediaHtml = thumb
+                    ? `<div class="fu-preview-media"><img src="${escapeHtml(thumb)}" loading="lazy" decoding="async" alt="">${item && item.type === 'video' ? '<span class="fu-preview-play" aria-hidden="true"></span>' : ''}</div>`
+                    : `<div class="fu-preview-media fu-preview-text">${escapeHtml(title.slice(0, 80))}</div>`;
+            }
+            const views = `<span class="fu-preview-views" data-fu-preview-views>${formatCount(post.views || 0)} views</span>`;
+            const likes = `<span class="fu-preview-likes" data-fu-preview-likes>${formatCount((post.reactions && post.reactions.like) ?? post.likes ?? post.like_count ?? 0)}</span>`;
+            if (variant === 'video') {
+                el.innerHTML = mediaHtml +
+                    `<div class="fu-preview-title">${escapeHtml(post.title || '')}</div>` +
+                    `<div class="fu-preview-author-row">` +
+                    `<span class="fu-preview-author" data-fu-preview-author="${escapeHtml(author.id || '')}">` +
+                    (author.avatar ? `<img src="${escapeHtml(author.avatar)}" alt="" onerror="this.style.display='none'">` : '') +
+                    `<span class="fu-preview-author-name">${escapeHtml(author.name)}</span>${getVerifiedBadgeHTML(author.verified_status)}</span>` +
+                    views + `</div>`;
+            } else if (variant === 'rail') {
+                el.innerHTML = mediaHtml + views;
+            } else {
+                const count = (window.FreeUpperPostBuilders && window.FreeUpperPostBuilders.getMediaItems(post).length) || 0;
+                el.innerHTML = mediaHtml +
+                    (options.pageBadge && count > 1 ? `<span class="fu-preview-page">1/${count}</span>` : '') +
+                    views + likes;
+            }
+            if (window.FreeUpperPostMedia) window.FreeUpperPostMedia.initInline(el);
+        };
+        render();
+        if (!post) {
+            window.FreeUpperPostData.resolve(postOrId, { refresh: options.refresh || 'if-stale' })
+                .then(resolved => { if (resolved) { post = resolved; render(); } })
+                .catch(() => {});
+        } else if (options.refresh !== 'never') {
+            window.FreeUpperPostData.resolve(post, { refresh: options.refresh || 'if-stale' })
+                .then(() => {
+                    const cur = window.FreeUpperPostData.get(post.id);
+                    if (cur && el.isConnected) { post = cur; render(); }
+                }).catch(() => {});
+        }
+        const openPreview = () => { if (post) open(post.id, { returnFocus: el }); };
+        el.addEventListener('click', event => {
+            const authorEl = event.target.closest && event.target.closest('[data-fu-preview-author]');
+            if (authorEl && authorEl.dataset.fuPreviewAuthor) {
+                event.stopPropagation();
+                const nav = config.navigation || {};
+                if (nav.openProfile) nav.openProfile(authorEl.dataset.fuPreviewAuthor);
+                else if (window.Router && window.Router.openProfile) window.Router.openProfile(authorEl.dataset.fuPreviewAuthor);
+                return;
+            }
+            openPreview();
+        });
+        el.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openPreview(); }
+        });
+        const unsubscribe = window.FreeUpperPostData.on(({ post: changed }) => {
+            if (!post || !changed || changed.id !== post.id) return;
+            post = changed;
+            const viewsEl = el.querySelector('[data-fu-preview-views]');
+            if (viewsEl && typeof changed.views === 'number') viewsEl.textContent = formatCount(changed.views) + ' views';
+            const likesEl = el.querySelector('[data-fu-preview-likes]');
+            const likeCount = (changed.reactions && changed.reactions.like) ?? changed.likes;
+            if (likesEl && typeof likeCount === 'number') likesEl.textContent = formatCount(likeCount);
+        });
+        el._fuPreviewLive = true;
+        el.destroy = () => {
+            unsubscribe();
+            if (window.FreeUpperPostMedia) window.FreeUpperPostMedia.releaseInline(el);
+            el.remove();
+        };
+        el.update = next => { if (next) { post = window.FreeUpperPostData.register(next, 'silent'); render(); } };
+        Object.defineProperty(el, 'post', { get: () => post });
+        return el;
+    }
+
+    // ─── Mount lifecycle (documented public API) ─────────────────────
+    // FreeUpperPostSystem.mount(container, { posts, mode, context,
+    // scrollRoot }) renders full cards (mode 'full', default) or
+    // compact previews (mode 'preview', variant 'video'|'photo'|
+    // 'rail') and returns a handle: { cards, update(posts),
+    // destroy() }. destroy()/unmount releases media, observers and
+    // listeners; remounting the same container is safe.
+    const mounts = new WeakMap();
+    function mount(container, opts) {
+        init();
+        const options = opts || {};
+        const el = typeof container === 'string' ? document.querySelector(container) : container;
+        if (!el) return null;
+        if (options.scrollRoot || options.scrollContainer) {
+            config.scrollContainer = options.scrollContainer || options.scrollRoot;
+            if (window.FreeUpperPostMedia) {
+                window.FreeUpperPostMedia.setScrollRoot(config.scrollContainer);
+            }
+        }
+        const previous = mounts.get(el);
+        if (previous) previous.destroy();
+        let cards = [];
+        const renderPosts = posts => {
+            cards.forEach(card => { if (card.destroy) card.destroy(); });
+            el.innerHTML = '';
+            cards = (posts || []).map(post => options.mode === 'preview'
+                ? createPreview(post, { variant: options.variant, context: options.context, pageBadge: options.pageBadge })
+                : createCard(post, { mode: options.mode || 'full', context: options.context }));
+            cards.forEach(card => el.appendChild(card));
+            return cards;
+        };
+        renderPosts(options.posts || []);
+        const handle = {
+            el,
+            get cards() { return cards; },
+            update: posts => renderPosts(posts),
+            destroy() {
+                cards.forEach(card => { if (card.destroy) card.destroy(); else card.remove(); });
+                cards = [];
+                el.innerHTML = '';
+                mounts.delete(el);
+            },
+        };
+        handle.unmount = handle.destroy;
+        mounts.set(el, handle);
+        return handle;
+    }
+    function unmount(container) {
+        const el = typeof container === 'string' ? document.querySelector(container) : container;
+        const handle = el && mounts.get(el);
+        if (handle) handle.destroy();
+        return !!handle;
     }
 
     async function open(postOrId, opts) {
@@ -306,8 +522,13 @@
         return () => document.removeEventListener(eventName, fn);
     }
 
+    function destroy() {
+        close();
+        if (window.FreeUpperPostMedia) window.FreeUpperPostMedia.pauseInline(document);
+        while (scrollLockCount > 0) unlockBodyScroll();
+    }
     const api = {
-        init, open, close, createCard, update, on,
+        init, open, close, createCard, createPreview, mount, unmount, destroy, update, on,
         registerPosts: posts => window.FreeUpperPostData.register(posts, 'silent'),
         getPost: id => window.FreeUpperPostData.get(id),
         utils: { escapeHtml, truncateName, formatCount, formatRelativeTime,

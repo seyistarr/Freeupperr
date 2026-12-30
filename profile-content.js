@@ -273,6 +273,16 @@
   window.addEventListener("message", (e) => {
     if (e.origin !== location.origin) return;
     if (e.source === notesFrame?.contentWindow) {
+      if (e.data?.type === "fu-profile-detail-back") {
+        // Notes is not profile detail: never leave the parent
+        // promoted/locked waiting for a handler that does not
+        // exist here. Ask the child to close its viewer; its one
+        // overlay-close then restores iframe, scroll and tabs.
+        notesFrame.contentWindow.postMessage(
+          { type: "fu-notes-close-viewer" },
+          location.origin,
+        );
+      }
       if (e.data?.type === "fu-notes-overlay") {
         const visible = !!e.data.visible;
         if (notesFrame.dataset.overlay === String(visible)) return;

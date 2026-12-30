@@ -155,7 +155,7 @@
                         if (!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(id)) return '';
                         const kind = item.type === 'video' ? 'video' : 'image';
                         const poster = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.thumbnailAssetId || '') ? item.thumbnailAssetId : '';
-                        return '<div class="ig-media-container fu-protected-media-placeholder" data-protected-asset="' + id +
+                        return '<div class="ig-media-container' + (kind === 'video' ? ' ig-video-wrap' : '') + ' fu-protected-media-placeholder" data-protected-asset="' + id +
                             '" data-protected-kind="' + kind + '"' + (poster ? ' data-protected-poster="' + poster + '"' : '') + ' role="status">Loading protected ' + kind + '…</div>';
                     }).join('');
                     return tiles || '<div class="ig-media-container fu-protected-media-placeholder" role="status">Protected media unavailable</div>';
@@ -189,7 +189,7 @@
                           `;
                         }
                         return `<div class="ig-video-wrap" data-gallery-post="${p.id}" data-gallery-index="0">
-                            <video src="${item.url}" playsinline webkit-playsinline="true" muted preload="metadata" onloadeddata="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')" onplaying="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')"></video>
+                            <video src="${item.url}" playsinline webkit-playsinline="true" muted preload="metadata" onloadeddata="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')" onplaying="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')" onerror="this.closest('.ig-video-wrap')?.querySelector('.video-loading-overlay')?.classList.add('hide')"></video>
                             <div class="video-loading-overlay"><div class="spinner"></div></div>
                           </div>`;
                     }
@@ -236,6 +236,38 @@
     // when mostly visible, pauses offscreen, one video at a time.
     let _inlineObserver = null;
     let _inlinePlaying = null;
+    let _inlineScrollRoot = null;
+    const _inlineObserved = new Set();
+    function _makeInlineObserver() {
+        if (typeof IntersectionObserver === 'undefined') return null;
+        return new IntersectionObserver(entries => {
+            entries.forEach(entry => {
+                const vid = entry.target;
+                if (!vid.isConnected) { _inlinePause(vid); _inlineObserved.delete(vid); return; }
+                const visible = entry.isIntersecting && entry.intersectionRatio >= 0.6;
+                if (visible) {
+                    if (_inlinePlaying && _inlinePlaying !== vid) _inlinePause(_inlinePlaying);
+                    if (_inlinePlaying !== vid) _inlinePlay(vid);
+                } else if (!entry.isIntersecting || entry.intersectionRatio === 0) {
+                    _inlinePause(vid);
+                }
+            });
+        }, { threshold: [0, 0.6, 1], root: _inlineScrollRoot || null, rootMargin: '0px 0px -10% 0px' });
+    }
+    // The consuming page's actual scroller (e.g. Search #mainScroll)
+    // is the observer root, so visibility is judged inside that
+    // container — not the document window. Owned here; pages only
+    // declare the container through init/mount options.
+    function setInlineScrollRoot(rootEl) {
+        const el = typeof rootEl === 'string' ? document.querySelector(rootEl) : rootEl;
+        if (!el || el === _inlineScrollRoot) return;
+        _inlineScrollRoot = el;
+        if (_inlineObserver) _inlineObserver.disconnect();
+        _inlineObserver = _makeInlineObserver();
+        if (_inlineObserver) _inlineObserved.forEach(vid => {
+            if (vid.isConnected) _inlineObserver.observe(vid); else _inlineObserved.delete(vid);
+        });
+    }
     function _inlinePause(vid) {
         if (!vid) return;
         vid.dataset.shouldPlay = '0';
@@ -251,45 +283,75 @@
         if (p && p.catch) p.catch(() => {});
         _inlinePlaying = vid;
     }
-    function initInlineMedia(root) {
+    function initInlineMedia(root, opts) {
         const scope = root || document;
-        if (!scope.querySelectorAll) return;
+        if (opts && opts.scrollRoot) setInlineScrollRoot(opts.scrollRoot);
+        if (!scope.querySelectorAll) {
+            if (scope.tagName === 'VIDEO') initInlineMedia(scope.parentElement || document);
+            return;
+        }
         initAllMediaScrollRows(scope);
         const videos = scope.querySelectorAll(
-            '.ig-video-wrap video, .video-container video, .media-scroll-row video');
+            '.ig-video-wrap video, .video-container video, .media-scroll-row video, ' +
+            '[data-fu-inline-video], .fu-protected-media-placeholder video');
         videos.forEach(vid => {
             if (vid.preload === 'none') vid.preload = 'metadata';
-            if (!vid.dataset.plyrInit) { vid.dataset.plyrInit = 'true'; setupPlyrPlayer(vid); }
+            vid.muted = true;
+            vid.setAttribute('playsinline', '');
+            if (vid.dataset.fuCompact) {
+                // Compact discovery preview: native muted loop, no
+                // Plyr chrome — tap opens the shared viewer. Same
+                // one-playing observer/lifecycle as full cards.
+                vid.loop = true;
+                vid.removeAttribute('controls');
+            } else if (!vid.dataset.plyrInit) {
+                vid.dataset.plyrInit = 'true'; setupPlyrPlayer(vid);
+            }
         });
         if (typeof IntersectionObserver === 'undefined') return;
-        if (!_inlineObserver) {
-            _inlineObserver = new IntersectionObserver(entries => {
-                entries.forEach(entry => {
-                    const vid = entry.target;
-                    if (!vid.isConnected) { _inlinePause(vid); return; }
-                    const visible = entry.isIntersecting && entry.intersectionRatio >= 0.6;
-                    if (visible) {
-                        if (_inlinePlaying && _inlinePlaying !== vid) _inlinePause(_inlinePlaying);
-                        if (_inlinePlaying !== vid) _inlinePlay(vid);
-                    } else if (!entry.isIntersecting || entry.intersectionRatio === 0) {
-                        _inlinePause(vid);
-                    }
-                });
-            }, { threshold: [0, 0.6, 1], rootMargin: '0px 0px -10% 0px' });
-        }
-        videos.forEach(vid => { if (!vid._fuInlineObserved) { vid._fuInlineObserved = true; _inlineObserver.observe(vid); } });
+        if (!_inlineObserver) _inlineObserver = _makeInlineObserver();
+        videos.forEach(vid => {
+            if (!vid._fuInlineObserved) {
+                vid._fuInlineObserved = true;
+                _inlineObserved.add(vid);
+                _inlineObserver.observe(vid);
+            }
+        });
+    }
+    // Protected videos hydrate asynchronously through the authorized
+    // client; when one lands in the DOM it joins the same inline
+    // lifecycle instead of sitting as a dead spinner/controls video.
+    if (typeof document !== 'undefined') {
+        document.addEventListener('fu:protected-media-loaded', event => {
+            const node = event.detail && event.detail.node;
+            if (node && node.isConnected) initInlineMedia(node);
+        });
     }
     function pauseInlineMedia(root) {
         (root || document).querySelectorAll('video').forEach(_inlinePause);
+    }
+    function releaseInlineMedia(root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('video').forEach(vid => {
+            _inlinePause(vid);
+            if (_inlineObserver && vid._fuInlineObserved) _inlineObserver.unobserve(vid);
+            vid._fuInlineObserved = false;
+            _inlineObserved.delete(vid);
+        });
     }
 
     window.FreeUpperPostBuilders = Object.assign(window.FreeUpperPostBuilders || {}, {
         ytState, ytInfo, ytWindows, ytPostMessage, updateYtProgressUI, _updateMuteBadge,
         _showYtPauseIcon, toggleYtControls, initYtListener, seekYoutube, setupPlyrPlayer,
         isYouTubeUrl, extractYouTubeId, getMediaItems, buildMediaHTML,
-        initMediaScrollRow, initAllMediaScrollRows, initInlineMedia, pauseInlineMedia
+        initMediaScrollRow, initAllMediaScrollRows, initInlineMedia, pauseInlineMedia,
+        releaseInlineMedia, setInlineScrollRoot
     });
-    window.FreeUpperPostMedia = { initInline: initInlineMedia, pauseInline: pauseInlineMedia };
+    window.FreeUpperPostMedia = {
+        initInline: initInlineMedia, pauseInline: pauseInlineMedia,
+        releaseInline: releaseInlineMedia, setScrollRoot: setInlineScrollRoot,
+        get scrollRoot() { return _inlineScrollRoot; }
+    };
     for (const [name, fn] of Object.entries({ toggleYtControls, initYtListener, seekYoutube,
         isYouTubeUrl, extractYouTubeId, getMediaItems, buildMediaHTML })) if (typeof window[name] !== 'function') window[name] = fn;
 })();
@@ -303,6 +365,9 @@
 (function(){
     function releasePostMedia(root) {
         if (!root || !root.querySelectorAll) return;
+        if (window.FreeUpperPostMedia && window.FreeUpperPostMedia.releaseInline) {
+            window.FreeUpperPostMedia.releaseInline(root);
+        }
         root.querySelectorAll('video').forEach(vid => {
             try { vid.pause(); } catch (_) {}
             if (vid.plyr) {

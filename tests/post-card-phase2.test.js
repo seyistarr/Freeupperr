@@ -201,8 +201,8 @@ test('Home and Notes create elements; search/notifications untouched, viewer ext
   assert.doesNotMatch(foryou, /FU_EVENT_HANDLERS/);
   const index = await readFile('index.html', 'utf8');
   assert.match(index, /FreeUpperPostCard\.updateById\(row\.id, post/);
-  assert.match(index, /post-card\.js\?v=post-modal-parity-v1/);
-  assert.match(index, /post-viewer\.js\?v=post-modal-parity-v1/);
+  assert.match(index, /post-card\.js\?v=post-independence-v1/);
+  assert.match(index, /post-viewer\.js\?v=post-independence-v1/);
   const search = await readFile('search.js', 'utf8');
-  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.11)');
+  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.12)');
 });
