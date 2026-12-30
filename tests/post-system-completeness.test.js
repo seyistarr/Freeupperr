@@ -153,11 +153,10 @@ test('completeness boundaries: no blocking font import, unified pins, checklist 
   // comments overlay (12100) and share sheet (12200).
   const repostZ = cardCss.match(/\.repost-modal-overlay \{[\s\S]*?z-index: (\d+);/);
   assert.ok(repostZ && Number(repostZ[1]) > 12200, 'repost overlay above viewer: ' + (repostZ && repostZ[1]));
-  assert.match(sw, /freeupper-pwa-v80-post-ownership-v1/);
-  assert.match(sw, /APP_VERSION = '2\.5\.13'/);
-  for (const f of ['post-media.js', 'post-card.js', 'post-data.js', 'post-engagement.js',
-    'post-viewer.js', 'post-runtime.js', 'post-card.css', 'post-viewer.css'])
-    assert.ok(sw.includes('./' + f + '?v=post-ownership-v1'), f + ' precache pin unified');
+  assert.match(sw, /freeupper-pwa-v81-post-independence-complete-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.14'/);
+  for (const f of ['post-system.js', 'post-system.css'])
+    assert.ok(sw.includes('./' + f + '?v=post-independence-complete-v1'), f + ' precache pin unified');
   assert.ok(!searchJs.includes("vid.preload = 'none'"), 'Search video not preload-blocked');
   assert.match(viewerCss, /\.explore-fullscreen \{/, 'identical Home post modal styled standalone');
   assert.match(docs, /Completeness checklist/, 'checklist documented');

@@ -144,7 +144,7 @@ test('all interaction documents load the manager early and precache their new co
     assert.ok(manager >= 0 && manager < html.search(/src="\/?auth\.js/), page);
   }
   const worker = readFileSync('service-worker.js', 'utf8');
-  for (const path of ['ui-sounds.js?v=4', 'auth.js?v=profile-setup-v1', 'settings.js?v=e2ee-default-v13', 'onboarding-setup.js?v=profile-setup-v2', ...['market.js', 'bottom-nav.js', 'side-nav.js'].map(name => name + '?v=interaction-sounds-v4'), 'search.js?v=post-ownership-v1']) {
+  for (const path of ['ui-sounds.js?v=4', 'auth.js?v=profile-setup-v1', 'settings.js?v=e2ee-default-v13', 'onboarding-setup.js?v=profile-setup-v2', ...['market.js', 'bottom-nav.js', 'side-nav.js'].map(name => name + '?v=interaction-sounds-v4'), 'search.js?v=post-independence-complete-v1']) {
     assert.ok(worker.includes("'./" + path + "'"), path);
   }
 });

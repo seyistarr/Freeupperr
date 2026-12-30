@@ -322,7 +322,10 @@
                 vid.loop = true;
                 vid.removeAttribute('controls');
             } else if (!vid.dataset.plyrInit) {
-                vid.dataset.plyrInit = 'true'; setupPlyrPlayer(vid);
+                // Only mark initialized once Plyr actually exists; the
+                // entry loads Plyr asynchronously and fu:plyr-ready
+                // re-runs init so controls are never silently missing.
+                if (setupPlyrPlayer(vid)) vid.dataset.plyrInit = 'true';
             }
         });
         if (typeof IntersectionObserver === 'undefined') return;
@@ -359,6 +362,14 @@
                     scrollRoot: owner && owner._fuSurface ? owner._fuSurface.scrollRoot : undefined,
                 });
             }
+        });
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('fu:plyr-ready', () => {
+            document.querySelectorAll('fu-post-card, [data-fu-preview], #explore-fullscreen')
+                .forEach(scope => initInlineMedia(scope, {
+                    scrollRoot: scope._fuSurface ? scope._fuSurface.scrollRoot : undefined,
+                }));
         });
     }
     function pauseInlineMedia(root) {

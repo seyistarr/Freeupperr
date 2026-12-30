@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 
-// Mia iPhone v2.5.13: Home comment opens the fullscreen post modal
+// Mia iPhone v2.5.14: Home comment opens the fullscreen post modal
 // (back + title header, author/Follow, media grid, title, engagements,
 // views, Replies + Top, composer). Search opened a different Replies
 // sheet; Notes showed white blank + composer and tabs stopped
@@ -135,6 +135,6 @@ test('no page-specific modal variants remain', async () => {
   assert.ok(!/function buildSinglePostHTML/.test(index), 'single-post builder not duplicated in index');
   assert.match(viewer, /function buildSinglePostHTML/, 'builder owned by standalone viewer');
   assert.match(runtime, /options\.comments \|\| options\.commentId/, 'commentId uses same modal');
-  assert.match(sw, /APP_VERSION = '2\.5\.13'/);
-  assert.match(sw, /freeupper-pwa-v80-post-ownership-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.14'/);
+  assert.match(sw, /freeupper-pwa-v81-post-independence-complete-v1/);
 });
