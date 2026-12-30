@@ -120,6 +120,46 @@
             <div class="gallery-lightbox-dots" id="galleryLightboxDots"></div>
         </div>
     </div>
+
+    <!-- ===== EXPLORE FULLSCREEN (identical Home post modal) ===== -->
+    <div id="explore-fullscreen" class="explore-fullscreen">
+        <div class="explore-fullscreen-header">
+            <button id="explore-back-btn" style="background:none;border:none;cursor:pointer;display:flex;align-items:center;padding:8px;border-radius:8px;flex-shrink:0;">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7C3AED" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+            </button>
+            <span class="explore-category-name" id="explore-category-name">Post</span>
+        </div>
+        <div id="explore-fullscreen-content"></div>
+        <div id="explore-comment-bar" style="display:none;padding:8px 14px;padding-bottom:max(8px,var(--safe-bottom));background:var(--bg2);border-top:1px solid var(--brd);flex-shrink:0;">
+            <div id="explore-reply-banner" style="display:none;align-items:center;gap:6px;margin-bottom:6px;font-size:.8rem;color:var(--muted);padding:4px 0;">
+                <span>Replying to</span><span id="explore-reply-username" style="font-weight:700;color:var(--p);"></span>
+                <button id="explore-reply-cancel-btn" style="margin-left:auto;cursor:pointer;background:none;border:none;font-size:1rem;color:var(--muted);padding:2px 6px;border-radius:4px;line-height:1;">&#10005;</button>
+            </div>
+            <div id="explore-comment-media-preview" class="comment-media-preview" style="display:none;">
+                <img id="explore-comment-media-preview-img" src="" alt="">
+                <button type="button" id="explore-comment-media-remove-btn" aria-label="Remove media">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <div style="display:flex;">
+                <input type="file" id="explore-comment-media-input" accept="image/jpeg,image/png,image/webp" hidden>
+                <div class="comment-pill">
+                    <div class="comment-textarea-wrap">
+                        <textarea id="explore-comment-textarea" placeholder="Got something to comment?" rows="1"></textarea>
+                    </div>
+                    <button type="button" id="explore-comment-expand-btn" class="comment-icon-btn" aria-label="Expand">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                    </button>
+                    <button type="button" id="explore-comment-media-btn" class="comment-icon-btn" aria-label="Add image">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                    </button>
+                    <button type="button" id="explore-comment-submit-btn" class="comment-icon-btn comment-send-btn" aria-label="Send" disabled>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22l-4-9-9-4z"/></svg>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
     <div class="fu-single-post-overlay" id="fuSinglePostOverlay" role="dialog" aria-modal="true" aria-label="Post">
         <div class="fu-single-post-sheet">
             <div class="fu-single-post-header">
@@ -597,23 +637,196 @@
         return true;
     }
 
-    // ─── FULLSCREEN POST + COMMENTS (Home explore parity) ──────────
-    // Comment-icon tap on any consumer opens the post itself with its
-    // comments in one fullscreen modal — not the black media viewer
-    // and not a bare comments sheet. The sheet goes full-height and
-    // carries the full reusable post card above the comment list.
-    function openPostComments(post) {
+    // ─── FULLSCREEN POST MODAL (the one Home modal, everywhere) ────
+    // Moved verbatim from index.html buildSinglePostHTML: back/title
+    // header, author/Follow, media grid, title/content, engagements,
+    // views, Replies + Top/Recent, composer. Home/Search/
+    // Notifications/Notes/shared all open THIS — no page variants.
+    function buildSinglePostHTML(post) {
+        if (!post) return '<div class="p-8 text-center" style="color:var(--muted);">Post not found</div>';
+        const b = builders();
+        const author = getAuthorFromProfile(post.profile);
+        const aa = author.avatar;
+        const da = author.name || 'Anonymous';
+        const uname = author.username || '';
+        const verifiedStatus = author.verified_status;
+        const mh = b.buildMediaHTML ? b.buildMediaHTML(post, 'single') : '';
+        const mediaCount = getMediaItems(post).length;
+        const hasMedia = mediaCount > 0;
+        const bm = ctx().isBookmarked ? ctx().isBookmarked(post.id) : !!post.bookmarkedByMe;
+        const followBtn = buildFollowButton(post.user_id, da);
+        const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(verifiedStatus) : '';
+        const hasCaption = (post.title && post.title.trim()) || (post.description && post.description.trim()) || (post.content && post.content.trim());
+        const svgClock = () => '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+        return `<div class="max-w-2xl mx-auto px-4 py-4 single-post-container" data-post-id="${post.id}" data-author-id="${author.id}"><div class="sp-left">
+                        <article>
+                          <div class="flex items-center gap-2 mb-2" style="width:100%;">
+                            <img data-author-avatar src="${escapeHtml(aa || '')}" class="w-10 h-10 rounded-full object-cover cursor-pointer" style="flex-shrink:0;">
+                            <div style="flex:1;min-width:0;">
+                              <div class="flex items-center gap-1.5 flex-wrap" style="width:100%;min-width:0;">
+                                <span data-author-name class="font-bold cursor-pointer hover:underline" style="color:var(--text);font-size:17px;line-height:1.3;overflow-wrap:anywhere;">${escapeHtml(da)}</span>
+                                <span data-author-badge-wrapper>${badgeHtml}</span>
+                                ${uname ? `<span data-author-handle style="color:var(--muted);font-size:14px;overflow-wrap:anywhere;">@${escapeHtml(uname)}</span>` : ''}
+                              </div>
+                              <div class="text-xs flex items-center gap-1" style="color:var(--muted);">${svgClock()} ${formatRelativeTime(post.timestamp || post.date)}</div>
+                            </div>
+                            <div style="flex-shrink:0;margin-left:8px;">${followBtn}</div>
+                          </div>
+                          ${mh}
+                        </article>
+                        ${hasCaption ? `<div class="mt-2">
+                          ${b.renderPostTitle ? b.renderPostTitle(post.title, { noClamp: true, hasMedia, mentions: post.mentions }) : ''}
+                          ${post.description?`<p class="text-sm leading-relaxed mt-1" style="white-space:pre-wrap;color:var(--muted);">${escapeHtml(post.description)}</p>`:''}
+                          ${post.content && post.content.trim() && !(post.title && post.title.trim() === post.content.trim()) ? `<div class="mt-1">${b.buildContentBlockHTML ? b.buildContentBlockHTML(post.id, post.content, hasMedia, { noPreview: true, mentions: post.mentions }) : ''}</div>` : ''}
+                        </div>` : ''}
+                        ${b.buildQuotedPostCard ? b.buildQuotedPostCard(post) : ''}
+                        ${b.buildPublishedLinkCard ? b.buildPublishedLinkCard(post) : ''}
+                        <div class="post-actions-row" style="max-width:100%;padding:0 4px;" data-post-reactions="${post.id}">
+                          ${b.buildReactionButton ? b.buildReactionButton(post.id) : ''}
+                          <span class="comment-btn ${post.commentsHidden?'comments-off':''}">${post.commentsHidden?(b.svgCommentOff?b.svgCommentOff():''):(b.svgComment?b.svgComment():'')}<span class="comment-count" id="comments-count-${post.id}">${formatCount(getCommentCount(post))}</span></span>
+                          ${b.repostCountBadge ? b.repostCountBadge(post) : ''}
+                          <span class="share-btn" id="single-share-btn" data-share-post="${post.id}">${b.svgShare?b.svgShare():''}<span class="share-count">${formatCount(post.shareCount||0)}</span></span>
+                          <span class="bookmark-badge ${bm?'bookmarked':''}" id="single-bookmark-${post.id}">${b.bookmarkIcon?b.bookmarkIcon(bm):''}<span class="bookmark-count">${formatCount(post.bookmarkCount||0)}</span></span>
+                        </div>
+                        </div><div class="sp-right"><hr class="my-4" style="border-color:var(--brd);">
+
+                        <div id="similarPostsSection-${post.id}" class="similar-posts-section" style="display:none;">
+                          <div class="similar-posts-title">More like this</div>
+                          <div class="similar-posts-scroll" id="similarPostsScroll-${post.id}"></div>
+                        </div>
+
+                        <div class="mt-1">
+                          <div class="replies-views-line">${svgEye()}<span>${formatCount(post.views||0)} views</span></div>
+                          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                            <h3 class="font-heading font-extrabold text-lg" style="color:var(--text);margin:0;">Replies</h3>
+                            <button class="comment-sort-btn" id="commentSortBtn">
+                              <span id="commentSortLabel">${getCommentSort(post.id)==='recent'?'Recent':'Top'}</span>${svgChevronDown()}
+                            </button>
+                          </div>
+                          <div id="comments-list">${post.commentsHidden ? '' : commentSkeletons(3)}</div>
+                          ${post.commentsHidden ? buildCommentsOffIllustration() : ''}
+                        </div>
+                      </div>`;
+    }
+
+    function wireExploreComposer() {
+        const ta = document.getElementById('explore-comment-textarea');
+        const sendBtn = document.getElementById('explore-comment-submit-btn');
+        if (ta) ta.addEventListener('input', function () {
+            this.style.height = 'auto';
+            this.style.height = Math.min(this.scrollHeight, 100) + 'px';
+            if (sendBtn) sendBtn.disabled = !this.value.trim() && !S.exploreCommentMedia;
+        });
+        if (sendBtn) sendBtn.addEventListener('click', submitExploreComment);
+        document.getElementById('explore-comment-expand-btn')?.addEventListener('click', () => {
+            ta?.closest('.comment-textarea-wrap')?.classList.toggle('expanded');
+            ta?.focus();
+        });
+        const mediaBtn = document.getElementById('explore-comment-media-btn');
+        const mediaInput = document.getElementById('explore-comment-media-input');
+        if (mediaBtn && mediaInput) mediaBtn.addEventListener('click', () => mediaInput.click());
+        if (mediaInput) mediaInput.addEventListener('change', e =>
+            handleCommentMediaSelect(e.target.files && e.target.files[0], 'explore'));
+        document.getElementById('explore-comment-media-remove-btn')?.addEventListener('click', () => clearCommentMedia('explore'));
+        document.getElementById('explore-reply-cancel-btn')?.addEventListener('click', cancelExploreReply);
+    }
+
+    function setupExploreModal() {
+        const fs = document.getElementById('explore-fullscreen');
+        if (!fs) return;
+        if (!fs._fuWired) {
+            fs._fuWired = true;
+            document.getElementById('explore-back-btn')?.addEventListener('click', () => {
+                if (ctx().onExploreBack) ctx().onExploreBack();
+                else closePostComments();
+            });
+            wireExploreComposer();
+        }
+        const fc = document.getElementById('explore-fullscreen-content');
+        if (fc && !fc._fuWired) {
+            fc._fuWired = true;
+            setupCommentListDelegation(fc, null);
+            fc.addEventListener('click', e => {
+                const t = e.target;
+                const postId = S.currentPostId;
+                if (!postId || t.closest('#comments-list')) return;
+                if (t.closest('.plyr__controls') || t.closest('.plyr__control--overlaid')) return;
+                if (t.closest('#single-share-btn')) { openShareModal(postId); return; }
+                if (t.closest('.bookmark-badge')) { toggleBookmarkUI(fc.querySelector('.single-post-container')); return; }
+                if (t.closest('.reaction-btn')) { toggleReaction(postId); return; }
+                if (t.closest('[data-repost-btn]')) { triggerRepostFromFeed(t.closest('[data-repost-btn]'), postId); return; }
+                if (t.closest('.comment-btn')) {
+                    const ta = document.getElementById('explore-comment-textarea');
+                    if (ta && !ta.disabled) ta.focus();
+                    return;
+                }
+                if (t.closest('[data-author-avatar],[data-author-name],[data-author-handle]')) {
+                    const uid = fc.querySelector('.single-post-container')?.dataset.authorId;
+                    if (uid) { closePostComments(); openProfile(uid); }
+                    return;
+                }
+                const mediaEl = t.closest('[data-gallery-post],[data-gallery-index]');
+                if (mediaEl) {
+                    const post = findPost(postId);
+                    const items = post ? getMediaItems(post) : [];
+                    if (items.length) openGalleryLightbox(items, Number(mediaEl.dataset.galleryIndex || 0), postId);
+                }
+            });
+        }
+    }
+
+    function openPostComments(post, opts) {
         if (!post || !post.id) return false;
         ensureViewer();
+        setupExploreModal();
+        const fs = document.getElementById('explore-fullscreen');
+        const fc = document.getElementById('explore-fullscreen-content');
+        if (!fs || !fc) return false;
         S._postCommentsFull = true;
-        const overlay = document.getElementById('lightboxCommentsOverlay');
-        if (overlay) overlay.classList.add('fu-post-comments-full');
-        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
-        if (!S._singleScrollLocked) { lockBodyScroll(); S._singleScrollLocked = true; }
+        S.currentPostId = post.id;
+        S.exploreReplyTarget = null;
+        S.expandedThreads.clear();
+        const cat = document.getElementById('explore-category-name');
+        if (cat) cat.textContent = post.title || 'Post';
+        fc.innerHTML = buildSinglePostHTML(post);
+        fs.classList.add('open');
+        document.body.classList.add('explore-open');
+        fc.scrollTop = 0;
+        const eb = document.getElementById('explore-comment-bar');
+        if (eb) { eb.style.display = 'block'; applyCommentBarLockState(!!post.commentsHidden); }
+        updateExploreReplyContextUI();
+        if (!S._singleScrollLocked && !(opts && opts.alreadyLocked)) { lockBodyScroll(); S._singleScrollLocked = true; }
         pauseAllVideos();
         registerPostView(post.id);
-        openLightboxCommentsSheet(post.id);
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
+        const b = builders();
+        requestAnimationFrame(() => {
+            if (b.initInlineMedia) b.initInlineMedia(fc);
+            if (b.initAllMediaScrollRows) b.initAllMediaScrollRows(fc);
+            if (b.hydratePublishedLinkCards) b.hydratePublishedLinkCards(fc);
+            const vid = fc.querySelector('video');
+            if (vid) vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+        });
+        if (!post.commentsHidden) refreshCommentsList(post.id, 'comments-list');
+        if (opts && opts.focusComment) {
+            const ta = document.getElementById('explore-comment-textarea');
+            if (ta) setTimeout(() => ta.focus(), 300);
+        }
         return true;
+    }
+
+    function closePostComments() {
+        const fs = document.getElementById('explore-fullscreen');
+        if (!fs || !fs.classList.contains('open')) return;
+        const eb = document.getElementById('explore-comment-bar');
+        if (eb) eb.style.display = 'none';
+        fs.classList.remove('open');
+        document.body.classList.remove('explore-open');
+        S._postCommentsFull = false;
+        const fc = document.getElementById('explore-fullscreen-content');
+        if (fc) { pauseAllVideos(); fc.innerHTML = ''; }
+        if (S._singleScrollLocked) { unlockBodyScroll(); S._singleScrollLocked = false; }
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
     }
 
     function closeSinglePost() {
@@ -637,8 +850,10 @@
             S._singlePostId || (S._galleryState && S._galleryState.postId);
         if (!targetPostId) return false;
         ensureViewer();
-        openLightboxCommentsSheet(targetPostId);
-        await refreshCommentsList(targetPostId, 'lightbox-comments-list');
+        const exploreOpen = document.getElementById('explore-fullscreen')?.classList.contains('open');
+        const listId = exploreOpen ? 'comments-list' : 'lightbox-comments-list';
+        if (!exploreOpen) openLightboxCommentsSheet(targetPostId);
+        await refreshCommentsList(targetPostId, listId);
         const comments = S._commentsCache[targetPostId] || [];
         const target = comments.find(c => c.id === commentId);
         if (!target) return false;
@@ -649,8 +864,8 @@
         if (topIndex >= getVisibleComments(targetPostId)) {
             setCommentsVisible(targetPostId, topIndex + 1);
         }
-        await refreshCommentsList(targetPostId, 'lightbox-comments-list');
-        const list = document.getElementById('lightbox-comments-list');
+        await refreshCommentsList(targetPostId, listId);
+        const list = document.getElementById(listId);
         const el = list && list.querySelector('[data-comment-id="' + CSS.escape(String(commentId)) + '"]');
         if (!el) return false;
         list.querySelectorAll('.fu-comment-focus').forEach(n => n.classList.remove('fu-comment-focus'));
@@ -1672,6 +1887,7 @@
 
     // ─── setupCommentListDelegation ─────────────────────────────────
     function setupCommentListDelegation(container, postId) {
+        const pid = () => postId || S.currentPostId;
         container.addEventListener('click', function(e) {
             const t = e.target;
             if (t.closest('.comment-reply-btn') || t.closest('.reply-reply-btn')) {
@@ -1698,14 +1914,14 @@
             }
             if (t.closest('.expand-replies-btn')) {
                 const btn = t.closest('.expand-replies-btn');
-                if (e.target.closest('.reply-sort-toggle')) { openCommentSortModal(postId); return; }
+                if (e.target.closest('.reply-sort-toggle')) { openCommentSortModal(pid()); return; }
                 const ci = btn.dataset.commentId;
-                if (ci) expandReplies(ci, postId);
+                if (ci) expandReplies(ci, pid());
                 return;
             }
             if (t.closest('.collapse-replies-btn')) { const ci = t.closest('.collapse-replies-btn')
-                    .dataset.commentId; if (ci) collapseReplies(ci, postId); return; }
-            if (t.closest('.load-more-comments-btn')) { loadMoreComments(postId); return; }
+                    .dataset.commentId; if (ci) collapseReplies(ci, pid()); return; }
+            if (t.closest('.load-more-comments-btn')) { loadMoreComments(pid()); return; }
             if (t.closest('.mention-link')) {
                 e.stopPropagation();
                 const uid = t.closest('.mention-link').dataset.userid;
@@ -1719,12 +1935,12 @@
                 else showToast(fuT('User not found'));
                 return;
             }
-            if (t.closest('#commentSortBtn')) { openCommentSortModal(postId); return; }
+            if (t.closest('#commentSortBtn')) { openCommentSortModal(pid()); return; }
         });
     }
 
     function replyToComment(commentId, username) {
-        if (ctxUiPage() === 'single-post-explore') {
+        if (ctxUiPage() === 'single-post-explore' || document.getElementById('explore-fullscreen')?.classList.contains('open')) {
             S.exploreReplyTarget = { commentId, username };
             updateExploreReplyContextUI();
             const ta = document.getElementById('explore-comment-textarea');
@@ -1744,6 +1960,7 @@
     function updateReplyContextUI() {
         const banner = document.getElementById('reply-context-banner'),
             ue = document.getElementById('reply-context-username');
+        if (!banner || !ue) return;
         if (S.replyTarget) { banner.classList.add('show');
             ue.textContent = '@' + S.replyTarget.username; } else { banner.classList.remove('show');
             ue.textContent = ''; }
@@ -1752,6 +1969,7 @@
     function updateExploreReplyContextUI() {
         const banner = document.getElementById('explore-reply-banner'),
             ue = document.getElementById('explore-reply-username');
+        if (!banner || !ue) return;
         if (S.exploreReplyTarget) { banner.style.display = 'flex';
             ue.textContent = '@' + S.exploreReplyTarget.username; } else { banner.style.display = 'none';
             ue.textContent = ''; }
@@ -2064,10 +2282,12 @@
     let _viewerEl = null;
     function ensureViewer() {
         const existing = document.querySelector('fu-post-viewer');
-        if (existing && document.getElementById('lightbox')) { _viewerEl = existing; return existing; }
+        if (existing && document.getElementById('lightbox')) { _viewerEl = existing; setupExploreModal(); return existing; }
         if (existing) existing.remove(); // empty shell not created by ensureViewer
         const host = document.createElement('div');
         host.innerHTML = VIEWER_TEMPLATE;
+        const existingExplore = document.getElementById('explore-fullscreen');
+        if (existingExplore) host.querySelector('#explore-fullscreen')?.remove();
         const viewer = host.querySelector('fu-post-viewer');
         const comments = host.querySelector('fu-post-comments');
         document.body.appendChild(viewer);
@@ -2078,6 +2298,7 @@
         setupLightboxReelsSwipe();
         setupLightboxTapToggle();
         setupLightboxCommentsBar();
+        setupExploreModal();
         document.getElementById('galleryLightboxClose')?.addEventListener('click', closeLightbox);
         document.getElementById('fuSinglePostClose')?.addEventListener('click', closeSinglePost);
         document.getElementById('fuSinglePostOverlay')?.addEventListener('click', function (e) {
@@ -2143,7 +2364,7 @@
         handleKeydown, registerPostView,
         openComments: openLightboxCommentsSheet,
         openSingle: openSinglePost,
-        openPostComments,
+        openPostComments, closePostComments, buildSinglePostHTML,
         closeSingle: closeSinglePost,
         focusComment,
         closeComments: closeLightboxCommentsSheet,

@@ -600,7 +600,7 @@
       }
     });
     window.addEventListener('fu:viewer-overlay', event => {
-      if (event.detail && event.detail.visible === false && _viewerReturnScroll !== null) {
+      if (event.detail && event.detail.visible === false && _viewerReturnScroll !== null && !document.querySelector('#explore-fullscreen.open, #lightbox.show, #fuSinglePostOverlay.show')) {
         const main = document.getElementById('mainScroll');
         if (main) main.scrollTop = _viewerReturnScroll;
         _viewerReturnScroll = null;

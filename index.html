@@ -58,8 +58,8 @@
     <link rel="stylesheet" href="global.css?v=theme-v1" />
     <link rel="stylesheet" href="bottom-nav.css?v=clean-urls-v1" />
     <link rel="stylesheet" href="side-nav.css?v=sidebar-v1" />
-    <link rel="stylesheet" href="post-card.css?v=post-completeness-v1" />
-    <link rel="stylesheet" href="post-viewer.css?v=post-completeness-v1" />
+    <link rel="stylesheet" href="post-card.css?v=post-modal-parity-v1" />
+    <link rel="stylesheet" href="post-viewer.css?v=post-modal-parity-v1" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
@@ -2288,16 +2288,13 @@
                 getPosts: () => allPosts,
                 getAppPosts: () => appData.posts,
                 getUiPage: () => uiPage,
+                onExploreBack: () => closeExploreFullscreen(),
                 relationship: { getRelationshipState, isBookmarked, isShared },
                 engagements: {
                     toggleLike: id => toggleReaction(id),
                     toggleBookmark: (id, article) => toggleBookmarkUI(article),
                     share: id => openShareModal(id),
                     repost: (id, btn) => triggerRepostFromFeed(btn, id),
-                    commentOpen: id => {
-                        const p = allPosts.find(x => x.id === id);
-                        openExplorePost(id, 'home', !(p && p.commentsHidden));
-                    },
                     follow: (authorId, source) => window.toggleFollowPlusHandler(
                         { stopPropagation() {}, currentTarget: source }, authorId),
                     repostOpen: id => window.openRepostersSheet && window.openRepostersSheet(id),
@@ -3624,76 +3621,9 @@
             }
 
 
-            // ─── buildSinglePostHTML ────────────────────────────────────────
-            function buildSinglePostHTML(post) {
-                if (!post) return '<div class="p-8 text-center" style="color:var(--muted);" data-i18n=&#80;&#111;&#115;&#116;&#32;&#110;&#111;&#116;&#32;&#102;&#111;&#117;&#110;&#100;>Post not found</div>';
-                const author = window.getAuthorFromProfile(post.profile);
-                const aa = author.avatar;
-                const da = author.name || 'Anonymous';
-                const uname = author.username || '';
-                const verifiedStatus = author.verified_status;
-                let mh = buildMediaHTML(post, 'single');
-                const mediaCount = getMediaItems(post).length;
-                const hasMedia = mediaCount > 0;
-                const bm = isBookmarked(post.id);
-                const comments = [];
-                const vc = getVisibleComments(post.id);
-                const followBtn = buildFollowButton(post.user_id, da);
-                const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(verifiedStatus) : '';
-
-                const hasCaption = (post.title && post.title.trim()) || (post.description && post.description.trim()) || (post.content && post.content.trim());
-
-                return `<div class="max-w-2xl mx-auto px-4 py-4 single-post-container" data-post-id="${post.id}" data-author-id="${author.id}"><div class="sp-left">
-                        <article>
-                          <div class="flex items-center gap-2 mb-2" style="width:100%;">
-                            <img data-author-avatar src="${aa}" class="w-10 h-10 rounded-full object-cover cursor-pointer" style="flex-shrink:0;">
-                            <div style="flex:1;min-width:0;">
-                              <div class="flex items-center gap-1.5 flex-wrap" style="width:100%;min-width:0;">
-                                <span data-author-name class="font-bold cursor-pointer hover:underline" style="color:var(--text);font-size:17px;line-height:1.3;overflow-wrap:anywhere;">${escapeHtml(da)}</span>
-                                <span data-author-badge-wrapper>${badgeHtml}</span>
-                                ${uname ? `<span data-author-handle style="color:var(--muted);font-size:14px;overflow-wrap:anywhere;">@${escapeHtml(uname)}</span>` : ''}
-                              </div>
-                              <div class="text-xs flex items-center gap-1" style="color:var(--muted);">${svgClock()} ${formatRelativeTime(post.timestamp || post.date)}</div>
-                            </div>
-                            <div style="flex-shrink:0;margin-left:8px;">${followBtn}</div>
-                          </div>
-                          ${mh}
-                        </article>
-                        ${hasCaption ? `<div class="mt-2">
-                          ${renderPostTitle(post.title, { noClamp: true, hasMedia, mentions: post.mentions })}
-                          ${post.description?`<p class="text-sm leading-relaxed mt-1" style="white-space:pre-wrap;color:var(--muted);">${escapeHtml(post.description)}</p>`:''}
-                          ${post.content && post.content.trim() ? `<div class="mt-1">${buildContentBlockHTML(post.id, post.content, hasMedia, { noPreview: true, mentions: post.mentions })}</div>` : ''}
-                        </div>` : ''}
-                        ${window._fullscreenReturnPage === 'home' ? buildQuotedPostCard(post) : ''}
-                        ${buildPublishedLinkCard(post)}
-                        <div class="post-actions-row" style="max-width:100%;padding:0 4px;" data-post-reactions="${post.id}">
-                          ${buildReactionButton(post.id)}
-                          <span class="comment-btn ${post.commentsHidden?'comments-off':''}">${post.commentsHidden?svgCommentOff():svgComment()}<span class="comment-count" id="comments-count-${post.id}">${formatCount(0)}</span></span>
-                          ${repostCountBadge(post)}
-                          <span class="share-btn" id="single-share-btn" data-share-post="${post.id}">${svgShare()}<span class="share-count">${formatCount(post.shareCount||0)}</span></span>
-                          <span class="bookmark-badge ${bm?'bookmarked':''}" id="single-bookmark-${post.id}">${bookmarkIcon(bm)}<span class="bookmark-count">${formatCount(post.bookmarkCount||0)}</span></span>
-                        </div>
-                        </div><div class="sp-right"><hr class="my-4" style="border-color:var(--brd);">
-
-                        <div id="similarPostsSection-${post.id}" class="similar-posts-section" style="display:none;">
-                          <div class="similar-posts-title" data-i18n=&#77;&#111;&#114;&#101;&#32;&#108;&#105;&#107;&#101;&#32;&#116;&#104;&#105;&#115;>More like this</div>
-                          <div class="similar-posts-scroll" id="similarPostsScroll-${post.id}"></div>
-                        </div>
-
-                        <div class="mt-1">
-                          <div class="replies-views-line">${svgEye()}<span>${formatCount(post.views||0)} views</span></div>
-                          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-                            <h3 class="font-heading font-extrabold text-lg" style="color:var(--text);margin:0;">Replies</h3>
-                            <button class="comment-sort-btn" id="commentSortBtn">
-                              <span id="commentSortLabel">${getCommentSort(post.id)==='recent'?'Recent':'Top'}</span>${svgChevronDown()}
-                            </button>
-                          </div>
-                          <div id="comments-list">${post.commentsHidden ? '' : commentSkeletons(3)}</div>
-                          ${post.commentsHidden ? buildCommentsOffIllustration() : ''}
-                        </div>
-                      </div>`;
-            }
-
+            // buildSinglePostHTML lives in post-viewer.js (standalone,
+            // identical on every surface); Home is just a consumer.
+            const buildSinglePostHTML = post => window.FreeUpperPostViewer.buildSinglePostHTML(post);
 
             // ─── openExplorePost ──────────────────────────────────────────────
             async function openExplorePost(id, returnPage, focusComment) {
@@ -3741,14 +3671,8 @@
 
                 if (post && typeof post.comments !== 'number') post.comments = 0;
 
-                fc.innerHTML = buildSinglePostHTML(post);
-
-                fs.classList.add('open');
-                document.body.classList.add('explore-open');
-                fs.scrollTop = 0;
-
-                setupExploreEventDelegation(fc, id);
-                setupCommentListDelegation(fc, id);
+                // One identical standalone modal (post-viewer.js).
+                window.FreeUpperPostViewer.openPostComments(post, { focusComment, alreadyLocked: true });
 
                 requestAnimationFrame(() => {
                     initPlayers(fc);
@@ -3788,29 +3712,10 @@
                 });
 
                 setCommentBarVisible(false);
-                const eb = document.getElementById('explore-comment-bar');
-                if (eb) {
-                    eb.style.display = 'block';
-                    applyCommentBarLockState(post ? !!post.commentsHidden : false);
+                if (post && window.IndexRender && typeof window.IndexRender.pause === 'function') {
+                    window.IndexRender.pause();
                 }
-                updateExploreReplyContextUI();
-
-                if (post) {
-                    if (window.IndexRender && typeof window.IndexRender.pause === 'function') {
-                        window.IndexRender.pause();
-                    }
-                    registerPostView(id);
-                }
-
-                if (post && !post.commentsHidden) {
-                    refreshCommentsList(id, 'comments-list');
-                    loadSimilarPosts(id);
-                }
-
-                if (focusComment) {
-                    const ta = document.getElementById('explore-comment-textarea');
-                    if (ta) setTimeout(() => ta.focus(), 300);
-                }
+                if (post && !post.commentsHidden) loadSimilarPosts(id);
             }
 
             // ─── closeExploreFullscreen ────────────────────────────────────────
@@ -3831,6 +3736,7 @@
                 }
                 const fs = document.getElementById('explore-fullscreen');
                 if (!fs) return;
+                window.FreeUpperPostViewer?.closePostComments();
                 const eb = document.getElementById('explore-comment-bar');
                 if (eb) eb.style.display = 'none';
                 setCommentBarVisible(false);
@@ -3869,129 +3775,6 @@
                     const co = document.getElementById('feed-container');
                     setupVideoAutoplay(co || document);
                 }, 400);
-            }
-
-            // ─── setupExploreEventDelegation ─────────────────────────────────
-            function setupExploreEventDelegation(container, postId) {
-                container.addEventListener('click', function(e) {
-                    const t = e.target;
-                    if (t.closest('.plyr__controls') || t.closest('.plyr__control--overlaid')) {
-                        return;
-                    }
-                    if (t.closest('#single-share-btn')) {
-                        const pid = t.closest('#single-share-btn').dataset.sharePost || postId;
-                        const btn = t.closest('#single-share-btn');
-                        btn.classList.add('share-bounce');
-                        setTimeout(() => btn.classList.remove('share-bounce'), 450);
-                        haptic(6);
-                        openShareModal(pid);
-                        return;
-                    }
-                    if (t.closest('.bookmark-badge')) {
-                        const btn = t.closest('.bookmark-badge');
-                        const post = allPosts.find(p => p.id === postId);
-
-                        if (pendingBookmarks.has(postId)) return;
-                        window.FUSound?.interaction?.('save');
-
-                        spawnRipple(btn, e);
-                        haptic(8);
-
-                        const user = getCurrentUser();
-                        if (!user || !user.isLoggedIn) {
-                            if (window.AuthUser && window.AuthUser.openModal) window.AuthUser.openModal('signup');
-                            else showToast(window.fuT('Please sign in to bookmark'), 'o');
-                            return;
-                        }
-
-                        pendingBookmarks.add(postId);
-                        window.PostsAPI.toggleBookmark(postId).then(({ bookmarked: nb, count }) => {
-                            if (nb) bookmarksSet.add(postId); else bookmarksSet.delete(postId);
-                            if (post) post.bookmarkCount = count;
-                            const countText = formatCount(count);
-                            document.querySelectorAll(`article[data-post-id="${postId}"] .bookmark-badge, #single-bookmark-${postId}`)
-                                .forEach(el => {
-                                    el.classList.toggle('bookmarked', nb);
-                                    const iconWrap = el.querySelector('.bookmark-icon-wrap');
-                                    if (iconWrap) iconWrap.innerHTML = bookmarkIcon(nb);
-                                    const cnt = el.querySelector('.bookmark-count');
-                                    if (cnt) animateCountRoll(cnt, countText);
-                                    el.classList.add('bookmark-breathe');
-                                    setTimeout(() => el.classList.remove('bookmark-breathe'), 250);
-                                });
-                            window.IndexInteractions?.notify(postId, nb ? 'bookmark' : 'unbookmark');
-                            showToast(nb ? 'Saved' : 'Removed from saved');
-                        }).catch(err => {
-                            if (isDuplicateKeyError(err)) {
-                                window.PostsAPI.loadPostById(postId).then(refreshed => {
-                                    if (!refreshed || !post) return;
-                                    post.bookmarkCount = refreshed.bookmarkCount;
-                                    if (refreshed.bookmarkedByMe) bookmarksSet.add(postId); else bookmarksSet.delete(postId);
-                                    const countText = formatCount(refreshed.bookmarkCount);
-                                    document.querySelectorAll(`article[data-post-id="${postId}"] .bookmark-badge, #single-bookmark-${postId}`)
-                                        .forEach(el => {
-                                            el.classList.toggle('bookmarked', refreshed.bookmarkedByMe);
-                                            const iconWrap = el.querySelector('.bookmark-icon-wrap');
-                                            if (iconWrap) iconWrap.innerHTML = bookmarkIcon(refreshed.bookmarkedByMe);
-                                            const cnt = el.querySelector('.bookmark-count');
-                                            if (cnt) animateCountRoll(cnt, countText);
-                                        });
-                                }).catch(() => {});
-                            } else {
-                                showToast(err.message || 'Failed to update bookmark', 'r');
-                            }
-                        }).finally(() => {
-                            pendingBookmarks.delete(postId);
-                        });
-                        return;
-                    }
-                    if (t.closest('.reaction-btn')) { toggleReaction(postId); return; }
-                    if (t.closest('[data-repost-btn]')) {
-                        const btn = t.closest('[data-repost-btn]');
-                        haptic(10);
-                        triggerRepostFromFeed(btn, btn.dataset.repostBtn);
-                        return;
-                    }
-                    if (t.closest('.comment-btn')) {
-                        window.FUSound?.interaction?.('comment');
-                        const btn = t.closest('.comment-btn');
-                        btn.classList.add('comment-pop');
-                        setTimeout(() => btn.classList.remove('comment-pop'), 260);
-                        haptic(6);
-                        const p = allPosts.find(x => x.id === postId);
-                        if (p && p.commentsHidden) { showToast(window.fuT('Comments are turned off for this post'), 'o'); return; }
-                        const ta = document.getElementById('explore-comment-textarea');
-                        if (ta) setTimeout(() => ta.focus(), 200);
-                        return;
-                    }
-                    if (t.closest('.mention-link')) {
-                        const uid = t.closest('.mention-link').dataset.userid;
-                        if (uid) window.Router.openProfile(uid);
-                        return;
-                    }
-                    if (t.closest('.scroll-media-item video')) return;
-                    if (t.closest('[data-gallery-post]')) {
-                        e.stopPropagation();
-                        const el = t.closest('[data-gallery-post]');
-                        const post = allPosts.find(x => x.id === el.dataset.galleryPost);
-                        if (post) {
-                            const feedVid = document.querySelector(`[data-gallery-post="${post.id}"][data-gallery-index="${el.dataset.galleryIndex || 0}"] video`);
-                            const resumeState = (feedVid && !isNaN(feedVid.currentTime))
-                                ? { time: feedVid.currentTime, muted: feedVid.muted }
-                                : null;
-                            openGalleryLightbox(getMediaItems(post), Number(el.dataset.galleryIndex || 0), post.id, resumeState);
-                        }
-                        return;
-                    }
-                    if (t.closest('[data-extlink]')) { openInAppWebView(decodeURIComponent(t.closest(
-                        '[data-extlink]').dataset.extlink)); return; }
-                    if (t.closest('[data-author-avatar]') || t.closest('.font-bold.text-sm')) {
-                        const p = allPosts.find(p => p.id === postId);
-                        if (p && p.user_id) window.Router.openProfile(p.user_id);
-                        return;
-                    }
-                    if (t.closest('#commentSortBtn')) { openCommentSortModal(postId); return; }
-                });
             }
 
             // ─── NAVIGATION & UI RENDERING ──────────────────────────────────
@@ -4510,37 +4293,6 @@
                 document.getElementById('global-comment-media-remove-btn').addEventListener('click', () =>
                     clearCommentMedia('global'));
 
-                const exploreCommentTextarea = document.getElementById('explore-comment-textarea');
-                const exploreSendBtn = document.getElementById('explore-comment-submit-btn');
-                if (exploreCommentTextarea) {
-                    exploreCommentTextarea.addEventListener('input', function() {
-                        this.style.height = 'auto';
-                        this.style.height = Math.min(this.scrollHeight, 100) + 'px';
-                        if (exploreSendBtn) exploreSendBtn.disabled = !this.value.trim() && !viewerState.exploreCommentMedia;
-                    });
-                }
-                if (exploreSendBtn) exploreSendBtn.addEventListener('click', submitExploreComment);
-                const exploreExpandBtn = document.getElementById('explore-comment-expand-btn');
-                if (exploreExpandBtn && exploreCommentTextarea) {
-                    exploreExpandBtn.addEventListener('click', () => {
-                        exploreCommentTextarea.closest('.comment-textarea-wrap').classList.toggle('expanded');
-                        exploreCommentTextarea.focus();
-                    });
-                }
-                document.getElementById('explore-reply-cancel-btn').addEventListener('click',
-                cancelExploreReply);
-
-                document.getElementById('explore-comment-media-btn').addEventListener('click', () => {
-                    document.getElementById('explore-comment-media-input').click();
-                });
-                document.getElementById('explore-comment-media-input').addEventListener('change', (e) => {
-                    handleCommentMediaSelect(e.target.files && e.target.files[0], 'explore');
-                });
-                document.getElementById('explore-comment-media-remove-btn').addEventListener('click', () =>
-                    clearCommentMedia('explore'));
-
-                document.getElementById('explore-back-btn').addEventListener('click', closeExploreFullscreen);
-
                 document.getElementById('webview-close-btn').addEventListener('click', closeInAppWebView);
                 document.getElementById('external-browser-btn').addEventListener('click', () => { if (window
                         ._currentWebviewUrl) window.open(window._currentWebviewUrl, '_blank'); });
@@ -4873,14 +4625,14 @@
                     if(!root){root=document.createElement('main');root.id='profile-notes-root';document.body.append(root);
                         const style=document.createElement('style');style.textContent='html,body{overflow:hidden!important}body{padding:0!important;min-height:0!important}body>header,body>side-nav,body>bottom-nav,#pull-indicator,#category-chips,#user-content,#fu-site-footer,#global-comment-bar,#refresh-spinner{display:none!important}#profile-notes-root{display:block;width:100%}#profile-notes-root .feed-post{content-visibility:auto;contain-intrinsic-size:auto 640px}';document.head.append(style);
                         let previousOverlay=false;
-                        const sendOverlay=(visible)=>{visible=!!visible;if(visible!==previousOverlay){previousOverlay=visible;parent.postMessage({type:'fu-notes-overlay',visible},location.origin);}};
+                        const anyOverlay=()=>['explore-fullscreen','share-modal','homeRepostOverlay','fuRepostOverlay','repostQuoteOverlay','lightbox','lightboxCommentsOverlay','fuSinglePostOverlay','commentImageViewer','tagsModal','repostersModalOverlay','inapp-webview-overlay'].some(id=>{const el=document.getElementById(id);return !!el&&(el.classList.contains('show')||el.classList.contains('open'));});const sendOverlay=(visible)=>{visible=!!visible||anyOverlay();if(visible!==previousOverlay){previousOverlay=visible;parent.postMessage({type:'fu-notes-overlay',visible},location.origin);}};
                         // Explicit viewer signal: class/opacity transitions must not gate the parent overlay.
                         window.addEventListener('fu:viewer-overlay',e=>sendOverlay(e.detail?.visible));
                         let overlayCheckQueued=false;
                         new MutationObserver(()=>{
                             if(overlayCheckQueued)return;overlayCheckQueued=true;
                             requestAnimationFrame(()=>{overlayCheckQueued=false;
-                                const ids=['share-modal','homeRepostOverlay','repostQuoteOverlay','lightbox','lightboxCommentsOverlay','commentImageViewer','tagsModal','repostersModalOverlay','inapp-webview-overlay'];
+                                const ids=['explore-fullscreen','share-modal','homeRepostOverlay','fuRepostOverlay','repostQuoteOverlay','lightbox','lightboxCommentsOverlay','fuSinglePostOverlay','commentImageViewer','tagsModal','repostersModalOverlay','inapp-webview-overlay'];
                                 sendOverlay(ids.some(id=>{const el=document.getElementById(id);return !!el&&(el.classList.contains('show')||el.classList.contains('open')||el.style.display==='flex'||el.style.display==='block');}));
                             });
                         }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden']});
@@ -4889,7 +4641,7 @@
                         new ResizeObserver(sendHeight).observe(root);
                     }
                     window.renderProfileNotes(root,allPosts);
-                    window.openExplorePost=(id)=>parent.postMessage({type:'fu-notes-open',id},location.origin);
+                    window.openExplorePost=(id)=>{const post=allPosts.find(p=>p.id===id);if(post)window.FreeUpperPostViewer.openPostComments(post,{focusComment:true});};
                     parent.postMessage({type:'fu-notes-height',height:root.scrollHeight},location.origin);
                     return true;
                 },
@@ -4908,13 +4660,13 @@
     <!-- Page modules (depend on functions defined in the main module) -->
     <script src="market.js?v=interaction-sounds-v4" defer></script>
     <script src="explore.js" defer></script>
-    <script src="post-media.js?v=post-completeness-v1" defer></script>
-    <script src="post-card.js?v=post-completeness-v1" defer></script>
-    <script src="post-data.js?v=post-completeness-v1" defer></script>
-    <script src="post-engagement.js?v=post-completeness-v1" defer></script>
-    <script src="post-viewer.js?v=post-completeness-v1" defer></script>
-    <script src="post-runtime.js?v=post-completeness-v1" defer></script>
-    <script src="foryou.js?v=post-completeness-v1" defer></script>
+    <script src="post-media.js?v=post-modal-parity-v1" defer></script>
+    <script src="post-card.js?v=post-modal-parity-v1" defer></script>
+    <script src="post-data.js?v=post-modal-parity-v1" defer></script>
+    <script src="post-engagement.js?v=post-modal-parity-v1" defer></script>
+    <script src="post-viewer.js?v=post-modal-parity-v1" defer></script>
+    <script src="post-runtime.js?v=post-modal-parity-v1" defer></script>
+    <script src="foryou.js?v=post-modal-parity-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->
     <div class="tags-modal" id="tagsModal">

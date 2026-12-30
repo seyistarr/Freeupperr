@@ -7,9 +7,9 @@ const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
 const slice=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
 const navigation=slice('            // Quote navigation stays in this document:', '            // ─── REPORT');
 const cardSource=await readFile(new URL('../post-card.js',import.meta.url),'utf8');const builder=cardSource.slice(cardSource.indexOf('            function buildQuotedPostCard('),cardSource.indexOf('            // ─── ACTIONS ROW',cardSource.indexOf('            function buildQuotedPostCard(')));
-const renderer=slice('            function buildSinglePostHTML(', '            async function openExplorePost('); // comments core moved to post-viewer.js Phase 3
+const viewerSource=await readFile(new URL('../post-viewer.js',import.meta.url),'utf8'); // modal + builder owned standalone
 const open=slice('            async function openExplorePost(', '            // ─── closeExploreFullscreen');
-const close=slice('            function closeExploreFullscreen(', '            // ─── setupExploreEventDelegation');
+const close=slice('            function closeExploreFullscreen(', '            // ─── NAVIGATION & UI RENDERING');
 const lock=slice('            function lockBodyScroll()', '            // ─── ICONS');
 test('quote links retain the document, original identity, themes and return history', {timeout:60000},async t=>{
  const server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end(`<!doctype html><html data-theme="dark"><style>body{margin:0;background:var(--bg);color:var(--text)}html{--bg:#000;--text:#fff}html[data-theme=light]{--bg:#fff;--text:#000}#feed{height:2400px}#explore-fullscreen{display:none;position:fixed;inset:0;overflow:auto;background:var(--bg)}#explore-fullscreen.open{display:block}</style><body><div id="feed"><div id="quote"></div></div><div id="explore-fullscreen"><button id="back" onclick="closeExploreFullscreen()">Back</button><div id="explore-fullscreen-content"></div></div></body></html>`);});
@@ -24,17 +24,19 @@ test('quote links retain the document, original identity, themes and return hist
    document.documentElement.dataset.theme=theme;window.documentToken=crypto.randomUUID();window.toasts=[];window.views=[];window.fetches=[];
    window.A={id:'A',user_id:'authorA',title:'Original title',content:'Original content',visibility:'public',commentsHidden:true,comments:0,likes:7,shareCount:3,bookmarkCount:4,views:8,profile:{id:'authorA',display_name:'Original author'},media:[]};
    window.B={id:'B',user_id:'authorB',title:'Quote title',content:'Quote text',commentsHidden:true,profile:{id:'authorB',display_name:'Quote author'},isQuote:true,quotedPostId:'A',quotedPost:{...A,media:image?[{type:'image',url:location.origin+'/image.png'}]:[]},media:image?[{type:'image',url:location.origin+'/own.png'}]:[]};
-   window.PostsAPI={loadPostById:id=>{fetches.push(id);return new Promise((resolve,reject)=>{window.resolveLoad=()=>resolve(id==='A'?A:B);window.denyLoad=()=>resolve(null);});}};
+   window.PostsAPI={incrementView:id=>{views.push(id);return Promise.resolve({success:true,views:9});},loadPostById:id=>{fetches.push(id);return new Promise((resolve,reject)=>{window.resolveLoad=()=>resolve(id==='A'?A:B);window.denyLoad=()=>resolve(null);});}};
    window.fuT=s=>s;window.showToast=s=>toasts.push(s);window.getAuthorFromProfile=p=>({id:p.id,name:p.display_name,avatar:''});
    window.getCurrentUser=()=>({id:'actor'});window.escapeHtml=s=>String(s||'').replaceAll('<','&lt;');window.truncateName=s=>s;window.getMediaItems=p=>p.media||[];
    for(const n of ['buildMediaHTML','buildFollowButton','buildPublishedLinkCard','svgClock','svgComment','svgCommentOff','svgShare','svgEye','buildCommentsOffIllustration','commentSkeletons'])window[n]=()=>'';
-   for(const n of ['pauseAllVideos','setupExploreEventDelegation','setupCommentListDelegation','initPlayers','setCommentBarVisible','applyCommentBarLockState','updateExploreReplyContextUI','refreshTabStates','setupVideoAutoplay','renderUI'])window[n]=()=>{};
+   for(const n of ['pauseAllVideos','NAVIGATION & UI RENDERING','setupCommentListDelegation','initPlayers','setCommentBarVisible','applyCommentBarLockState','updateExploreReplyContextUI','refreshTabStates','setupVideoAutoplay','renderUI'])window[n]=()=>{};
    window.getVisibleComments=()=>[];window.isBookmarked=()=>false;window.formatRelativeTime=()=>'';window.getCommentSort=()=> 'top';window.svgChevronDown=()=>'';window.formatCount=n=>String(n);
    window.renderPostTitle=s=>s;window.buildContentBlockHTML=(id,s)=>s;
    window.buildReactionButton=id=>`<button data-like="${id}">Like</button>`;window.repostCountBadge=p=>`<button data-repost="${p.id}">Repost</button>`;window.bookmarkIcon=()=>'';window.registerPostView=id=>views.push(id);
+   window.FreeUpperPostBuilders={buildMediaHTML:()=>'',renderPostTitle:s=>s,buildContentBlockHTML:(id,s)=>s,buildPublishedLinkCard:()=>'',buildReactionButton:window.buildReactionButton,repostCountBadge:window.repostCountBadge,bookmarkIcon:()=>'',svgComment:()=>'',svgCommentOff:()=>'',svgShare:()=>'',svgChevronDown:()=>'',getMediaItems:p=>p.media||[],buildQuotedPostCard:(...a)=>window.buildQuotedPostCard(...a)};
+   window.FreeUpperPostViewerContext={escapeHtml:window.escapeHtml,formatCount:window.formatCount,formatRelativeTime:()=>'',getAuthorFromProfile:window.getAuthorFromProfile,getVerifiedBadgeHTML:()=>'',isBookmarked:()=>false,buildFollowButton:()=>'',svgEye:()=>'',lockBodyScroll:()=>{},unlockBodyScroll:()=>{},pauseAllVideos:()=>{},getPosts:()=>window.__allPosts||[],getAppPosts:()=>window.__allPosts||[],getCurrentUser:window.getCurrentUser};
   },{theme,image});
-  await page.addScriptTag({content:`const profileDetailEmbedded=false;let allPosts=[B],appData={posts:[B]},uiPage='home',viewerState={currentPostId:null,exploreReplyTarget:null,expandedThreads:new Map()},_lockedScrollY=0,tabScrollPositions={home:0},videoObserver=null,bottomNavHidden=false;\n${lock}\n${builder}\n${renderer}\n${open}\n${close}\n${navigation}\ndocument.getElementById('quote').innerHTML=buildQuotedPostCard(B);`});
-  if(detail)await page.evaluate(()=>{allPosts.push(A);openExplorePost('B','home');});
+  await page.addScriptTag({content:`const profileDetailEmbedded=false;let allPosts=[B];window.__allPosts=allPosts;let appData={posts:[B]},uiPage='home',viewerState={currentPostId:null,exploreReplyTarget:null,expandedThreads:new Map()},_lockedScrollY=0,tabScrollPositions={home:0},videoObserver=null,bottomNavHidden=false;\n${viewerSource}\n${lock}\n${builder}\nconst buildSinglePostHTML=post=>window.FreeUpperPostViewer.buildSinglePostHTML(post);\n${open}\n${close}\n${navigation}\ndocument.getElementById('quote').innerHTML=buildQuotedPostCard(B);`});
+  if(detail)await page.evaluate(()=>{allPosts.push(A);window.__allPosts=allPosts;openExplorePost('B','home');});
  }
  for(const theme of ['light','dark'])for(const image of [false,true])await t.test(`${theme}, ${image?'image':'text-only'} quote: pending, detail, back and forward`,async()=>{
   await setup(theme,image);const token=await page.evaluate(()=>documentToken);

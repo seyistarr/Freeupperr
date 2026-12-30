@@ -8,16 +8,16 @@ every other page.
 ## Install (any page, root files)
 
 ```html
-<link rel="stylesheet" href="/post-card.css?v=post-completeness-v1">
-<link rel="stylesheet" href="/post-viewer.css?v=post-completeness-v1">
+<link rel="stylesheet" href="/post-card.css?v=post-modal-parity-v1">
+<link rel="stylesheet" href="/post-viewer.css?v=post-modal-parity-v1">
 <script src="/posts.js" data-fu-quotes defer></script>
 <script src="/protected-media-client.js" defer></script>
-<script src="/post-media.js?v=post-completeness-v1" defer></script>
-<script src="/post-card.js?v=post-completeness-v1" defer></script>
-<script src="/post-data.js?v=post-completeness-v1" defer></script>
-<script src="/post-engagement.js?v=post-completeness-v1" defer></script>
-<script src="/post-viewer.js?v=post-completeness-v1" defer></script>
-<script src="/post-runtime.js?v=post-completeness-v1" defer></script>
+<script src="/post-media.js?v=post-modal-parity-v1" defer></script>
+<script src="/post-card.js?v=post-modal-parity-v1" defer></script>
+<script src="/post-data.js?v=post-modal-parity-v1" defer></script>
+<script src="/post-engagement.js?v=post-modal-parity-v1" defer></script>
+<script src="/post-viewer.js?v=post-modal-parity-v1" defer></script>
+<script src="/post-runtime.js?v=post-modal-parity-v1" defer></script>
 ```
 
 ## Public API
@@ -69,7 +69,7 @@ place and share emits Router URLs. 4d removes the Profile Notes
 iframe; 4e cleanup + grep gate.
 
 
-## Completeness checklist (v2.5.10)
+## Completeness checklist (v2.5.11)
 
 The standalone card carries the complete Home original; every
 consumer (Home, Search, Notifications, Profile Notes, future pages)
@@ -82,10 +82,14 @@ inherits all of it by installing the system — no per-page rebuilds:
       muted autoplay when visible / pause offscreen (one at a time)
 - [x] Engagements: like, comment, repost, share, bookmark, views —
       instant optimistic counts, multi-instance sync
-- [x] Comment icon: fullscreen post + comments modal (Home explore
-      parity), composer, replies, sort, focus-comment
+- [x] Comment icon / text post / notification comment: the ONE
+      Home fullscreen post modal (back + title header, author/Follow,
+      media grid, title/content, engagements, views, Replies +
+      Top/Recent, composer, focus-comment) — identical markup,
+      computed style and behavior on Home, Search, Notifications,
+      Profile Notes and shared posts; no page-specific variants
+      (no Replies sheet, no single sheet, no parent-detail route)
 - [x] Media tap: black-background fullscreen viewer, swipe, scrubber
-- [x] Text-only post: fullscreen single-post modal
 - [x] Share icon: FreeUpper modal sheet (Not interested / Copy Link /
       Share via device / owner Edit, Delete, Hide, Turn off comments /
       Report); native sheet only via "Share via device"

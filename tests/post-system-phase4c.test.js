@@ -115,8 +115,8 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
             /src=["']\/?(?:js\/freeupper-time|post-media|post-card|post-data|post-engagement|post-viewer|post-runtime|search)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
-          .replace('<script src="search.js?v=post-completeness-v1" defer></script>',
-            `<script>${mockScript}</script><script src="search.js?v=post-completeness-v1" defer></script>`);
+          .replace('<script src="search.js?v=post-modal-parity-v1" defer></script>',
+            `<script>${mockScript}</script><script src="search.js?v=post-modal-parity-v1" defer></script>`);
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript'
         : path.endsWith('.css') ? 'text/css' : 'text/html');
@@ -238,11 +238,11 @@ test('Phase 4c: Search taps open Post System in place, exact scroll return, no H
     await page.evaluate(() => document.querySelector('[data-search-card="post-text"] .comment-btn').click());
     await page.waitForTimeout(400);
     assert.equal(await page.evaluate(() =>
-      !!document.querySelector('#lightboxCommentsOverlay.fu-post-comments-full.open')), true,
-      'fullscreen post+comments modal opens');
+      !!document.querySelector('#explore-fullscreen.open')), true,
+      'identical Home fullscreen post modal opens');
     assert.equal(await page.evaluate(() =>
-      !!document.querySelector('#lightboxCommentsOverlay fu-post-card')), true,
-      'full post card inside comments modal');
+      !!document.querySelector('#explore-fullscreen .single-post-container')), true,
+      'full post inside modal');
     assert.equal(await page.evaluate(() =>
       !!document.querySelector('#lightbox.show')), false, 'not the black media viewer');
     await page.evaluate(() => window.FreeUpperPostSystem.close());
@@ -309,10 +309,10 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   ]);
   for (const file of ['post-media.js', 'post-data.js',
     'post-engagement.js', 'post-viewer.js']) {
-    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=post-completeness-v1'), file);
+    assert.match(html, new RegExp(file.replace('.', '\\.') + '\\?v=post-modal-parity-v1'), file);
   }
-  assert.match(html, /post-card\.js\?v=post-completeness-v1/);
-  assert.match(html, /post-runtime\.js\?v=post-completeness-v1/);
+  assert.match(html, /post-card\.js\?v=post-modal-parity-v1/);
+  assert.match(html, /post-runtime\.js\?v=post-modal-parity-v1/);
   // Trending parity + scroll performance structure.
   assert.match(js, /data-search-card/, 'trending posts mount full cards');
   assert.match(js, /createCard\(post, \{ mode: 'full' \}\)/, 'same full card as Home');
@@ -322,11 +322,11 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(html, /touch-action:pan-y/, 'scroller touch-action');
   assert.ok(!js.includes("vid.preload = 'none'"), 'inline video not preload-blocked (Home autoplay parity)');
   assert.match(js, /\{ passive: true \}\)/, 'passive scroll listener');
-  assert.match(html, /post-card\.css\?v=post-completeness-v1/);
-  assert.match(html, /post-viewer\.css\?v=post-completeness-v1/);
+  assert.match(html, /post-card\.css\?v=post-modal-parity-v1/);
+  assert.match(html, /post-viewer\.css\?v=post-modal-parity-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
   assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
-  assert.match(html, /search\.js\?v=post-completeness-v1/);
+  assert.match(html, /search\.js\?v=post-modal-parity-v1/);
   assert.match(js, /FreeUpperPostSystem\.init\(\{\s*surface: 'search'/);
   assert.match(js, /FreeUpperPostSystem\.open\(id/);
   assert.match(js, /params\.get\('post'\)/, 'legacy deep link handled in place');
@@ -345,16 +345,15 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   for (const u of ['.feed-post .flex', '.feed-post .items-start', '.feed-post .gap-3', '.feed-post .text-xs', '.feed-post .font-bold', '.feed-post .leading-relaxed'])
     assert.ok(cardCss.includes(u), 'standalone utility ' + u);
   assert.ok(!viewerJs.includes("[post.title, post.content].filter(Boolean).join('\\n').trim()"), 'no duplicated title+content caption');
-  // Two fullscreen modes: text-only single modal; text+media
-  // fullscreen modal / black media view, flex layout standalone.
+  // One post modal everywhere; black view only for media taps.
   assert.match(runtimeJs, /viewer\.open\(media/, 'media posts open fullscreen viewer');
-  assert.match(runtimeJs, /viewer\.openSingle\(post\)/, 'text posts open single modal');
+  assert.doesNotMatch(runtimeJs, /viewer\.openSingle\(post\)/, 'no text single-sheet variant');
   assert.match(viewerCss, /\.lightbox-modal \{[\s\S]*?background: #000;[\s\S]*?display: flex;[\s\S]*?flex-direction: column;/, 'black flex media modal');
   assert.match(viewerCss, /\.fu-single-post-overlay \{[\s\S]*?display: flex;/, 'text-only modal flex');
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   assert.doesNotMatch(profile, /post-runtime\.js/, 'Profile migration is 4d');
-  assert.match(sw, /APP_VERSION = '2\.5\.10'/);
-  assert.match(sw, /freeupper-pwa-v77-post-completeness-v1/);
-  assert.match(sw, /search\.js\?v=post-completeness-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.10</);
+  assert.match(sw, /APP_VERSION = '2\.5\.11'/);
+  assert.match(sw, /freeupper-pwa-v78-post-modal-parity-v1/);
+  assert.match(sw, /search\.js\?v=post-modal-parity-v1/);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.11</);
 });

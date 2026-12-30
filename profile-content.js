@@ -315,7 +315,6 @@
             Math.min(100000, Math.max(180, Number(e.data.height) || 180)) +
             "px";
       }
-      if (e.data?.type === "fu-notes-open") context?.openPost(e.data.id);
     }
     if (e.source === viewer?.frame.contentWindow && e.data?.type === 'fu-gallery-sound') {
       const active = e.data.active === true;
