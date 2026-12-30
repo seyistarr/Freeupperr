@@ -548,6 +548,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
             get postId() { return this._post ? this._post.id : this.dataset.postId; }
 
             connectedCallback() {
+                if (this.getAttribute('mode')) this.mode = this.getAttribute('mode');
                 registry.add(this);
                 this.addEventListener('click', this._onClick);
                 if (this._post && !this._rendered) this.renderCard();
@@ -588,7 +589,9 @@ window.FreeUpperPostCard={render:buildPostHTML};
                 this._rendered = true;
                 // Standalone inline video: Plyr + autoplay observer are
                 // owned by the Post System, identical on every surface.
-                if (window.FreeUpperPostMedia) window.FreeUpperPostMedia.initInline(this);
+                if (window.FreeUpperPostMedia) window.FreeUpperPostMedia.initInline(this, {
+                    scrollRoot: this._fuSurface ? this._fuSurface.scrollRoot : undefined,
+                });
             }
 
             // Patch counts/state in place; media elements are never
@@ -647,6 +650,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
                         postId: this.postId,
                         authorId: (this._post && this._post.user_id) || null,
                         card: this,
+                        surface: this._fuSurface || null,
                         source,
                         article: this.querySelector('article.feed-post'),
                     };

@@ -18,8 +18,9 @@ test(`${engine}: built Profile keeps its document/player through Gallery, bounda
  const h=await builtGalleryHarness();const {page}=h;
  try{
  await openProfile(h,true);
- await page.waitForFunction(()=>document.querySelector('iframe[title="Profile Notes"]')?.contentDocument?.querySelector('.feed-post'));
- assert.equal(await page.frameLocator('iframe[title="Profile Notes"]').locator('.feed-post').count(),1);
+ await page.waitForFunction(()=>document.querySelector('#panel-posts .profile-notes-root .feed-post'));
+ assert.equal(await page.locator('#panel-posts .profile-notes-root .feed-post').count(),1);
+ assert.equal(await page.locator('#panel-posts iframe').count(),0,'Notes direct, no iframe');
  await page.evaluate(()=>{window.originalDocument=document;window.originalHeader=document.getElementById('displayName');});
  await page.getByRole('tab',{name:'Gallery',exact:true}).click();await page.waitForSelector('[data-gallery-index]');
  assert.equal(await page.locator('[data-gallery-index]').count(),5);

@@ -8,30 +8,73 @@ every other page.
 ## Install (any page, root files)
 
 ```html
-<link rel="stylesheet" href="/post-card.css?v=post-modal-parity-v1">
-<link rel="stylesheet" href="/post-viewer.css?v=post-modal-parity-v1">
+<link rel="stylesheet" href="/post-card.css?v=post-independence-v1">
+<link rel="stylesheet" href="/post-viewer.css?v=post-independence-v1">
 <script src="/posts.js" data-fu-quotes defer></script>
 <script src="/protected-media-client.js" defer></script>
-<script src="/post-media.js?v=post-modal-parity-v1" defer></script>
-<script src="/post-card.js?v=post-modal-parity-v1" defer></script>
-<script src="/post-data.js?v=post-modal-parity-v1" defer></script>
-<script src="/post-engagement.js?v=post-modal-parity-v1" defer></script>
-<script src="/post-viewer.js?v=post-modal-parity-v1" defer></script>
-<script src="/post-runtime.js?v=post-modal-parity-v1" defer></script>
+<script src="/post-media.js?v=post-independence-v1" defer></script>
+<script src="/post-card.js?v=post-independence-v1" defer></script>
+<script src="/post-data.js?v=post-independence-v1" defer></script>
+<script src="/post-engagement.js?v=post-independence-v1" defer></script>
+<script src="/post-viewer.js?v=post-independence-v1" defer></script>
+<script src="/post-runtime.js?v=post-independence-v1" defer></script>
 ```
 
 ## Public API
 
 ```js
-FreeUpperPostSystem.init({ surface: 'notifications' }); // options optional
+FreeUpperPostSystem.init({ surface: 'search', scrollContainer: '#mainScroll' });
+const handle = FreeUpperPostSystem.mount(container, {
+  posts, mode: 'full', context: 'search', scrollRoot: '#mainScroll'
+});
+handle.update(nextPosts);   // replace mounted posts
+handle.destroy();           // release media/observers/listeners
+FreeUpperPostSystem.unmount(container);
 const card = FreeUpperPostSystem.createCard(postOrId, { mode: 'full' });
+const tile = FreeUpperPostSystem.createPreview(postOrId, { variant: 'video' });
 await FreeUpperPostSystem.open(postOrId, { mediaIndex, commentId, refresh: 'if-stale' });
 FreeUpperPostSystem.close();
 await FreeUpperPostSystem.update(postOrId);   // refresh + sync all instances
 FreeUpperPostSystem.on('fu:post-change', ({ post }) => {});
 FreeUpperPostSystem.registerPosts(posts);     // seed the shared store
+FreeUpperPostSystem.destroy();                // close viewer, pause media, unlock scroll
 ```
 
+- `mount(container, { posts, mode, context, scrollRoot })` is the one
+  documented entry point for a feed/grid. `mode: 'full'` renders the
+  canonical card; `mode: 'preview'` with `variant: 'video' | 'photo'
+  | 'rail'` renders the compact discovery presentation on the SAME
+  engine (canonical data, inline-video lifecycle, protected-media
+  hydration, count sync, tap to the shared viewer). Different
+  presentation, never a second implementation. The returned handle
+  owns cleanup: `destroy()`/`unmount()` releases video/Plyr,
+  observers and listeners; remounting the same container is safe.
+- `scrollContainer`/`scrollRoot` declares a surface's actual
+  scroller. Ownership is per-surface: each `mount()` creates its own
+  surface `{ context, scrollRoot }`, cards/previews carry it, and
+  `open()` receives the originating surface (from the card/preview
+  intent, or explicit `open(id, { context, scrollRoot })`).
+  Scroll-lock freezes/restores that surface's container exactly and
+  its inline-video IntersectionObserver uses it as root. Mounting or
+  opening one consumer never mutates another consumer's scroll
+  target — there is no shared global scroll configuration.
+  `init({ scrollContainer })` only declares the page's default
+  surface for opens without an originating mount. Pages that scroll
+  the document omit it.
+- `close()` is one authoritative operation: the viewer determines
+  its active surface (fullscreen post modal, black viewer, single,
+  comments sheet) and cleans up exactly once, emitting exactly one
+  `fu:viewer-overlay` close transition. Back closes in place on the
+  originating surface; a host back-navigation hook applies only to
+  the Home surface.
+- Preview/card disposal is retained: `createPreview` elements and
+  mount handles expose idempotent `destroy()`; consumers that
+  replace result DOM (Search) destroy tracked previews and unmount
+  card slots before replacement, so subscriptions, observers and
+  players never outlive the visible result.
+- Video visibility policy: inline video autoplays muted at ≥60%
+  visible and pauses once mostly offscreen (<40% visible), one
+  active at a time, per-surface observer root.
 - Supplied post objects render immediately; stale objects (no
   interaction state, or `_fuStale: true`) refresh through PostsAPI and
   every mounted instance syncs counts/state.
@@ -41,11 +84,33 @@ FreeUpperPostSystem.registerPosts(posts);     // seed the shared store
   hooks via `init({ engagements: { share, commentOpen, ... } })` —
   optional, never required.
 - Protected media never exposes raw URLs: placeholders hydrate only
-  through the authorized protected-media client.
-- `init` options: `surface`, `data`, `auth`, `navigation`, `notify`,
-  `engagements`, `getPosts`/`getAppPosts`/`getUiPage` (host feed
-  views), `relationship`. A host whose inline code runs before the
-  deferred runtime may queue `window.FreeUpperPostSystemConfig`.
+  through the authorized protected-media client, and hydrated videos
+  join the same inline lifecycle (`fu:protected-media-loaded`).
+- Failure isolation: a failed comments request renders an inline
+  error inside the modal, a failed video hides its spinner and
+  pauses — neither breaks the card, engagements or close/back.
+- `init` options: `surface`, `scrollContainer`, `data`, `auth`,
+  `navigation`, `notify`, `engagements`, `getPosts`/`getAppPosts`/
+  `getUiPage` (host feed views), `relationship`. A host whose inline
+  code runs before the deferred runtime may queue
+  `window.FreeUpperPostSystemConfig`.
+
+## External adapters (the complete dependency list)
+
+The Post System owns rendering, media, engagements, viewer,
+navigation/back, scroll-lock/restoration, data normalization and
+cleanup. Everything external arrives through these explicit
+adapters — no Home globals, Home CSS or Home DOM are required:
+
+| Adapter | Default | Purpose |
+|---|---|---|
+| `PostsAPI` (`posts.js`) | required for data/engagements | load/refresh posts, comments, like/bookmark/repost/share/follow |
+| `AuthUser` | guest fallback | current user for ownership/auth gates |
+| `Router` | optional | profile/hashtag navigation, share URLs |
+| Protected-media client | optional | authorized `/api/post-media` hydration, no raw URLs |
+| Plyr (CDN) | optional | full-card inline video controls; native fallback |
+| Inter/Poppins (font link) | page `<link>` | standalone typography tokens in `post-card.css` |
+| `init` hooks | optional | toast, relationship state, host feed views, policy overrides |
 
 ## Ownership
 
@@ -55,7 +120,8 @@ FreeUpperPostSystem.registerPosts(posts);     // seed the shared store
 | Fullscreen viewer + comments | `post-viewer.js` |
 | Data store, resolve/refresh/sync | `post-data.js` |
 | Engagement controller | `post-engagement.js` |
-| Utils, scroll-lock, toast, contexts, public API | `post-runtime.js` |
+| Utils, scroll-lock (container-aware), toast, contexts, public API, mount/preview | `post-runtime.js` |
+| Inline video engine + observer root + protected registration | `post-media.js` |
 
 Phase 4b (v2.5.5) integrates Notifications in place: post taps open
 the viewer/single mode over Notifications, comment focused, exact
@@ -65,11 +131,28 @@ reusable fu-post-card instances inline (Home parity, v2.5.8/v2.5.9);
 compact tiles remain for videos/photos. Media taps open the
 shared viewer in place over Search, duplicate
 lightbox/actions/comments deleted, legacy `/search?post=` opens in
-place and share emits Router URLs. 4d removes the Profile Notes
-iframe; 4e cleanup + grep gate.
+place and share emits Router URLs.
+
+Consumers are equal and direct — Home, Search, Notifications and
+Profile Notes each install the Post System and mount/open through
+the same documented API. Notes (v2.5.12) mounts directly in the
+Profile document:
+
+```js
+FreeUpperPostSystem.mount(notesContainer, {
+  posts, mode: 'full', context: 'notes',
+  scrollRoot: document.getElementById('mainScroll')
+});
+```
+
+There is no Notes iframe, no `index.html` boot for Notes, no
+`ProfileNotesRenderer` and no Home bridge; the viewer opens in the
+Profile/Notes context and back/close restores Profile's exact
+scroll and tabs. Removing `index.html` does not break Notes,
+Search or Notifications. 4e cleanup + grep gate remains.
 
 
-## Completeness checklist (v2.5.11)
+## Completeness checklist (v2.5.12)
 
 The standalone card carries the complete Home original; every
 consumer (Home, Search, Notifications, Profile Notes, future pages)
@@ -98,3 +181,14 @@ inherits all of it by installing the system — no per-page rebuilds:
 - [x] Protected media: no raw URLs, authorized hydration only
 - [x] Cleanup: disconnect/destroy releases video, Plyr, YouTube,
       observers and blob URLs; close restores exact scroll/focus
+
+- [x] Independence (v2.5.12): documented mount/open/unmount API,
+      compact previews on the shared engine (no Search duplicate
+      renderers), per-surface scroll ownership (mount/open carry
+      their own scrollRoot; no global mutation), one authoritative
+      close exactly once, retained Search preview disposal,
+      mostly-offscreen video pause, protected inline video
+      registration, Notes direct mount in Profile (no iframe/Home
+      bridge) with back/close restoring exact scroll/tabs, Search
+      focus never rebuilds Discovery, blank-page proof without
+      index.html

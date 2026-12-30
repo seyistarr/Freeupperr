@@ -239,7 +239,8 @@
     }
 
     // ─── POST CARDS (post system Phase 2) ────────────────────────────
-    // Home + Profile Notes create <fu-post-card> elements; the render
+    // Home creates <fu-post-card> elements (Profile Notes mounts the
+    // standalone Post System directly); the render
     // shim remains for compatibility and as a fallback if an older
     // cached post-card.js has not registered the element yet.
     const buildPostHTML = (...args) => window.FreeUpperPostCard.render(...args);
@@ -251,10 +252,6 @@
         const t = document.createElement('template');
         t.innerHTML = buildPostHTML(post, index).trim();
         return t.content.firstElementChild;
-    }
-    function replaceWithCards(container, posts, startIndex = 0) {
-        container.innerHTML = '';
-        posts.forEach((post, i) => container.appendChild(createPostCard(post, startIndex + i)));
     }
 
     // ─── FEED LOAD / PAGINATE ────────────────────────────────────────
@@ -537,12 +534,6 @@
         container.innerHTML = renderFeedContainer();
         loadInitialFeed();
     }
-
-    window.renderProfileNotes = function(container, posts) {
-        replaceWithCards(container, posts);
-        setupPostEventDelegation(container);
-        window.initPlayers(container);
-    };
 
     // ─── EXPOSE GLOBALLY ─────────────────────────────────────────────
     window.renderForYouTab = renderForYouTab;

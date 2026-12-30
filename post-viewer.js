@@ -19,8 +19,16 @@
     function formatRelativeTime(iso) { return ctx().formatRelativeTime ? ctx().formatRelativeTime(iso) : ''; }
     function getCurrentUser() { return ctx().getCurrentUser ? ctx().getCurrentUser() : { id: 'guest', isLoggedIn: false }; }
     function showToast(...args) { if (ctx().showToast) return ctx().showToast(...args); }
-    function lockBodyScroll() { if (ctx().lockBodyScroll) ctx().lockBodyScroll(); }
-    function unlockBodyScroll() { if (ctx().unlockBodyScroll) ctx().unlockBodyScroll(); }
+    function lockBodyScroll() { if (ctx().lockBodyScroll) ctx().lockBodyScroll(S._surface || null); }
+    function unlockBodyScroll() { if (ctx().unlockBodyScroll) ctx().unlockBodyScroll(S._surface || null); }
+    // Exactly-one overlay signalling: open/close transitions emit
+    // once, however many internal surfaces compose the viewer.
+    function emitOverlay(visible) {
+        visible = !!visible;
+        if (S._overlayVisible === visible) return;
+        S._overlayVisible = visible;
+        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible } }));
+    }
     function pauseAllVideos() { if (ctx().pauseAllVideos) ctx().pauseAllVideos(); }
     function toggleReaction(id) { if (ctx().toggleReaction) return ctx().toggleReaction(id); }
     function toggleBookmarkUI(article) { if (ctx().toggleBookmarkUI) return ctx().toggleBookmarkUI(article); }
@@ -104,6 +112,8 @@
         _lbPanelDismissed: false,
         _singlePostId: null,
         _singleScrollLocked: false,
+        _surface: null,
+        _overlayVisible: false,
     };
 
     const VIEWER_TEMPLATE = `
@@ -240,14 +250,15 @@
         });
     }
 
-    function openGalleryLightbox(mediaItems, startIndex, postId, resumeState) {
+    function openGalleryLightbox(mediaItems, startIndex, postId, resumeState, opts) {
         ensureViewer();
+        if (opts && opts.surface) S._surface = opts.surface;
         S._galleryState = { items: mediaItems || [], index: startIndex || 0, postId: postId || null, resumeState: resumeState || null };
         renderGalleryTrack();
         document.documentElement.style.background = '#000';
         document.body.style.background = '#000';
         document.getElementById('lightbox').classList.add('show');
-        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
+        emitOverlay(true);
         if (!S._lightboxScrollLocked) {
             lockBodyScroll();
             S._lightboxScrollLocked = true;
@@ -602,7 +613,7 @@
         modal.classList.remove('show');
         document.documentElement.style.background = '';
         document.body.style.background = '';
-        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
+        emitOverlay(false);
         modal.classList.remove('ui-hidden');
         modal.classList.remove('lb-split');
         unlockBodyScroll();
@@ -617,9 +628,10 @@
     // ─── SINGLE-POST MODE (text posts, Phase 4b) ────────────────────
     // Full post card in a body-level overlay owned by the Post System;
     // used when a post has no media (e.g. text notification taps).
-    function openSinglePost(post) {
+    function openSinglePost(post, opts) {
         if (!post || !post.id) return false;
         ensureViewer();
+        if (opts && opts.surface) S._surface = opts.surface;
         const overlay = document.getElementById('fuSinglePostOverlay');
         const body = document.getElementById('fuSinglePostBody');
         if (!overlay || !body) return false;
@@ -630,7 +642,7 @@
         S._singlePostId = post.id;
         S.currentPostId = post.id;
         overlay.classList.add('show');
-        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
+        emitOverlay(true);
         if (!S._singleScrollLocked) { lockBodyScroll(); S._singleScrollLocked = true; }
         pauseAllVideos();
         registerPostView(post.id);
@@ -737,8 +749,13 @@
         if (!fs._fuWired) {
             fs._fuWired = true;
             document.getElementById('explore-back-btn')?.addEventListener('click', () => {
-                if (ctx().onExploreBack) ctx().onExploreBack();
-                else closePostComments();
+                // Host back-navigation (Home quote/profile history)
+                // applies only to the Home surface. Search/Notes/
+                // Notifications back closes the viewer in place on
+                // their own surface — exactly one close.
+                const surfaceContext = S._surface && S._surface.context;
+                if (ctx().onExploreBack && (!surfaceContext || surfaceContext === 'home')) ctx().onExploreBack();
+                else closeViewer();
             });
             wireExploreComposer();
         }
@@ -778,6 +795,7 @@
     function openPostComments(post, opts) {
         if (!post || !post.id) return false;
         ensureViewer();
+        if (opts && opts.surface) S._surface = opts.surface;
         setupExploreModal();
         const fs = document.getElementById('explore-fullscreen');
         const fc = document.getElementById('explore-fullscreen-content');
@@ -798,7 +816,7 @@
         if (!S._singleScrollLocked && !(opts && opts.alreadyLocked)) { lockBodyScroll(); S._singleScrollLocked = true; }
         pauseAllVideos();
         registerPostView(post.id);
-        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
+        emitOverlay(true);
         const b = builders();
         requestAnimationFrame(() => {
             if (b.initInlineMedia) b.initInlineMedia(fc);
@@ -826,7 +844,7 @@
         const fc = document.getElementById('explore-fullscreen-content');
         if (fc) { pauseAllVideos(); fc.innerHTML = ''; }
         if (S._singleScrollLocked) { unlockBodyScroll(); S._singleScrollLocked = false; }
-        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
+        emitOverlay(false);
     }
 
     function closeSinglePost() {
@@ -838,7 +856,23 @@
         if (body) body.innerHTML = '';
         closeLightboxCommentsSheet();
         if (S._singleScrollLocked) { unlockBodyScroll(); S._singleScrollLocked = false; }
-        window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
+        emitOverlay(false);
+    }
+
+    // ONE authoritative close: determines the active viewer surface
+    // and performs its cleanup exactly once. Public close() (runtime
+    // and back button) goes through here — never a sequence of
+    // close methods with overlapping state transitions.
+    function closeViewer() {
+        const explore = document.getElementById('explore-fullscreen');
+        if (explore && explore.classList.contains('open')) { closePostComments(); return 'post-comments'; }
+        const lightbox = document.getElementById('lightbox');
+        if (lightbox && lightbox.classList.contains('show')) { closeLightbox(); return 'lightbox'; }
+        const single = document.getElementById('fuSinglePostOverlay');
+        if (S._singlePostId || (single && single.classList.contains('show'))) { closeSinglePost(); return 'single'; }
+        const sheet = document.getElementById('lightboxCommentsOverlay');
+        if (sheet && sheet.classList.contains('open')) { closeLightboxCommentsSheet(); emitOverlay(false); return 'comments'; }
+        return null;
     }
 
     // Open the comments sheet and bring one comment into focus:
@@ -1342,7 +1376,7 @@
             S._postCommentsFull = false;
             if (overlay) overlay.classList.remove('fu-post-comments-full');
             if (S._singleScrollLocked) { unlockBodyScroll(); S._singleScrollLocked = false; }
-            window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: false } }));
+            emitOverlay(false);
         }
         const lbEl = document.getElementById('lightbox');
         if (lbEl) lbEl.classList.remove('lb-split');
@@ -2341,7 +2375,7 @@
         open(mediaItems, startIndex, postId, resumeState) {
             openGalleryLightbox(mediaItems, startIndex, postId, resumeState);
         }
-        close() { closeLightbox(); }
+        close() { closeViewer(); }
         openSingle(post) { return openSinglePost(post); }
         focusComment(commentId, postId) { return focusComment(commentId, postId); }
         get state() { return S._galleryState; }
@@ -2359,7 +2393,9 @@
     const api = {
         ensure: ensureViewer,
         open: openGalleryLightbox,
-        close: closeLightbox,
+        close: closeViewer,
+        closeViewer,
+        closeLightbox,
         galleryGoTo, goToNextLightboxPost, toggleActiveLightboxPlayback,
         handleKeydown, registerPostView,
         openComments: openLightboxCommentsSheet,

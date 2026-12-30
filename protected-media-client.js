@@ -99,12 +99,27 @@
       const el = document.createElement(kind === 'video' ? 'video' : 'img');
       el.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
       if (kind === 'video') {
-        el.controls = true; el.playsInline = true; el.preload = 'metadata';
+        el.playsInline = true; el.preload = 'metadata';
+        // Inside a Post System card/preview the shared inline
+        // controller owns playback (muted autoplay, Plyr on full
+        // cards, tap-to-viewer on compact previews); elsewhere
+        // (profile grids, gallery) keep native controls and stay
+        // outside the inline lifecycle entirely.
+        if (node.closest('fu-post-card, [data-fu-preview], #explore-fullscreen')) {
+          el.setAttribute('data-fu-inline-video', '');
+          el.muted = true; el.loop = true;
+          if (node.closest('[data-fu-preview]')) el.dataset.fuCompact = '1';
+        } else el.controls = true;
         if (posterUrl) el.poster = posterUrl;
       } else { el.alt = 'Protected post image'; el.className = 'fade-in-image loaded'; }
       el.src = mediaUrl;
       node.replaceChildren(el);
       node.dataset.protectedState = 'loaded';
+      // Announce async hydration so the Post System inline-media
+      // lifecycle registers this video like any other.
+      document.dispatchEvent(new CustomEvent('fu:protected-media-loaded', {
+        detail: { node, kind }
+      }));
       loaded.add({ node, mediaUrl, posterUrl });
     } catch (_) {
       release(mediaUrl); release(posterUrl);

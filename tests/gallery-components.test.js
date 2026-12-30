@@ -6,7 +6,7 @@ test('Home and Notes share the full card, original author, quote and formatting 
  const post={id:'p',user_id:'creator',profile:{id:'creator',display_name:'Original Creator',verified_status:'verified',avatar_url:'avatar'},title:'Title',content:'Text',media:[{type:'image',url:'image'}],quotedPost:{id:'q'}};
  const markup=host.FreeUpperPostCard.render(post,0);for(const text of ['Original Creator','VERIFIED','<title>Title','<content>Text','<media>p','ORIGINAL QUOTE AUTHOR','LOVE COMMENT REPOST SHARE SAVE'])assert(markup.includes(text));
  assert(markup.startsWith('<article'));assert(!markup.includes('grid-card'));assert(markup.includes('data-author-id="creator"'));
- const feed=await readFile('foryou.js','utf8');assert(feed.includes('window.FreeUpperPostCard.render(...args)'));assert(feed.includes('window.renderProfileNotes'));assert(!feed.includes('return `<article'));
+ const feed=await readFile('foryou.js','utf8');assert(feed.includes('window.FreeUpperPostCard.render(...args)'));assert(!feed.includes('renderProfileNotes'),'Notes mounts the Post System directly, no Home renderer');assert(!feed.includes('return `<article'));
 });
 test('previews select one visible decoder and release it on lifecycle changes',async()=>{
  let observer,visibility;const videos=Array.from({length:3},()=>({dataset:{previewSrc:'clip.mp4'},isConnected:true,plays:0,pauses:0,loads:0,play(){this.plays++;return Promise.resolve()},pause(){this.pauses++},removeAttribute(name){delete this[name]},load(){this.loads++}}));

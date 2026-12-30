@@ -1,10 +1,14 @@
 // Extends existing Profile panels; identity, header, primary tabs and Market stay owned by Profile.
+// Notes is a DIRECT consumer of the independent Post System: Profile
+// supplies the container, posts and its scroll root; the Post System
+// owns card/media/engagements/viewer/back/scroll restoration. No
+// index.html iframe, no Home renderer, no bridge.
 (function () {
   "use strict";
   let generation = 0,
     preview = null,
-    notesFrame = null,
-    notesRoot = null,
+    notesHandle = null,
+    notesViewerOpen = false,
     context = null,
     viewer = null;
   const categories = new Map();
@@ -20,10 +24,16 @@
           "'": "&#39;",
         })[c],
     );
+  function disposeNotes() {
+    if (notesHandle) {
+      notesHandle.destroy();
+      notesHandle = null;
+    }
+  }
   function pause() {
     preview?.dispose();
     preview = null;
-    notesFrame?.contentWindow?.ProfileNotesRenderer?.pause();
+    disposeNotes();
   }
   function scope() {
     const u = window.AuthUser?.getCurrentUser();
@@ -123,36 +133,32 @@
     frame.focus();
   }
   async function notes(root, posts, version) {
+    disposeNotes();
     if (!posts.length) {
       root.innerHTML = '<div class="empty-state"><h3>No Notes yet</h3></div>';
       return;
     }
-    if (!notesFrame) {
-      notesFrame = document.createElement("iframe");
-      notesFrame.className = "profile-notes-frame";
-      notesFrame.title = "Profile Notes";
-      notesFrame.style.visibility = "hidden";
-      notesFrame.src =
-        "/index.html?from=profile-overlay&profileShell=1&profileNotes=1";
+    if (version !== generation) return;
+    if (!window.FreeUpperPostSystem) {
+      root.textContent = "Notes could not load. Please try again.";
+      return;
     }
-    notesRoot = root;
-    root.replaceChildren(notesFrame);
-    const started = Date.now();
-    const show = async () => {
-      if (Date.now() - started > 15000) {
-        root.textContent = "Notes could not load. Please try again.";
-        return;
-      }
-      if (version !== generation) return;
-      const bridge = notesFrame.contentWindow?.ProfileNotesRenderer;
-      if (bridge && notesFrame.contentWindow?.renderProfileNotes) {
-        await bridge.show(posts, scope());
-        notesFrame.style.visibility = "visible";
-        return;
-      }
-      if (notesFrame.isConnected) setTimeout(show, 80);
-    };
-    show();
+    // Direct mount: same documented API as Home/Search/
+    // Notifications. The viewer opens in this Profile document,
+    // in the Notes surface context, locking/restoring Profile's
+    // own #mainScroll — tabs and scroll are never handed to a
+    // parent frame.
+    window.FreeUpperPostSystem.init({
+      surface: "notes",
+      scrollContainer: document.getElementById("mainScroll"),
+    });
+    root.className = "profile-notes-root";
+    notesHandle = window.FreeUpperPostSystem.mount(root, {
+      posts,
+      mode: "full",
+      context: "notes",
+      scrollRoot: document.getElementById("mainScroll"),
+    });
   }
   async function render(next, offset = 0, accumulated = []) {
     context = next;
@@ -272,50 +278,6 @@
   }
   window.addEventListener("message", (e) => {
     if (e.origin !== location.origin) return;
-    if (e.source === notesFrame?.contentWindow) {
-      if (e.data?.type === "fu-notes-overlay") {
-        const visible = !!e.data.visible;
-        if (notesFrame.dataset.overlay === String(visible)) return;
-        notesFrame.dataset.overlay = String(visible);
-        const main = document.getElementById("mainScroll");
-        if (visible) {
-          notesFrame.dataset.scrollTop = String(main?.scrollTop || 0);
-          if (main) main.style.overflow = "hidden";
-          document.body.style.overflow = "hidden";
-        } else {
-          if (main) main.style.overflow = "";
-          document.body.style.overflow = "";
-        }
-        document.querySelectorAll("bottom-nav,side-nav").forEach((n) => {
-          n.inert = visible;
-          n.hidden = visible;
-        });
-        Object.assign(notesFrame.style, {
-          position: visible ? "fixed" : "",
-          inset: visible ? "0" : "",
-          width: visible ? "100%" : "",
-          zIndex: visible ? "21000" : "",
-          background: visible ? "#000" : "",
-          height: visible
-            ? "100dvh"
-            : (notesFrame.dataset.height || "180") + "px",
-        });
-        if (!visible && main)
-          main.scrollTop = Number(notesFrame.dataset.scrollTop || 0);
-        window.FreeUpperScreen?.ensureCoordinator?.().then((c) =>
-          c?.setOverlay(window, visible),
-        );
-      }
-      if (e.data?.type === "fu-notes-height") {
-        notesFrame.dataset.height = String(
-          Math.min(100000, Math.max(180, Number(e.data.height) || 180)),
-        );
-        if (notesFrame.dataset.overlay !== "true")
-          notesFrame.style.height =
-            Math.min(100000, Math.max(180, Number(e.data.height) || 180)) +
-            "px";
-      }
-    }
     if (e.source === viewer?.frame.contentWindow && e.data?.type === 'fu-gallery-sound') {
       const active = e.data.active === true;
       viewer.close.hidden = active;
@@ -339,8 +301,7 @@
     }
     if (
       e.data?.type === "fu-content-change" &&
-      (e.source === notesFrame?.contentWindow ||
-        e.source === viewer?.frame.contentWindow) &&
+      e.source === viewer?.frame.contentWindow &&
       e.data.detail?.viewer === scope()
     ) {
       window.dispatchEvent(
@@ -348,8 +309,24 @@
       );
     }
   });
+  // Profile owns its chrome: while the Notes viewer (direct Post
+  // System, this document) is open, page navigation is inert;
+  // the one overlay-close restores it. Scroll lock/restoration is
+  // the Post System surface's job (#mainScroll), not duplicated here.
+  window.addEventListener("fu:viewer-overlay", (e) => {
+    if (!notesHandle) return;
+    const visible = !!(e.detail && e.detail.visible);
+    notesViewerOpen = visible;
+    document.querySelectorAll("bottom-nav,side-nav").forEach((n) => {
+      n.inert = visible;
+      n.hidden = visible;
+    });
+    window.FreeUpperScreen?.ensureCoordinator?.().then((c) =>
+      c?.setOverlay(window, visible),
+    );
+  });
   window.addEventListener("fu-content-change", () => {
-    if (context && !viewer) render(context);
+    if (context && !viewer && !notesViewerOpen) render(context);
   });
   window.addEventListener("popstate", () => {
     const s = history.state?.fuGallery;
@@ -370,9 +347,7 @@
     context = null;
     pause();
     closeViewer();
-    notesFrame?.contentWindow?.FreeUpperScreen?.dispose();
-    notesFrame?.remove();
-    notesFrame = null;
+    window.FreeUpperPostSystem?.close();
     categories.clear();
   });
   window.FreeUpperScreen?.register({
@@ -385,9 +360,7 @@
       context = null;
       pause();
       closeViewer();
-      notesFrame?.contentWindow?.FreeUpperScreen?.dispose();
-      notesFrame?.remove();
-      notesFrame = null;
+      window.FreeUpperPostSystem?.close();
     },
   });
   window.ProfileContent = { render, pause, open, close: closeViewer };
