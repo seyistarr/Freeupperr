@@ -332,7 +332,13 @@
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('fu:protected-media-loaded', event => {
             const node = event.detail && event.detail.node;
-            if (node && node.isConnected) initInlineMedia(node);
+            // Only Post System surfaces join the inline lifecycle;
+            // gallery/profile-grid protected videos keep their own
+            // native controls and player.
+            if (node && node.isConnected &&
+                node.closest('fu-post-card, [data-fu-preview], #explore-fullscreen')) {
+                initInlineMedia(node);
+            }
         });
     }
     function pauseInlineMedia(root) {

@@ -100,12 +100,13 @@
       el.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
       if (kind === 'video') {
         el.playsInline = true; el.preload = 'metadata';
-        el.setAttribute('data-fu-inline-video', '');
         // Inside a Post System card/preview the shared inline
         // controller owns playback (muted autoplay, Plyr on full
         // cards, tap-to-viewer on compact previews); elsewhere
-        // (profile grids) keep native controls.
+        // (profile grids, gallery) keep native controls and stay
+        // outside the inline lifecycle entirely.
         if (node.closest('fu-post-card, [data-fu-preview], #explore-fullscreen')) {
+          el.setAttribute('data-fu-inline-video', '');
           el.muted = true; el.loop = true;
           if (node.closest('[data-fu-preview]')) el.dataset.fuCompact = '1';
         } else el.controls = true;
