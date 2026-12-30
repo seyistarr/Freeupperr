@@ -58,8 +58,8 @@
     <link rel="stylesheet" href="global.css?v=theme-v1" />
     <link rel="stylesheet" href="bottom-nav.css?v=clean-urls-v1" />
     <link rel="stylesheet" href="side-nav.css?v=sidebar-v1" />
-    <link rel="stylesheet" href="post-card.css?v=post-independence-v1" />
-    <link rel="stylesheet" href="post-viewer.css?v=post-independence-v1" />
+    <link rel="stylesheet" href="post-card.css?v=post-ownership-v1" />
+    <link rel="stylesheet" href="post-viewer.css?v=post-ownership-v1" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
@@ -1898,49 +1898,6 @@
     </div>
 
 
-    <!-- ===== SHARE MODAL ===== -->
-    <div id="share-modal">
-        <div class="share-sheet">
-            <h3 data-i18n="Share post">Share post</h3>
-            <p class="share-sub" data-i18n="Choose how you'd like to share this">Choose how you'd like to share this</p>
-            <div class="share-options">
-                <button class="share-option share-notinterested" data-share="notinterested" id="shareNotInterestedBtn">
-                    <span class="share-icon-circle"><svg viewBox="0 0 24 24"><path d="M17.32 4.68A9 9 0 105.32 16.68M4.68 5.32a9 9 0 0012 12"/><line x1="3" y1="3" x2="21" y2="21"/></svg></span>
-                    <span data-i18n="Not interested">Not interested</span>
-                </button>
-                <button class="share-option share-copy" data-share="copy">
-                    <span class="share-icon-circle"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
-                    <span data-i18n="Copy Link">Copy Link</span>
-                </button>
-                <button class="share-option share-native" data-share="native">
-                    <span class="share-icon-circle"><svg viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></span>
-                    <span data-i18n="Share via device">Share via device</span>
-                </button>
-            </div>
-            <button class="share-lock-btn" id="share-edit-btn" style="display:none;">
-                <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/></svg>
-                <span data-i18n="Edit post">Edit post</span>
-            </button>
-            <button class="share-delete-btn" id="share-delete-btn" style="display:none;">
-                <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                Delete post
-            </button>
-            <button class="share-lock-btn" id="share-lock-btn" style="display:none;">
-                <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                <span id="share-lock-lbl" data-i18n="Hide Post">Hide Post</span>
-            </button>
-            <button class="share-lock-btn" id="share-comments-btn" style="display:none;">
-                <svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-                <span id="share-comments-lbl" data-i18n="Turn Off Comments">Turn Off Comments</span>
-            </button>
-            <button class="share-report-btn" id="share-report-btn">
-                <svg viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
-                Report this post
-            </button>
-            <button class="share-close-btn" id="share-close-btn" data-i18n="Cancel">Cancel</button>
-        </div>
-    </div>
-
     <!-- Home / For You repost menu. Legacy Explore sheet is preserved. -->
     <div id="homeRepostOverlay" class="repost-modal-overlay" inert>
       <div class="repost-sheet" role="dialog" aria-modal="true" aria-label="Repost options">
@@ -2293,7 +2250,8 @@
                 engagements: {
                     toggleLike: id => toggleReaction(id),
                     toggleBookmark: (id, article) => toggleBookmarkUI(article),
-                    share: id => openShareModal(id),
+                    notInterested: id => hidePostFromFeed(id),
+                    onDelete: id => { allPosts = allPosts.filter(p => p.id !== id); appData.posts = appData.posts.filter(p => p.id !== id); window.FreeUpperFeed?.removePost(id); },
                     repost: (id, btn) => triggerRepostFromFeed(btn, id),
                     follow: (authorId, source) => window.toggleFollowPlusHandler(
                         { stopPropagation() {}, currentTarget: source }, authorId),
@@ -3071,270 +3029,9 @@
             };
 
 
-            // Quote navigation stays in this document: deep-link startup hides the body.
-            let quoteNavigationPending = false;
-            let quoteNavigationActive = !!(history.state?.fuQuoteView || history.state?.fuQuoteReturn);
-            let quoteNavigationVersion = 0;
-            let restoringQuoteNavigation = false;
-
-            function quoteNavigationSnapshot() {
-                return {
-                    postId: uiPage === 'single-post-explore' ? viewerState.currentPostId : null,
-                    page: uiPage === 'single-post-explore' ? (window._fullscreenReturnPage || 'home') : uiPage,
-                    scroll: window.scrollY,
-                    detailScroll: document.getElementById('explore-fullscreen')?.scrollTop || 0,
-                    fromProfile: !!window._openedFromProfile
-                };
-            }
-
-            async function loadQuoteNavigationPost(id) {
-                // Fetch the complete original through the existing authorized API, not the embed.
-                const post = await window.PostsAPI.loadPostById(id);
-                if (!post || post.is_hidden || post.is_deleted) throw new Error('This post is unavailable or private');
-                const remember = list => {
-                    const index = list.findIndex(p => p.id === id);
-                    if (index < 0) list.unshift(post); else list[index] = post;
-                };
-                remember(allPosts);
-                if (appData.posts !== allPosts) remember(appData.posts);
-                return post;
-            }
-
-            async function renderQuoteNavigationPost(id, page) {
-                // Opening a detail from another detail must not replace the feed's scroll lock.
-                const lockedScroll = _lockedScrollY;
-                const homeScroll = tabScrollPositions.home;
-                const nested = uiPage === 'single-post-explore';
-                window._openedFromProfile = false;
-                await openExplorePost(id, page);
-                if (nested) {
-                    _lockedScrollY = lockedScroll;
-                    document.body.style.top = `-${lockedScroll}px`;
-                    tabScrollPositions.home = homeScroll;
-                }
-            }
-
-            // Stop feed delegation before it opens the outer authored post.
-            document.addEventListener('click', async e => {
-                const card = e.target.closest?.('[data-fu-quote]');
-                if (!card) return;
-                // Keep standard new-tab gestures available on the real fallback link.
-                if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { e.stopPropagation(); return; }
-                e.preventDefault(); e.stopPropagation();
-                if (quoteNavigationPending) return;
-                const id = new URL(card.href, location.href).searchParams.get('post');
-                if (!id || (uiPage === 'single-post-explore' && viewerState.currentPostId === id)) return;
-                const source = quoteNavigationSnapshot();
-                const version = ++quoteNavigationVersion;
-                quoteNavigationPending = true;
-                card.setAttribute('aria-busy', 'true');
-                try {
-                    await loadQuoteNavigationPost(id);
-                    if (version !== quoteNavigationVersion) return;
-                    history.replaceState({ ...history.state, fuQuoteReturn: source }, '', location.href);
-                    history.pushState({ fuQuoteView: { postId: id, page: source.page } }, '', card.href);
-                    quoteNavigationActive = true;
-                    await renderQuoteNavigationPost(id, source.page);
-                } catch (error) {
-                    showToast(window.fuT('This post is unavailable or private'));
-                } finally {
-                    quoteNavigationPending = false;
-                    card.removeAttribute('aria-busy');
-                }
-            }, true);
-
-            window.addEventListener('popstate', async e => {
-                const version = ++quoteNavigationVersion;
-                if (!quoteNavigationActive) return;
-                const target = e.state?.fuQuoteReturn || e.state?.fuQuoteView;
-                if (!target) return;
-                restoringQuoteNavigation = true;
-                try {
-                    if (target.postId) {
-                        await loadQuoteNavigationPost(target.postId);
-                        if (version !== quoteNavigationVersion) return;
-                        await renderQuoteNavigationPost(target.postId, target.page);
-                        window._openedFromProfile = !!target.fromProfile;
-                        document.getElementById('explore-fullscreen').scrollTop = target.detailScroll || 0;
-                    } else {
-                        closeExploreFullscreen();
-                        window.scrollTo(0, target.scroll || 0);
-                    }
-                } catch (error) {
-                    showToast(window.fuT('This post is unavailable or private'));
-                } finally {
-                    if (version === quoteNavigationVersion) restoringQuoteNavigation = false;
-                }
-            });
-
-            // ─── REPORT ──────────────────────────────────────────────────────
-            function reportPostFromShare(postId) {
-                if (!postId) { showToast(window.fuT('No post selected')); return; }
-                closeShareModal();
-
-                const reasons = ['Spam', 'Harassment or bullying', 'Hate speech', 'Inappropriate content', 'False information', 'Something else'];
-                let selected = null;
-
-                const backdrop = document.createElement('div');
-                backdrop.className = 'report-modal-backdrop';
-                backdrop.innerHTML = `<div class="report-modal">
-                    <h3>Report post</h3>
-                    ${reasons.map(r => `<div class="report-reason-option" data-reason="${escapeHtml(r)}"><span>${escapeHtml(r)}</span><span class="dot"></span></div>`).join('')}
-                    <button class="report-modal-submit" disabled>Submit report</button>
-                </div>`;
-                document.body.appendChild(backdrop);
-                requestAnimationFrame(() => backdrop.classList.add('open'));
-
-                const close = () => { backdrop.classList.remove('open'); setTimeout(() => backdrop.remove(), 200); };
-                backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
-
-                const submitBtn = backdrop.querySelector('.report-modal-submit');
-                backdrop.querySelectorAll('.report-reason-option').forEach(opt => {
-                    opt.onclick = () => {
-                        backdrop.querySelectorAll('.report-reason-option').forEach(o => o.classList.remove('selected'));
-                        opt.classList.add('selected');
-                        selected = opt.dataset.reason;
-                        submitBtn.disabled = false;
-                    };
-                });
-
-                submitBtn.onclick = () => {
-                    if (!selected) return;
-                    close();
-                    try {
-                        if (window.PostsAPI && typeof window.PostsAPI.reportPost === 'function') {
-                            window.PostsAPI.reportPost(postId, selected)
-                                .then(() => showToast(window.fuT('Report submitted. Thank you for helping keep FreeUpper safe.'), 'g'))
-                                .catch(err => showToast(err.message || 'Failed to report post', 'r'));
-                        } else {
-                            const user = getCurrentUser();
-                            if (!user || !user.isLoggedIn) { showToast(window.fuT('Please sign in'), 'o'); return; }
-                            window.sb.from('reports').insert({
-                                reporter_id: user.id,
-                                target_type: 'post',
-                                target_id: postId,
-                                reason: selected,
-                                status: 'pending',
-                                created_at: new Date().toISOString()
-                            }).then(({ error }) => {
-                                if (error) showToast('Error: ' + error.message, 'r');
-                                else showToast(window.fuT('Report submitted'), 'g');
-                            });
-                        }
-                    } catch (err) {
-                        console.error('reportPost failed:', err);
-                        showToast(window.fuT('Could not report post'), 'r');
-                    }
-                };
-            }
-
-            // ─── EDIT POST ──────────────────────────────────────────────────
-            function editPostFromShare(postId) {
-                const post = allPosts.find(p => p.id === postId) || appData.posts.find(p => p.id === postId);
-                const cu = getCurrentUser();
-                if (!post || !cu?.isLoggedIn || post.user_id !== cu.id) {
-                    showToast(window.fuT('You can only edit your own post'), 'r'); return;
-                }
-                if (post.visibility !== 'public' || post.protectedMedia || post.is_hidden || post.is_deleted) {
-                    showToast(window.fuT('This post cannot be edited here'), 'r'); return;
-                }
-                closeShareModal();
-                const navWindow = window.FreeUpperScreen?.navigationWindow || window;
-                navWindow.location.href = '/create?edit=' + encodeURIComponent(postId);
-            }
-
-            // ─── DELETE ───────────────────────────────────────────────────────
-            function deletePostFromShare(postId) {
-                if (!postId) { showToast(window.fuT('No post selected')); return; }
-                if (!confirm(window.fuT('Move this post to Recently Deleted for 7 days? You can restore it or delete it permanently at /recently-deleted.html.'))) return;
-                if (!window.PostsAPI || typeof window.PostsAPI.deletePost !== 'function') {
-                    showToast(window.fuT('Delete is unavailable right now'), 'r');
-                    return;
-                }
-                window.PostsAPI.deletePost(postId)
-                    .then(() => {
-                        allPosts = allPosts.filter(p => p.id !== postId);
-                        appData.posts = appData.posts.filter(p => p.id !== postId);
-                        window.FreeUpperFeed?.removePost(postId);
-                        document.querySelectorAll(`article[data-post-id="${postId}"]`).forEach(el => el.remove());
-                        showToast(window.fuT('Post moved to Recently Deleted'));
-                        closeShareModal();
-                        if (uiPage === 'single-post-explore' && viewerState.currentPostId === postId) {
-                            closeExploreFullscreen();
-                        }
-                    })
-                    .catch(err => showToast(err.message || 'Failed to delete post', 'r'));
-            }
-
-            // ─── TOGGLE HIDE ──────────────────────────────────────────────────
-            function toggleLockPostFromShare(postId) {
-                if (!postId) { showToast(window.fuT('No post selected')); return; }
-                const post = allPosts.find(p => p.id === postId);
-                if (!post) return;
-                const newVal = !post.is_hidden;
-                window.sb.from('posts').update({ is_hidden: newVal }).eq('id', postId)
-                    .then(({ error }) => {
-                        if (error) { showToast(error.message, 'r'); return; }
-                        post.is_hidden = newVal;
-                        appData.posts = appData.posts.map(p => p.id === postId ? Object.assign(p, { is_hidden: newVal }) : p);
-                        showToast(newVal ? 'Post hidden — only you can see it' : 'Post is visible again', 'g');
-                        closeShareModal();
-                        if (uiPage === 'home' || uiPage === 'explore') renderUI();
-                    })
-                    .catch(err => showToast(err.message || 'Failed to update', 'r'));
-            }
-
-            // ─── TOGGLE COMMENTS ─────────────────────────────────────────────
-            async function toggleCommentsFromShare(postId) {
-                if (!postId) { showToast(window.fuT('No post selected')); return; }
-                const post = allPosts.find(p => p.id === postId);
-                if (!post) { showToast(window.fuT('Post not found'), 'o'); return; }
-                const newVal = !post.commentsHidden;
-                try {
-                    let commentsHidden = newVal;
-                    if (window.PostsAPI && typeof window.PostsAPI.toggleCommentsHidden === 'function') {
-                        const res = await window.PostsAPI.toggleCommentsHidden(postId, newVal);
-                        if (res && typeof res.commentsHidden === 'boolean') commentsHidden = res.commentsHidden;
-                    } else {
-                        const { error } = await window.sb.from('posts').update({ comments_hidden: newVal }).eq('id', postId);
-                        if (error) throw error;
-                    }
-                    post.commentsHidden = commentsHidden;
-                    appData.posts = appData.posts.map(p => p.id === postId ? Object.assign(p, { commentsHidden }) : p);
-
-                    // comment icons everywhere (feed, single post, lightbox footer)
-                    document.querySelectorAll(`[data-post-reactions="${postId}"] .comment-btn, article[data-post-id="${postId}"] .comment-btn`).forEach(el => {
-                        const cnt = el.querySelector('.comment-count');
-                        el.classList.toggle('comments-off', commentsHidden);
-                        el.innerHTML = (commentsHidden ? svgCommentOff() : svgComment()) + (cnt ? cnt.outerHTML : '');
-                    });
-
-                    // full-screen post: comment section + input bar
-                    if (uiPage === 'single-post-explore' && viewerState.currentPostId === postId) {
-                        applyCommentBarLockState(commentsHidden);
-                        const cl = document.getElementById('comments-list');
-                        if (cl) {
-                            cl.parentElement.querySelectorAll('.comments-off-illustration').forEach(n => n.remove());
-                            if (commentsHidden) {
-                                cl.innerHTML = '';
-                                cl.insertAdjacentHTML('afterend', buildCommentsOffIllustration());
-                            } else {
-                                cl.innerHTML = commentSkeletons(3);
-                                refreshCommentsList(postId, 'comments-list');
-                                loadSimilarPosts(postId);
-                            }
-                        }
-                    }
-
-                    // lightbox comment sheet
-                    if (commentsHidden && viewerState._lightboxCommentsPostId === postId) closeLightboxCommentsSheet();
-
-                    showToast(commentsHidden ? 'Comments turned off' : 'Comments turned on', 'g');
-                    closeShareModal();
-                } catch (err) {
-                    showToast(err.message || 'Failed to update', 'r');
-                }
-            }
+            // Quoted posts open through the independent Post System
+            // in place (post-engagement quoteOpen) on every surface,
+            // Home included — no Home quote navigation/history here.
 
             // ─── HIDE POST (Not Interested) ─────────────────────────────────
             function hidePostFromFeed(postId) {
@@ -3489,114 +3186,17 @@
             }
 
             // ─── SHARE MODAL ──────────────────────────────────────────────────
-            let sharePostId = null;
-
-            const preparedShareUrls = new Map();
-            function prepareShareUrl(post) {
-                if (!post?.id) return;
-                const id = post.id;
-                preparedShareUrls.set(id, window.Router?.getPostShareUrl(post, 'index.html') || 'https://freeupper.com/home?post=' + encodeURIComponent(id));
-                Promise.resolve(window.Router?.resolvePostShareUrl?.(post, '/home')).then(resolved => {
-                    if (resolved) preparedShareUrls.set(id, resolved);
-                }).catch(() => {});
-            }
-
+            // One canonical sheet owned by the Post System
+            // (post-engagement.js) on every surface, Home included.
+            // These aliases only delegate; no Home share implementation.
             function openShareModal(postId) {
-                window.FUSound?.interaction?.('share');
-                sharePostId = postId;
-                const modal = document.getElementById('share-modal');
-                const post = allPosts.find(p => p.id === postId);
-                if (post) prepareShareUrl(post);
-                const cu = getCurrentUser();
-                const isOwner = post && cu && cu.isLoggedIn && post.user_id === cu.id;
-                const editBtn = document.getElementById('share-edit-btn');
-                const deleteBtn = document.getElementById('share-delete-btn');
-                const reportBtn = document.getElementById('share-report-btn');
-                const lockBtn = document.getElementById('share-lock-btn');
-                const lockLbl = document.getElementById('share-lock-lbl');
-                const commentsBtn = document.getElementById('share-comments-btn');
-                const commentsLbl = document.getElementById('share-comments-lbl');
-
-                if (editBtn) editBtn.style.display = isOwner && post.visibility === 'public' && !post.protectedMedia && !post.is_hidden && !post.is_deleted ? 'flex' : 'none';
-                if (deleteBtn) deleteBtn.style.display = isOwner ? 'flex' : 'none';
-                if (reportBtn) reportBtn.style.display = isOwner ? 'none' : 'flex';
-                if (lockBtn) {
-                    lockBtn.style.display = isOwner ? 'flex' : 'none';
-                    if (lockLbl) lockLbl.textContent = (post && post.is_hidden) ? 'Unhide Post' : 'Hide Post';
-                }
-                if (commentsBtn) {
-                    commentsBtn.style.display = isOwner ? 'flex' : 'none';
-                    if (commentsLbl) commentsLbl.textContent = (post && post.commentsHidden) ? 'Turn On Comments' : 'Turn Off Comments';
-                }
-                modal.classList.add('open');
-                document.body.style.overflow = 'hidden';
+                const post = allPosts.find(p => p.id === postId) ||
+                    appData.posts.find(p => p.id === postId);
+                if (post) window.FreeUpperPostData?.register(post, 'silent');
+                return window.FreeUpperPostEngagement?.share(postId);
             }
-
             function closeShareModal() {
-                document.getElementById('share-modal').classList.remove('open');
-                document.body.style.overflow = '';
-                sharePostId = null;
-            }
-
-            function handleShareAction(action) {
-                if (!sharePostId) return;
-                const post = allPosts.find(p => p.id === sharePostId);
-                if (!post) { showToast(window.fuT('Post not found')); return; }
-                const url = preparedShareUrls.get(post.id) || window.Router?.getPostShareUrl(post, 'index.html') || `https://freeupper.com/home?post=${encodeURIComponent(sharePostId)}`;
-                const title = post.title || 'FreeUpper post';
-
-                if (action === 'notinterested') {
-                    hidePostFromFeed(sharePostId);
-                    closeShareModal();
-                    showToast(window.fuT('Post removed from your feed'));
-                    return;
-                }
-
-                function recordShareForPost() {
-                    const user = getCurrentUser();
-                    if (!user || !user.isLoggedIn) return;
-                    if (window.PostsAPI && window.PostsAPI.recordShare) {
-                        window.PostsAPI.recordShare(sharePostId).then(({ count }) => {
-                            post.shareCount = count;
-                            window.IndexInteractions?.notify(sharePostId, 'share');
-                            document.querySelectorAll(`[data-share-post="${sharePostId}"] .share-count`)
-                                .forEach(el => el.textContent = formatCount(count));
-                            document.querySelectorAll(`#single-share-btn .share-count`)
-                                .forEach(el => el.textContent = formatCount(count));
-                        }).catch(err => console.warn('recordShare failed:', err));
-                    }
-                }
-
-                if (action === 'copy') {
-                    recordShareForPost();
-                    const shareUrl = preparedShareUrls.get(post.id) || url;
-                    if (!/^https:\/\/[^/]+\/[pv]\/[A-Za-z0-9_-]{6,16}$/.test(shareUrl)) {
-                        prepareShareUrl(post);
-                        showToast(window.fuT('Preparing short link. Please try again in a moment.'));
-                        return;
-                    }
-                    // Copy in the original tap handler: iOS requires transient user activation.
-                    // A short URL is prepared when the share sheet opens.
-                    copyTextToClipboard(shareUrl).then(() => {
-                        closeShareModal();
-                        showToast(window.fuT('Link copied to clipboard 📋'));
-                    }).catch(() => {
-                        closeShareModal();
-                        showToast(window.fuT('Could not copy link. Please try again.'));
-                    });
-                    return;
-                }
-
-                if (action === 'native') {
-                    recordShareForPost();
-                    if (navigator.share) {
-                        navigator.share({ title, text: title, url }).catch(() => {});
-                    } else {
-                        copyTextToClipboard(url).then(() => showToast(window.fuT('Link copied to clipboard 📋')));
-                    }
-                    closeShareModal();
-                    return;
-                }
+                return window.FreeUpperPostEngagement?.closeShareSheet();
             }
 
 
@@ -3720,10 +3320,6 @@
 
             // ─── closeExploreFullscreen ────────────────────────────────────────
             function closeExploreFullscreen() {
-                if (quoteNavigationActive && history.state?.fuQuoteView && !restoringQuoteNavigation) {
-                    history.back();
-                    return;
-                }
                 if (profileDetailEmbedded) { profileDetailMessage('fu-profile-detail-back'); return; }
                 if (window.IndexRender && typeof window.IndexRender.resume === 'function') {
                     window.IndexRender.resume();
@@ -4299,41 +3895,6 @@
                 document.getElementById('inapp-webview-overlay').addEventListener('click', function(e) { if (
                         e.target === this) closeInAppWebView(); });
 
-                document.getElementById('share-close-btn').addEventListener('click', closeShareModal);
-                document.getElementById('share-modal').addEventListener('click', function(e) {
-                    if (e.target === this) closeShareModal();
-                });
-                document.querySelectorAll('.share-option').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        const action = btn.dataset.share;
-                        if (action) handleShareAction(action);
-                    });
-                });
-
-                document.getElementById('share-report-btn').addEventListener('click', () => {
-                    if (sharePostId) {
-                        reportPostFromShare(sharePostId);
-                    } else {
-                        showToast(window.fuT('No post selected to report'));
-                    }
-                });
-
-                document.getElementById('share-edit-btn').addEventListener('click', () => {
-                    editPostFromShare(sharePostId);
-                });
-
-                document.getElementById('share-delete-btn').addEventListener('click', () => {
-                    deletePostFromShare(sharePostId);
-                });
-
-                document.getElementById('share-lock-btn').addEventListener('click', () => {
-                    toggleLockPostFromShare(sharePostId);
-                });
-
-                document.getElementById('share-comments-btn').addEventListener('click', () => {
-                    toggleCommentsFromShare(sharePostId);
-                });
-
                 document.getElementById('repostQuoteOverlay').addEventListener('click', (e) => {
                     if (e.target === e.currentTarget) closeRepostQuoteModal();
                 });
@@ -4504,7 +4065,6 @@
                         pauseAllVideos();
                         const container=document.getElementById('explore-fullscreen-content');
                         container.replaceWith(container.cloneNode(false));
-                        quoteNavigationActive=false;++quoteNavigationVersion;
                         openExplorePost(post.id,'home').catch(error=>{
                             console.warn('Cached Profile detail could not render:',error);
                             if(viewerState.currentPostId!==post.id)return;
@@ -4595,16 +4155,12 @@
             window.refreshHome = refreshHome;
             window.refreshCurrentTab = refreshCurrentTab;
             window.closeRepostersSheet = closeRepostersSheet;
-            window.toggleLockPostFromShare = toggleLockPostFromShare;
-            window.toggleCommentsFromShare = toggleCommentsFromShare;
             window.openCommentActionsMenu = openCommentActionsMenu;
             window.startEditComment = startEditComment;
             window.confirmDeleteComment = confirmDeleteComment;
             window.togglePinCommentUI = togglePinCommentUI;
             window.reportCommentUI = reportCommentUI;
             window.loadSimilarPosts = loadSimilarPosts;
-            window.reportPostFromShare = reportPostFromShare;
-            window.deletePostFromShare = deletePostFromShare;
             window.openGalleryLightbox = openGalleryLightbox;
             window.closeLightbox = closeLightbox;
 
@@ -4630,13 +4186,13 @@
     <!-- Page modules (depend on functions defined in the main module) -->
     <script src="market.js?v=interaction-sounds-v4" defer></script>
     <script src="explore.js" defer></script>
-    <script src="post-media.js?v=post-independence-v1" defer></script>
-    <script src="post-card.js?v=post-independence-v1" defer></script>
-    <script src="post-data.js?v=post-independence-v1" defer></script>
-    <script src="post-engagement.js?v=post-independence-v1" defer></script>
-    <script src="post-viewer.js?v=post-independence-v1" defer></script>
-    <script src="post-runtime.js?v=post-independence-v1" defer></script>
-    <script src="foryou.js?v=post-independence-v1" defer></script>
+    <script src="post-media.js?v=post-ownership-v1" defer></script>
+    <script src="post-card.js?v=post-ownership-v1" defer></script>
+    <script src="post-data.js?v=post-ownership-v1" defer></script>
+    <script src="post-engagement.js?v=post-ownership-v1" defer></script>
+    <script src="post-viewer.js?v=post-ownership-v1" defer></script>
+    <script src="post-runtime.js?v=post-ownership-v1" defer></script>
+    <script src="foryou.js?v=post-ownership-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->
     <div class="tags-modal" id="tagsModal">

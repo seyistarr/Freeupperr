@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 
-// Standalone Post System independence (v2.5.12): ownership, not
+// Standalone Post System independence (v2.5.13): ownership, not
 // symptom fixes. One documented mount/open API on a blank page with
 // no index.html/Home globals; canonical full cards + compact
 // previews on the same engine; inline/protected/offscreen video;
@@ -309,8 +309,8 @@ test('ownership gates: direct Notes, per-surface scroll, single close, disposal'
   assert.doesNotMatch(profileContent, /notesFrame|ProfileNotesRenderer|profileNotes=1|fu-notes-/);
   assert.doesNotMatch(index, /ProfileNotesRenderer|profileNotes|fu-notes-/);
   assert.match(profileContent, /FreeUpperPostSystem\.mount\(root, \{[\s\S]{0,160}context: "notes"/);
-  assert.match(profileHtml, /post-runtime\.js\?v=post-independence-v1/);
-  assert.match(profileHtml, /post-card\.css\?v=post-independence-v1/);
+  assert.match(profileHtml, /post-runtime\.js\?v=post-ownership-v1/);
+  assert.match(profileHtml, /post-card\.css\?v=post-ownership-v1/);
   // Per-surface scroll ownership: mount never writes shared config.
   assert.doesNotMatch(runtime, /config\.scrollContainer = options/);
   assert.doesNotMatch(runtime, /setScrollRoot\(config/);
@@ -334,6 +334,6 @@ test('ownership gates: direct Notes, per-surface scroll, single close, disposal'
   assert.match(docs, /External adapters/);
   // Release pins.
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.12'/);
-  assert.match(sw, /freeupper-pwa-v79-post-independence-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.13'/);
+  assert.match(sw, /freeupper-pwa-v80-post-ownership-v1/);
 });

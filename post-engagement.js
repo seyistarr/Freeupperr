@@ -73,17 +73,22 @@
         });
     }
 
-    // ─── STANDALONE SHARE SHEET (Home modal parity) ─────────────────
-    // Share icon opens the FreeUpper modal sheet on every consumer;
-    // the native iOS/Android sheet appears only via "Share via
-    // device". Home keeps its host modal through hooks.share.
+    // ─── CANONICAL SHARE SHEET (one implementation, every consumer) ──
+    // Share icon opens this FreeUpper modal sheet on Home, Search,
+    // Notes, Notifications and future pages alike; the native
+    // iOS/Android sheet appears only via "Share via device". No page
+    // supplies its own share modal — a host-provided #share-modal
+    // shell is replaced with the canonical markup and wiring.
     let _sharePostId = null;
     let _shareUrl = '';
     function ensureShareSheet() {
         let modal = document.getElementById('share-modal');
-        if (modal) return modal;
-        modal = document.createElement('div');
-        modal.id = 'share-modal';
+        if (modal && modal._fuCanonicalShare) return modal;
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'share-modal';
+        }
+        modal._fuCanonicalShare = true;
         modal.innerHTML = `<div class="share-sheet">
             <h3>Share post</h3>
             <p class="share-sub">Choose how you'd like to share this</p>
@@ -124,7 +129,10 @@
             <button class="share-close-btn" id="share-close-btn">Cancel</button>
         </div>`;
         document.body.appendChild(modal);
-        modal.addEventListener('click', e => { if (e.target === modal) closeShareSheet(); });
+        if (!modal._fuShareWired) {
+            modal._fuShareWired = true;
+            modal.addEventListener('click', e => { if (e.target === modal) closeShareSheet(); });
+        }
         modal.querySelector('#share-close-btn').addEventListener('click', closeShareSheet);
         modal.querySelectorAll('.share-option').forEach(btn =>
             btn.addEventListener('click', () => handleShareAction(btn.dataset.share)));
@@ -171,12 +179,22 @@
                 localStorage.setItem('freeupper_hidden_posts', JSON.stringify(hidden));
             } catch (_) {}
             if (window.FreeUpperImpressions?.hide) window.FreeUpperImpressions.hide(postId);
+            if (hooks.notInterested) hooks.notInterested(postId);
             removeCard(postId);
             closeShareSheet();
             notify('Post removed from your feed');
             return;
         }
         if (action === 'copy') {
+            if (window.Router && !/^https:\/\/[^/]+\/[pv]\/[A-Za-z0-9_-]{6,16}$/.test(_shareUrl || '')) {
+                const post = data().get(postId) || { id: postId };
+                if (window.Router.resolvePostShareUrl) {
+                    Promise.resolve(window.Router.resolvePostShareUrl(post))
+                        .then(url => { if (url && _sharePostId === postId) _shareUrl = url; }).catch(() => {});
+                }
+                notify('Preparing short link. Please try again in a moment.');
+                return;
+            }
             recordShare(postId);
             const done = () => { closeShareSheet(); notify('Link copied to clipboard 📋'); };
             if (navigator.clipboard) navigator.clipboard.writeText(_shareUrl).then(done).catch(done);
@@ -224,6 +242,7 @@
         if (!postId || !api() || !api().deletePost) { notify('Delete is unavailable right now', 'r'); return; }
         if (!confirm('Move this post to Recently Deleted for 7 days? You can restore it or delete it permanently at /recently-deleted.html.')) return;
         api().deletePost(postId).then(() => {
+            if (hooks.onDelete) hooks.onDelete(postId);
             removeCard(postId); closeShareSheet(); notify('Post moved to Recently Deleted');
         }).catch(err => notify(err.message || 'Failed to delete post', 'r'));
     }
@@ -256,9 +275,9 @@
         const post = data().get(postId) || { id: postId };
         _shareUrl = (window.Router && window.Router.getPostShareUrl)
             ? window.Router.getPostShareUrl(post)
-            : location.origin + '/home?post=' + encodeURIComponent(postId);
+            : location.origin + '/?post=' + encodeURIComponent(postId);
         if (window.Router && window.Router.resolvePostShareUrl) {
-            Promise.resolve(window.Router.resolvePostShareUrl(post, '/home'))
+            Promise.resolve(window.Router.resolvePostShareUrl(post))
                 .then(url => { if (url && _sharePostId === postId) _shareUrl = url; }).catch(() => {});
         }
         const cu = window.AuthUser && window.AuthUser.getCurrentUser ? window.AuthUser.getCurrentUser() : null;
@@ -279,7 +298,9 @@
         window.dispatchEvent(new CustomEvent('fu:viewer-overlay', { detail: { visible: true } }));
     }
     function share(postId) {
-        if (hooks.share) return hooks.share(postId);
+        // One canonical sheet everywhere; host share hooks are not
+        // consulted for presentation (ownership leak closed).
+        if (window.FUSound && window.FUSound.interaction) window.FUSound.interaction('share');
         openShareSheet(postId);
     }
 
@@ -398,6 +419,36 @@
         };
     }
 
+    // Quoted posts open through the Post System in place on the
+    // originating surface — never by navigating to Home. The quoted
+    // object is registered canonically, then resolved fresh; a
+    // failed load leaves the origin untouched and the next tap
+    // retries (runtime invalidates the failed entry).
+    let _quotePending = false;
+    async function quoteOpen(detail) {
+        const d = detail || {};
+        const quotedId = d.quotedPostId || (d.quotedPost && d.quotedPost.id);
+        if (!quotedId || _quotePending) return null;
+        if (d.quotedPost && d.quotedPost.id) data().register(d.quotedPost, 'silent');
+        _quotePending = true;
+        const source = d.source || null;
+        if (source) source.setAttribute('aria-busy', 'true');
+        try {
+            const nested = !!(source && source.closest && source.closest('#explore-fullscreen'));
+            const result = await window.FreeUpperPostSystem.open(quotedId, {
+                comments: true, surface: d.surface, returnFocus: source,
+                refresh: 'always', nested,
+            });
+            if (!result) notify('This post is unavailable or private — tap again to retry', 'o');
+            return result;
+        } catch (err) {
+            notify('This post is unavailable or private — tap again to retry', 'o');
+            return null;
+        } finally {
+            _quotePending = false;
+            if (source) source.removeAttribute('aria-busy');
+        }
+    }
     function commentOpen(postId, source, surface) {
         if (hooks.commentOpen) return hooks.commentOpen(postId, source);
         return window.FreeUpperPostSystem.open(postId, { comments: true, surface, returnFocus: source });
@@ -423,6 +474,7 @@
     }
 
     const HANDLERS = {
+        'fu:quote-open': d => quoteOpen(d),
         'fu:like': d => toggleLike(d.postId),
         'fu:bookmark': d => toggleBookmark(d.postId, d.article),
         'fu:share': d => share(d.postId),
@@ -452,6 +504,7 @@
 
     window.FreeUpperPostEngagement = {
         attach, toggleLike, toggleBookmark, share, repost, follow,
+        quoteOpen, openShareSheet, closeShareSheet,
         commentOpen, mediaOpen, authorOpen, hashtagOpen, linkOpen,
         _setHooks(h) { hooks = h || {}; },
     };

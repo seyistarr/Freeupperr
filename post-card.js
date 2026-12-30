@@ -420,11 +420,11 @@ window.FreeUpperPostCard={render:buildPostHTML};
                 const badgeHtml = window.getVerifiedBadgeHTML ? window.getVerifiedBadgeHTML(verifiedStatus) : '';
                 const displayName = p.display_name || p.username || 'Anonymous';
                 const handle = p.username ? '@' + truncateName(p.username, 5) : '';
-                return `<a class="fu-quote-card" href="/home?post=${encodeURIComponent(q.id)}" data-fu-quote>
+                return `<button type="button" class="fu-quote-card" data-fu-quote data-fu-quote-id="${escapeHtml(q.id)}" aria-label="Open quoted post">
                     <div class="fu-quote-head">${avatar ? `<img src="${avatar}" alt="">` : ''}<strong title="${escapeHtml(displayName)}">${escapeHtml(truncateName(displayName, 15))}</strong>${badgeHtml}${handle ? `<span class="fu-quote-meta" title="@${escapeHtml(p.username)}">${escapeHtml(handle)}</span>` : ''}</div>
                     <div class="fu-quote-text">${escapeHtml([q.title, q.content].filter(Boolean).join('\n'))}</div>
                     ${thumb ? `<img class="fu-quote-media" src="${thumb}" alt="Quoted post media" loading="lazy">` : ''}
-                </a>`;
+                </button>`;
             }
 
             // ─── ACTIONS ROW ──────────────────────────────────────────────────
@@ -504,6 +504,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
     }
 
     const INTENT_RULES = [
+        ['[data-fu-quote]', 'fu:quote-open'],
         ['.reaction-btn', 'fu:like'],
         ['.bookmark-badge', 'fu:bookmark'],
         ['.share-btn', 'fu:share'],
@@ -667,6 +668,11 @@ window.FreeUpperPostCard={render:buildPostHTML};
                         try { detail.url = decodeURIComponent(source.dataset.extlink || ''); } catch (_) { detail.url = ''; }
                     }
                     if (type === 'fu:share') detail.postId = source.dataset.sharePost || detail.postId;
+                    if (type === 'fu:quote-open') {
+                        detail.quotedPostId = source.dataset.fuQuoteId || null;
+                        detail.quotedPost = (this._post && this._post.quotedPost) || null;
+                        event.preventDefault();
+                    }
                     if (type === 'fu:repost') detail.postId = source.dataset.repostBtn || detail.postId;
                     event._fuHandled = true;
                     this.dispatchEvent(new CustomEvent(type, { bubbles: true, detail }));
