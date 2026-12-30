@@ -164,6 +164,7 @@ test('blank page with only the entry: video controls, parity, cleanup', async ()
     assert.deepEqual(errors, [], 'no page errors');
   } finally {
     await browser.close();
-    server.close();
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
   }
 });
