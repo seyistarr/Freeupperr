@@ -322,8 +322,9 @@ and the installed SQL are untouched by every step. Retention tail:
 keep `REC_SHADOW_PRUNE_ENABLED=true` and the trigger secret on both
 stores until the last aggregate ages out (30 days), because prune
 needs neither the HMAC key nor the sample switch; only then set the
-prune switch `false`, delete the trigger secret, and remove the
-monthly cron.
+prune switch `false`, delete the trigger secret, remove the
+monthly cron, and only then undeploy the Edge Function (prune
+calls it, so it must stay deployed through the retention tail).
 
 ## This code PR scope (merge is a separate approval)
 

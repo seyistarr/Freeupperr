@@ -8,7 +8,7 @@ const PROJECT_REF = "jmjtqidirpmnegzvmiaq";
 const HEX64 = /^[a-f0-9]{64}$/;
 const ACTIONS = new Set(["probe", "sample", "prune"]);
 const SAMPLE_STATUSES = new Set(["ok", "disabled", "error", "secret_unconfigured",
-  "profile_disabled", "not_allowlisted", "sampled_out", "unknown"]);
+  "profile_disabled", "skipped_not_allowlist", "unknown"]);
 const HEADERS = { "Content-Type": "application/json",
   "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
   "X-Robots-Tag": "noindex, nofollow", "Vary": "Authorization" };
@@ -86,6 +86,11 @@ export function createRecHomeMmrShadowHandler({ createClient, env, now = () => n
       return done(403, { status: "forbidden" });
     if (url !== PROJECT_URL || !service || !anon || service === anon)
       return done(503, { status: "secret_unconfigured" });
+    // Separation invariant: the trigger secret lives in Cloudflare,
+    // so it must never equal a cursor signing key. Probe records the
+    // failure; other actions fail closed before any RPC.
+    const triggerDistinct = !constantTimeEqual(trigger, current) &&
+      !(previous && constantTimeEqual(trigger, previous));
     const db = createClient(url, service,
       { auth: { persistSession: false, autoRefreshToken: false } });
 
@@ -102,6 +107,7 @@ export function createRecHomeMmrShadowHandler({ createClient, env, now = () => n
         previous_key_format_ok: previous.length === 0 || HEX64.test(previous),
         previous_hmac_agreement: null,
         trigger_secret_present: true,
+        trigger_secret_distinct: triggerDistinct,
         service_role_present: true,
         rfc4231_ok: false, hmac_agreement: false, tamper_rejected: false,
         checked_at: now().toISOString()
@@ -130,7 +136,7 @@ export function createRecHomeMmrShadowHandler({ createClient, env, now = () => n
             constantTimeEqual(local, remote.data || "");
         }
       } catch { code = code || "XX000"; }
-      const pass = status.current_key_format_ok && status.previous_key_format_ok &&
+      const pass = status.trigger_secret_distinct && status.current_key_format_ok && status.previous_key_format_ok &&
         status.rfc4231_ok && status.hmac_agreement && status.tamper_rejected &&
         status.previous_hmac_agreement !== false && !code;
       status.status = pass ? "pass" : "fail";
@@ -143,6 +149,7 @@ export function createRecHomeMmrShadowHandler({ createClient, env, now = () => n
       return done(pass ? 200 : 503, status);
     }
 
+    if (!triggerDistinct) return done(503, { status: "secret_unconfigured" });
     if (action === "prune") {
       // Retention owner; deliberately independent of the HMAC key and
       // sample switch so rollback can keep pruning until aggregates

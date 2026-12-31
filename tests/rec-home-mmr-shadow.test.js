@@ -169,3 +169,26 @@ test('scheduled exact-cron branching and failure isolation', async () => {
   assert.deepEqual(await runScheduled({ cron: '0 0 * * *' }, {}, deps), []);
   assert.deepEqual(seen, []);
 });
+
+test('trigger secret equal to HMAC key fails closed everywhere', async () => {
+  const sample = harness({ REC_CURSOR_HMAC_KEY: TRIGGER });
+  const res = await sample.handler(req('sample'));
+  assert.equal(res.status, 503);
+  assert.equal(sample.calls.length, 0);
+  const probe = harness({ REC_CURSOR_HMAC_KEY_PREVIOUS: TRIGGER });
+  const pres = await probe.handler(req('probe'));
+  assert.equal(pres.status, 503);
+  const body = await pres.json();
+  assert.equal(body.status, 'fail');
+  assert.equal(body.trigger_secret_distinct, false);
+  assert.equal(probe.upserts[0].row.value.trigger_secret_distinct, false);
+});
+
+test('sampler whitelist accepts real SQL status set', async () => {
+  const { handler } = harness({}, () => ({ data: { status: 'ok', ran: 1,
+    sampled_out: 0, sample_rate: 1,
+    statuses: { skipped_not_allowlist: 1 } }, error: null }));
+  const res = await handler(req('sample'));
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).statuses, { skipped_not_allowlist: 1 });
+});
