@@ -183,8 +183,13 @@ is harmless (verification accepts either) and must not fail closed.
    validated only by `probe` (and, later, serving): a stale or
    malformed previous key must not block shadow sampling, which
    never uses it.
-3. `action=probe`: status-only verification (next section). Never
-   calls the sampler, never writes.
+3. `action=probe`: status-only verification (next section). It never
+   calls the sampler and never writes sampling or aggregate data.
+   Its only permitted write is the strictly whitelisted
+   boolean/status fields plus `checked_at` to the designated
+   probe-status record (`rec_config` key
+   `home_mmr_shadow_probe_status`). No secret, digest, key
+   material, or raw error is persisted.
 4. `action=sample`: call `rec_home_mmr_shadow_sample` via the
    service-role client with `p_hmac_key` = current key, and return
    a whitelisted aggregate status matching the sampler's real
@@ -229,10 +234,14 @@ the evidence window.
 Invocation path (nobody shares the trigger secret): Mia sets the
 plain Worker variable `REC_SHADOW_PROBE_ENABLED=true`; the next
 `*/5` tick sends `action=probe` independently of maintenance, and
-the Edge Function upserts the boolean status plus `checked_at`
-into `rec_config` key `home_mmr_shadow_probe_status` (status only,
-no secret material, not evidence). Glint reads that row read-only
-and reports it; Mia then sets the variable back to `false`.
+the Edge Function upserts only the strictly whitelisted
+boolean/status fields plus `checked_at` into `rec_config` key
+`home_mmr_shadow_probe_status`. That designated probe-status record
+is the probe's only permitted write: it never calls the sampler,
+never writes sampling or aggregate data, and persists no secret,
+digest, key material, or raw error (status only, not evidence).
+Glint reads that row read-only and reports it; Mia then sets the
+variable back to `false`.
 Post-rotation probes use the same path.
 
 ## Mia's provisioning steps (when separately approved)
