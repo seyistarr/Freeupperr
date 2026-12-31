@@ -12,7 +12,14 @@ const b64url = v => Buffer.from(JSON.stringify(v)).toString('base64url');
 const anonJwt = `h.${b64url({ role: 'anon', ref: 'jmjtqidirpmnegzvmiaq' })}.s`;
 const userJwt = `h.${b64url({ role: 'authenticated', ref: 'jmjtqidirpmnegzvmiaq' })}.s`;
 
-function harness(envOverrides = {}, rpcImpl) {
+const PROBE_FIELDS = ['status', 'current_key_present',
+  'current_key_format_ok', 'previous_key_present',
+  'previous_key_format_ok', 'previous_hmac_agreement',
+  'trigger_secret_present', 'trigger_secret_distinct',
+  'service_role_present', 'rfc4231_ok', 'hmac_agreement',
+  'tamper_rejected', 'checked_at'];
+
+function harness(envOverrides = {}, rpcImpl, upsertError = null) {
   const env = new Map(Object.entries({
     SUPABASE_URL: 'https://jmjtqidirpmnegzvmiaq.supabase.co',
     SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE,
@@ -31,7 +38,7 @@ function harness(envOverrides = {}, rpcImpl) {
       return { data: null, error: { code: '42883' } };
     },
     from: table => ({ upsert: async (row, opts) => {
-      upserts.push({ table, row, opts }); return { error: null }; } })
+      upserts.push({ table, row, opts }); return { error: upsertError }; } })
   };
   const handler = createRecHomeMmrShadowHandler({
     createClient: () => db, env: { get: n => env.get(n) },
@@ -107,6 +114,33 @@ test('probe passes, writes only whitelisted status, never calls sampler', async 
   assert.equal(upserts[0].row.key, 'home_mmr_shadow_probe_status');
   assert.equal(upserts[0].row.value.checked_at, '2026-12-31T00:00:00.000Z');
   assert.ok(!JSON.stringify(upserts[0].row).includes(HMAC));
+  assert.deepEqual(Object.keys(body), PROBE_FIELDS);
+  assert.deepEqual(Object.keys(upserts[0].row.value), PROBE_FIELDS);
+  assert.ok(!('error_sqlstate' in body));
+  assert.ok(!('error_sqlstate' in upserts[0].row.value));
+});
+
+test('probe RPC failure: fail status, whitelist only, no SQLSTATE anywhere', async () => {
+  const { handler, upserts } = harness({}, () =>
+    ({ data: null, error: { code: '42501', message: 'raw detail' } }));
+  const res = await handler(req('probe'));
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.equal(body.status, 'fail');
+  assert.deepEqual(Object.keys(body), PROBE_FIELDS);
+  assert.deepEqual(Object.keys(upserts[0].row.value), PROBE_FIELDS);
+  assert.ok(!JSON.stringify(body).includes('42501'));
+  assert.ok(!JSON.stringify(upserts[0].row).includes('42501'));
+  assert.ok(!JSON.stringify(body).includes('error_sqlstate'));
+});
+
+test('probe record failure: status-only response, no SQLSTATE', async () => {
+  const { handler, upserts } = harness({}, null,
+    { code: '42501', message: 'raw detail' });
+  const res = await handler(req('probe'));
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { status: 'probe_record_failed' });
+  assert.deepEqual(Object.keys(upserts[0].row.value), PROBE_FIELDS);
 });
 
 test('probe failure refreshes checked_at instead of leaving stale pass', async () => {
