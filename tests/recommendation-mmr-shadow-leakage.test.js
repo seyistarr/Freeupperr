@@ -308,6 +308,7 @@ test('readable_for: viewer-parameterized under service-role, auth.uid NULL', asy
              'public.rec_post_readable_for(uuid,uuid)','EXECUTE') AS svc`);
   assert.deepEqual([grants[0].anon, grants[0].auth, grants[0].svc],
     [false, false, true]);
+  await db.close();
 });
 
 test('shadow run: leakage counts only truly unreadable, engaged split', async () => {
@@ -349,6 +350,7 @@ test('shadow run: leakage counts only truly unreadable, engaged split', async ()
   assert.equal(health[0].h.leakage_top20_total, 2);
   assert.equal(health[0].h.engaged_seen_nonown_total, 1);
   assert.equal(health[0].h.old_cap_violation_total, 0);
+  await db.close();
 });
 
 test('old cap: own old beyond window is old_excess; thin fill is soft excess', async () => {
@@ -404,6 +406,7 @@ test('old cap: own old beyond window is old_excess; thin fill is soft excess', a
   assert.equal(m.strata_violations, 0);
   assert.equal(m.recycled_order_violations, 0);
   assert.equal(m.leakage_total, 0);
+  await db.close(); await db2.close();
 });
 
 test('fix migration idempotent; shadow defaults untouched', async () => {
@@ -415,6 +418,7 @@ test('fix migration idempotent; shadow defaults untouched', async () => {
   const prof = await q(db, `SELECT enabled FROM public.rec_shadow_profiles
     WHERE variant='candidate_mmr'`);
   assert.equal(prof[0].enabled, false);
+  await db.close();
 });
 
 test('drift guard: mutated runner fragment raises at apply, never installs broken runner', async () => {
