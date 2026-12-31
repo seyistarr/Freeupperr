@@ -81,9 +81,10 @@ remaining cursors reset to page one.
 
 ## Rollback
 
-Nothing to roll back in production: migration unapplied, no flags or
-cohort changed. If later applied under G2 approval, rollback is
-flag-off → Phase 2b + client v6, kill switch → Phase 1 + client v6,
-cohort untouched. S-A stores nothing, so there is no snapshot data to
-prune or drop; shadow evidence retention (30 days) applies to G2
-aggregate results only.
+M1a applied these functions inert in production (service-role only,
+no serving path); M1b added the shadow wiring, also default-off.
+Rollback is flag-off → Phase 2b + client v6, kill switch → Phase 1 +
+client v6, cohort untouched; the inert functions may simply stay, or
+be dropped under a separate SQL approval. S-A stores nothing, so
+there is no snapshot data to prune or drop; shadow evidence
+retention (30 days) applies to M1 aggregate results only.

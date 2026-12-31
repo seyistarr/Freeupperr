@@ -1,8 +1,11 @@
-# FreeUpper M1 — cursor HMAC secret architecture (plan only)
+# FreeUpper M1 — cursor HMAC secret architecture + disabled code
 
-Status: **documentation only**. No secret is provisioned, no probe is
-run, and no code, SQL, schedule, flag, cohort, or serving behaviour
-changes with this document. M1a + M1b SQL are installed in production;
+Status: **disabled code PR**. The Edge Function and Worker trigger
+branches in this PR are inert: no secret is provisioned, no probe is
+run, and no SQL, flag, cohort, or serving behaviour changes. Merging
+auto-deploys the `freeupper-web` Worker with the new cron branches
+disabled (variables absent = no fetch); the Edge Function deploys
+separately under its own approval. M1a + M1b SQL are installed in production;
 `home_mmr_shadow_enabled=false`, `home_mmr_serving_enabled=false`,
 `candidate_mmr` is disabled, and the Home cohort remains 10% +
 allowlist. Secret provisioning, the HMAC probe, code deployment, and
@@ -118,7 +121,8 @@ any comparison happens.
 | `REC_SHADOW_TRIGGER_SECRET` | Supabase Edge Function secrets **and** `freeupper-web` Worker secret (same value) | Authenticates the scheduled trigger. Exactly 64 hex chars, different from the HMAC key. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Platform-injected into Edge Functions | Already exists; never copied, never set by hand for this feature. |
 | `REC_SHADOW_TRIGGER_ENABLED` | `freeupper-web` plain variable, absent/`false` by default | Non-secret kill switch for the clock. The scheduled handler does not fetch the Edge Function unless this is exactly `true`. |
-| `REC_SHADOW_PROBE_ENABLED` | `freeupper-web` plain variable, absent/`false` by default | One-shot probe switch Mia flips; see Probe. | |
+| `REC_SHADOW_PROBE_ENABLED` | `freeupper-web` plain variable, absent/`false` by default | One-shot probe switch Mia flips; see Probe. |
+| `REC_SHADOW_PRUNE_ENABLED` | `freeupper-web` plain variable, absent/`false` by default | Monthly retention-prune switch, independent of the sample switch so rollback can stop sampling while pruning continues until aggregates age out. |
 
 Rules: never in source, SQL tables, browser assets, chat, logs, or
 reports; never a plain-text Worker variable (Secret type only);
@@ -130,7 +134,7 @@ Edge/SQL agreement breaks (the probe catches this, but the pin
 prevents it). A transient previous==current state during rotation
 is harmless (verification accepts either) and must not fail closed.
 
-## Trigger and scheduling design (future code PR, disabled)
+## Trigger and scheduling design (this code PR, disabled)
 
 - Add a second cron trigger `*/30 * * * *` to `freeupper-web`,
   matching the sampler's one-comparison-per-viewer-per-30-minutes
@@ -167,7 +171,7 @@ is harmless (verification accepts either) and must not fail closed.
   branches are independent; shadow errors are recorded as status
   only (below).
 
-## Edge Function contract (future code PR, disabled by gates)
+## Edge Function contract (this code PR, disabled by gates)
 
 `rec-home-mmr-shadow`, `verify_jwt=true`, POST only, no CORS
 (browser calls are not a supported path):
@@ -312,14 +316,17 @@ not to retry blindly.
 
 In order, each step independently sufficient to stop shadow work:
 shadow flag off (SQL kill switch) → `REC_SHADOW_TRIGGER_ENABLED`
-absent/`false` → delete trigger secret on either store → remove
-the crons in a code PR → delete HMAC secrets → undeploy the
-Edge Function. Serving, cohort, and the installed SQL are
-untouched by every step; aggregates are deleted by the monthly
-prune action above (30-day retention), which stays scheduled
-until the last aggregate ages out.
+absent/`false` → delete HMAC secrets → remove the sample/probe
+crons in a code PR → undeploy the Edge Function. Serving, cohort,
+and the installed SQL are untouched by every step. Retention tail:
+keep `REC_SHADOW_PRUNE_ENABLED=true` and the trigger secret on both
+stores until the last aggregate ages out (30 days), because prune
+needs neither the HMAC key nor the sample switch; only then set the
+prune switch `false`, delete the trigger secret, remove the
+monthly cron, and only then undeploy the Edge Function (prune
+calls it, so it must stay deployed through the retention tail).
 
-## Next code PR scope (separate approval; not this PR)
+## This code PR scope (merge is a separate approval)
 
 - `supabase/functions/rec-home-mmr-shadow/index.ts` + tests:
   trigger auth (constant-time), config validation, probe, sample
@@ -333,11 +340,14 @@ until the last aggregate ages out.
   the deployed function, not assumed from code.
 - No SQL migration, no secret values, no flag/cohort/serving
   change, no version/cache bump (no client asset changes).
-- Exact-head CI + independent review before merge (merge
+- Exact-head CI + independent security review before merge (merge
   auto-deploys the Worker with disabled branches; the Edge
   Function deploys separately). Activation order, each step
-  separately approved, with expected status: Edge deploy →
-  secret provisioning → probe pass → Mia sets
+  separately approved, with expected status: Edge deploy (verify
+  `verify_jwt=true` on the deployed function) → RPC-log exposure
+  check (no request-body capture for `p_hmac_key`) → secret
+  provisioning → probe pass (fresh `checked_at`) → Mia sets
+  `REC_SHADOW_PRUNE_ENABLED=true` (retention owner live) →
   `REC_SHADOW_TRIGGER_ENABLED=true` (sample returns `disabled`) →
   `candidate_mmr` profile enable (still `disabled`, flag off) →
   shadow flag on (runs begin; health shows ok sessions).
