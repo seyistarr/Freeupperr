@@ -63,6 +63,12 @@ slice of a different sequence; the client restarts at page one
 replacing — never appending to — the old feed. Omitting the entries
 cannot prove the frozen set, so it resets too.
 
+Verify-only pagination recomputes the ranked sequence on each page
+request; that cost is bounded by the candidate cap and must be measured
+in G2 shadow latency evidence before any serving decision. The G1
+matrix proves page-size-1 walks at n=102 (boundary positions 99–102)
+and small n, with larger sets at realistic page sizes.
+
 Cursor signing is proper **HMAC-SHA-256** (RFC 2104 over the `sha256()`
 primitive, so no pgcrypto extension is required; RFC 4231 test vector
 in the pagination suite) and the cursor is **base64url** without
