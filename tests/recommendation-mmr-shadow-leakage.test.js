@@ -416,3 +416,19 @@ test('fix migration idempotent; shadow defaults untouched', async () => {
     WHERE variant='candidate_mmr'`);
   assert.equal(prof[0].enabled, false);
 });
+
+test('drift guard: mutated runner fragment raises at apply, never installs broken runner', async () => {
+  const db = await setup();
+  await db.exec(m1a); await db.exec(m1b);
+  // Mutate one transform target fragment (extra space) in the live def.
+  await db.exec(`
+    DO $do$ DECLARE v text; BEGIN
+      SELECT pg_get_functiondef(p.oid) INTO v FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public' AND p.proname='rec_home_mmr_shadow_run';
+      EXECUTE replace(v, '''recycled_count'', recycled_count,',
+                         '''recycled_count'',  recycled_count,');
+    END $do$;`);
+  await assert.rejects(() => db.exec(fix), /drift/);
+  await db.close();
+});

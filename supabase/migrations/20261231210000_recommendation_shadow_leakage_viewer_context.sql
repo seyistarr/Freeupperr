@@ -168,11 +168,23 @@ BEGIN
     || '    -- rec_post_readable_for (no auth.uid under service-role).' || chr(10)
     || '    WITH cand AS (');
 
+  -- Fragment-specific guards: each replace must prove its own output,
+  -- not a string a different replace introduces (drift must raise at
+  -- apply time, never install a runner that errors at runtime).
   IF v_new NOT LIKE '%shadow_leakage_viewer_context_v1%'
      OR v_new NOT LIKE '%rec_post_readable_for(t.post_id::uuid, p_viewer)%'
      OR v_new LIKE '%NOT public.rec_post_readable(t.post_id%'
-     OR v_new NOT LIKE '%engaged_seen_nonown_top20%'
-     OR v_new NOT LIKE '%old_cap_violation_top10%'
+     OR v_new NOT LIKE '%AS engaged_seen_nonown_top20,%'
+     OR v_new NOT LIKE '%AS engaged_own_top20,%'
+     OR v_new NOT LIKE '%AS seen_repeat_nonown_recent_top20,%'
+     OR v_new NOT LIKE '%AS old_own_top10,%'
+     OR v_new NOT LIKE '%AS old_recycled_top10,%'
+     OR v_new NOT LIKE '%AS fill_count,%'
+     OR v_new NOT LIKE '%AS fill_nonold_count,%'
+     OR v_new NOT LIKE '%''engaged_seen_nonown_top20'', engaged_seen_nonown_top20,%'
+     OR v_new NOT LIKE '%''seen_repeat_nonown_recent_top20'', seen_repeat_nonown_recent_top20,%'
+     OR v_new NOT LIKE '%''old_cap_violation_top10'',%'
+     OR v_new NOT LIKE '%|| jsonb_build_object(''recycled_count''%'
      OR v_new LIKE '%old_rn > 4 AND NOT own%' THEN
     RAISE EXCEPTION 'shadow leakage transform drift: expected runner fragments not found';
   END IF;
@@ -219,8 +231,10 @@ BEGIN
     || '    ''engaged_seen_nonown_total'', engaged_nonown_total,' || chr(10)
     || '    ''old_cap_violation_total'', old_cap_violation_total,');
 
-  IF v_new NOT LIKE '%engaged_seen_nonown_total%'
-     OR v_new NOT LIKE '%old_cap_violation_total%' THEN
+  IF v_new NOT LIKE '%AS engaged_nonown_total,%'
+     OR v_new NOT LIKE '%AS old_cap_violation_total,%'
+     OR v_new NOT LIKE '%''engaged_seen_nonown_total'', engaged_nonown_total,%'
+     OR v_new NOT LIKE '%''old_cap_violation_total'', old_cap_violation_total,%' THEN
     RAISE EXCEPTION 'shadow health transform drift: expected fragments not found';
   END IF;
   EXECUTE v_new;
