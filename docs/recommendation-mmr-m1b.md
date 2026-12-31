@@ -112,3 +112,28 @@ idempotent re-apply. Synthetic evidence only.
   viewer with an advisory lock and re-checks dedupe under it.
 - Re-applying the migration preserves enabled config/profile: it
   is not a kill switch. Shadow flag off is.
+
+## Leakage metric viewer-context fix (2026-12-31 first tick)
+
+First shadow tick reported leakage 20/20 top-20 (50/50, 73/73 total):
+the metric called `rec_post_readable`, whose permanent/verification/
+approved-edge sub-gates key off `auth.uid()` — NULL under the
+service-role shadow runner, so every post read unreadable. Migration
+`20261231210000` adds viewer-parameterized `rec_post_readable_for`
+(service-role only, existing `rec_*_for` gates +
+`privacy_v2_private.approved_edge` directly) and points only the
+shadow metric at it; `rec_post_readable` and serving are untouched.
+Pre-fix leakage rows are false counts and must not enter a post-fix
+evidence window. Residual: the candidate core itself still calls the
+auth-gated approved-edge wrapper, so approved private/followers/
+friends posts are absent from the shadow pool under service-role —
+pool bias, separate core gate, not a leakage false-negative.
+
+Same fix, metric semantics: `engaged_seen_nonown_top20` is the hard
+guardrail (own engaged posts are core-exempt and split out as
+`engaged_own_top20`); own old posts beyond the old-rank window now
+classify `old_excess` so fill old ≤ 4, with
+`old_cap_violation_top10` counted only when fill ≥ 10 and thin-fill
+excess reported as `old_cap_soft_excess_top10` plus fill counts
+(first-tick old_top10 5/8 was thin fill + recycled completion under
+frozen strata precedence). Health totals added for both guardrails.
