@@ -207,13 +207,25 @@ is harmless (verification accepts either) and must not fail closed.
    this assigns the 30-day retention an owner instead of assuming
    it runs itself.
 5. Responses are `private, no-store`, contain no ids, and never
-   echo headers, keys, or raw error objects. Errors surface as a
-   generic status plus SQLSTATE where the SQL layer provides one.
+   echo headers, keys, or raw error objects. Sample/prune errors
+   may surface a generic status plus SQLSTATE. Probe is stricter:
+   no `error_sqlstate` (or any other extra field) in either the
+   probe-status record or the probe response, including when the
+   record write itself fails (`{status: "probe_record_failed"}`
+   only).
 
 ## Probe (separate approval, before activation)
 
 The probe proves the boundary without enabling shadow and without
-revealing any value. It returns booleans/status only:
+revealing any value. Its record and response contain exactly these
+fields and no others: `status`, `current_key_present`,
+`current_key_format_ok`, `previous_key_present`,
+`previous_key_format_ok`, `previous_hmac_agreement`,
+`trigger_secret_present`, `trigger_secret_distinct`,
+`service_role_present`, `rfc4231_ok`, `hmac_agreement`,
+`tamper_rejected`, `checked_at`. In particular there is no
+`error_sqlstate`: an RPC failure is represented only by
+`status: "fail"` and the relevant booleans. It reports:
 
 - `current_key_present`, `current_key_format_ok`,
   `previous_key_present`, `previous_key_format_ok`,
@@ -326,6 +338,55 @@ prune switch `false`, delete the trigger secret, remove the
 monthly cron, and only then undeploy the Edge Function (prune
 calls it, so it must stay deployed through the retention tail).
 
+## Edge deployment runbook (separate Mia approval; not yet run)
+
+There is no `supabase/config.toml` in this repo, and adding one is
+not part of this slice. A source comment therefore enforces
+nothing: JWT verification is a property of the deploy operation
+and of the deployed function, and both must be evidenced.
+
+1. **Preflight (read-only).** Confirm exact merged main head;
+   `list_edge_functions` on production **FreeUpper** shows no
+   `rec-home-mmr-shadow` slug yet (or, on redeploy, record its
+   current version and `verify_jwt`); Worker switches
+   `REC_SHADOW_PROBE_ENABLED` / `REC_SHADOW_TRIGGER_ENABLED` /
+   `REC_SHADOW_PRUNE_ENABLED` absent or `false`; SQL
+   `home_mmr_shadow_enabled=false`,
+   `home_mmr_serving_enabled=false`, `candidate_mmr` disabled;
+   cohort unchanged. Any surprise stops the deploy.
+2. **Deploy operation.** Call `deploy_edge_function` with exactly:
+   `project_id` = production FreeUpper ref, `name` =
+   `rec-home-mmr-shadow`, `entrypoint_path` = `index.ts`,
+   **`verify_jwt: true` passed explicitly** (the schema default
+   must never be relied on), and `files` = `index.ts` +
+   `handler.js` byte-identical to the approved merged head. No
+   import map, no secrets in the payload, no other function
+   touched. If the tool schema no longer accepts an explicit
+   `verify_jwt`, stop — do not deploy on an assumed default.
+3. **Post-deploy verification (immediate, read-only).**
+   `list_edge_functions` must show slug `rec-home-mmr-shadow`,
+   status `ACTIVE`, and **`verify_jwt === true`**; record version
+   and timestamps. `get_edge_function` source must match the
+   approved head (pinned supabase-js import, handler unchanged).
+   If `verify_jwt` is false or absent, stop: provision nothing,
+   enable no trigger, and either redeploy with the explicit
+   setting under a fresh approval or undeploy. A deployed
+   function with no secrets and all Worker switches off is inert:
+   it cannot be triggered successfully and sampling stays off.
+4. **RPC-log exposure check (before any secret exists).** Because
+   `p_hmac_key` will transit PostgREST as an RPC parameter,
+   verify from platform/log configuration and a harmless
+   non-secret RPC that request bodies / RPC parameters are not
+   captured in Supabase API, Postgres, or Edge logs available on
+   the Free plan. Do not use a real or synthetic HMAC key as the
+   test payload. If bodies are captured, or the check cannot be
+   evidenced, stop and redesign before provisioning.
+5. **Only then**, each under its own approval: secret
+   provisioning → probe (`REC_SHADOW_PROBE_ENABLED` one-shot,
+   fresh `checked_at`, exact whitelist fields) → prune switch →
+   sample trigger switch (returns `disabled`) → profile enable →
+   shadow flag. Deployment alone authorizes none of these.
+
 ## This code PR scope (merge is a separate approval)
 
 - `supabase/functions/rec-home-mmr-shadow/index.ts` + tests:
@@ -335,9 +396,10 @@ calls it, so it must stay deployed through the retention tail).
   `wrangler.jsonc` + tests: disabled-by-default (no fetch),
   exact-cron branching, header shape, probe switch, failure
   isolation from protected maintenance. There is no
-  `supabase/config.toml` in the repo, so `verify_jwt=true` for the
-  new function is a deploy-time setting that must be verified on
-  the deployed function, not assumed from code.
+  `supabase/config.toml` in the repo, so the deploy operation must
+  explicitly pass `verify_jwt: true` and the deployed function
+  must then be verified `verify_jwt === true` (runbook above),
+  never assumed from code or a schema default.
 - No SQL migration, no secret values, no flag/cohort/serving
   change, no version/cache bump (no client asset changes).
 - Exact-head CI + independent security review before merge (merge

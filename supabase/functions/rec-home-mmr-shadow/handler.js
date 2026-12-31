@@ -19,6 +19,15 @@ const RFC_MESSAGE = "what do ya want for nothing?";
 const RFC_EXPECTED =
   "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
 const PROBE_PAYLOAD = "freeupper-rec-home-mmr-shadow-probe-v1";
+// Exhaustive probe contract: status + booleans/null + checked_at.
+// Nothing else (no SQLSTATE, digest, key material, raw error) may be
+// persisted in the probe record or returned by action=probe.
+const PROBE_FIELDS = ["status", "current_key_present",
+  "current_key_format_ok", "previous_key_present",
+  "previous_key_format_ok", "previous_hmac_agreement",
+  "trigger_secret_present", "trigger_secret_distinct",
+  "service_role_present", "rfc4231_ok", "hmac_agreement",
+  "tamper_rejected", "checked_at"];
 
 function json(status, body) {
   return new Response(JSON.stringify(body), { status, headers: HEADERS });
@@ -112,17 +121,17 @@ export function createRecHomeMmrShadowHandler({ createClient, env, now = () => n
         rfc4231_ok: false, hmac_agreement: false, tamper_rejected: false,
         checked_at: now().toISOString()
       };
-      let code = null;
+      let rpcFailed = false;
       try {
         const rfc = await db.rpc("rec_hmac_sha256_hex",
           { p_key: RFC_KEY, p_message: RFC_MESSAGE });
-        if (rfc.error) code = sqlstate(rfc.error);
+        if (rfc.error) rpcFailed = true;
         else status.rfc4231_ok = rfc.data === RFC_EXPECTED;
         if (status.current_key_format_ok) {
           const local = await hmacHex(current, PROBE_PAYLOAD);
           const remote = await db.rpc("rec_hmac_sha256_hex",
             { p_key: current, p_message: PROBE_PAYLOAD });
-          if (remote.error) code = code || sqlstate(remote.error);
+          if (remote.error) rpcFailed = true;
           else status.hmac_agreement = constantTimeEqual(local, remote.data || "");
           const tampered = await hmacHex(current, PROBE_PAYLOAD + "-tampered");
           status.tamper_rejected = !constantTimeEqual(local, tampered);
@@ -131,22 +140,22 @@ export function createRecHomeMmrShadowHandler({ createClient, env, now = () => n
           const local = await hmacHex(previous, PROBE_PAYLOAD);
           const remote = await db.rpc("rec_hmac_sha256_hex",
             { p_key: previous, p_message: PROBE_PAYLOAD });
-          if (remote.error) code = code || sqlstate(remote.error);
+          if (remote.error) rpcFailed = true;
           else status.previous_hmac_agreement =
             constantTimeEqual(local, remote.data || "");
         }
-      } catch { code = code || "XX000"; }
+      } catch { rpcFailed = true; }
       const pass = status.trigger_secret_distinct && status.current_key_format_ok && status.previous_key_format_ok &&
         status.rfc4231_ok && status.hmac_agreement && status.tamper_rejected &&
-        status.previous_hmac_agreement !== false && !code;
+        status.previous_hmac_agreement !== false && !rpcFailed;
       status.status = pass ? "pass" : "fail";
-      if (code) status.error_sqlstate = code;
+      const record = Object.fromEntries(
+        PROBE_FIELDS.map(field => [field, status[field]]));
       const { error } = await db.from("rec_config").upsert(
-        { key: "home_mmr_shadow_probe_status", value: status,
-          updated_at: status.checked_at }, { onConflict: "key" });
-      if (error) return done(503, { status: "probe_record_failed",
-        ...(sqlstate(error) ? { error_sqlstate: sqlstate(error) } : {}) });
-      return done(pass ? 200 : 503, status);
+        { key: "home_mmr_shadow_probe_status", value: record,
+          updated_at: record.checked_at }, { onConflict: "key" });
+      if (error) return done(503, { status: "probe_record_failed" });
+      return done(pass ? 200 : 503, record);
     }
 
     if (!triggerDistinct) return done(503, { status: "secret_unconfigured" });
