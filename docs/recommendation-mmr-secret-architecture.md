@@ -18,8 +18,12 @@ of those surfaces; it does not narrow the audience.
 
 A **new Supabase Edge Function, `rec-home-mmr-shadow`, is the single
 owner of cursor signing and shadow sampling**. It is the only
-component that holds `REC_CURSOR_HMAC_KEY` (and, during rotation,
-`REC_CURSOR_HMAC_KEY_PREVIOUS`), and it uses the platform-injected
+component that *uses* `REC_CURSOR_HMAC_KEY` (and, during rotation,
+`REC_CURSOR_HMAC_KEY_PREVIOUS`) — with the honest boundary that
+Supabase Edge secrets are project-wide, so every Edge Function in
+the production project could read them; the trust boundary is the
+Supabase project, and deploy access to it is the control. It uses
+the platform-injected
 service-role credential in place — that credential is never copied
 to Cloudflare. The existing `freeupper-web` Worker is only the
 clock: its scheduled handler sends an authenticated trigger to the
@@ -37,7 +41,7 @@ Supabase Edge rec-home-mmr-shadow
         |  service-role RPC, p_hmac_key parameter
         v
 Postgres rec_home_mmr_shadow_sample(p_hmac_key)
-  gates: shadow flag -> profile -> allowlist -> sample rate
+  gates: shadow flag -> sample rate/dedupe -> profile/allowlist/key
   aggregate metrics only; viewer from recorded deliveries
 ```
 
@@ -61,9 +65,11 @@ Postgres rec_home_mmr_shadow_sample(p_hmac_key)
   The relevant precedent, `protected-publishing`, runs with
   `verify_jwt=true`, reads `SUPABASE_SERVICE_ROLE_KEY` from the
   platform environment, and additionally requires a server-only
-  worker secret for its scheduled actions. Edge Functions are
-  therefore the existing trusted boundary where service-role
-  already lives.
+  worker secret for its scheduled actions (its auth mechanism is an anon-claims check plus
+  a database token RPC, so the proven precedent is the trigger
+  header shape and Worker-clock pattern, not the exact comparison
+  this plan specifies). Edge Functions are therefore the existing
+  trusted boundary where service-role already lives.
 - M1b SQL: `rec_home_mmr_shadow_sample(p_hmac_key)` and
   `rec_home_mmr_shadow_run(p_viewer, p_hmac_key)` are executable by
   `service_role` only (verified live: ACL is postgres +
@@ -112,22 +118,33 @@ any comparison happens.
 | `REC_SHADOW_TRIGGER_SECRET` | Supabase Edge Function secrets **and** `freeupper-web` Worker secret (same value) | Authenticates the scheduled trigger. Exactly 64 hex chars, different from the HMAC key. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Platform-injected into Edge Functions | Already exists; never copied, never set by hand for this feature. |
 | `REC_SHADOW_TRIGGER_ENABLED` | `freeupper-web` plain variable, absent/`false` by default | Non-secret kill switch for the clock. The scheduled handler does not fetch the Edge Function unless this is exactly `true`. |
+| `REC_SHADOW_PROBE_ENABLED` | `freeupper-web` plain variable, absent/`false` by default | One-shot probe switch Mia flips; see Probe. | |
 
 Rules: never in source, SQL tables, browser assets, chat, logs, or
 reports; never a plain-text Worker variable (Secret type only);
 fail closed when the current HMAC key or trigger secret is missing
-or malformed; the previous key, when present, must differ from the
-current key.
+or malformed. Key format is pinned: exactly 64 **lowercase** hex
+characters, and the HMAC key material is the ASCII bytes of that
+string — implementations must never hex-decode it to 32 bytes, or
+Edge/SQL agreement breaks (the probe catches this, but the pin
+prevents it). A transient previous==current state during rotation
+is harmless (verification accepts either) and must not fail closed.
 
 ## Trigger and scheduling design (future code PR, disabled)
 
 - Add a second cron trigger `*/30 * * * *` to `freeupper-web`,
   matching the sampler's one-comparison-per-viewer-per-30-minutes
-  dedupe. The existing `*/5` protected-maintenance trigger and
-  handler branch stay byte-identical; the scheduled handler
-  branches on `event.cron`. That is 2 of the 5 Free-plan account
-  triggers and roughly 1,440 Edge invocations/month at full
-  cadence — no paid upgrade; re-check quotas at activation time.
+  dedupe, plus a monthly `17 2 1 * *` trigger for the 30-day
+  aggregate prune (below). The scheduled handler branches by exact
+  `event.cron` match: `*/5` runs protected maintenance unchanged
+  (plus the probe check below), `*/30` runs the shadow sample,
+  monthly runs prune, and an unknown cron does nothing. That is 3
+  of the 5 Free-plan account triggers and roughly 1,440 Edge
+  invocations/month at full cadence — no paid upgrade; re-check
+  quotas at activation time. Note the deploy reality: merging to
+  main auto-deploys `freeupper-web`, so the new triggers go live
+  at merge invoking disabled no-op branches; there is no separate
+  Worker-deploy gate, and "disabled" rests on the variables below.
 - The shadow branch first checks
   `REC_SHADOW_TRIGGER_ENABLED === 'true'` and the presence of the
   trigger secret and anon key; otherwise it returns without any
@@ -136,10 +153,15 @@ current key.
 - Trigger request: `POST` to the fixed production Edge Function
   URL, `Authorization: Bearer <anon key>` + `apikey` (platform
   `verify_jwt` gate only — the anon key is public and proves
-  nothing by itself), `X-FreeUpper-Action: sample`,
-  `X-FreeUpper-Worker-Secret: <trigger secret>`, empty body,
-  manual redirects, bounded timeout. No viewer, post, or cursor
-  data ever crosses this call.
+  nothing by itself; the Edge Function additionally pins the
+  anon role + project ref claims, following the
+  `protected-publishing` precedent), `X-FreeUpper-Action:
+  sample|probe|prune`, `X-FreeUpper-Worker-Secret: <trigger
+  secret>`, empty body, manual redirects, 30-second timeout. The
+  Worker format-checks its trigger secret (`^[a-f0-9]{64}$`)
+  before fetching and logs a status line when enabled but
+  misconfigured, so failures are never silent. No viewer, post,
+  or cursor data ever crosses this call.
 - Failure isolation: a shadow trigger failure must never fail or
   delay protected maintenance or any user request. The two cron
   branches are independent; shadow errors are recorded as status
@@ -154,18 +176,27 @@ current key.
    `X-FreeUpper-Worker-Secret` against `REC_SHADOW_TRIGGER_SECRET`
    (both must be 64 hex). Anything else: generic `403`, no detail.
 2. Validate configuration: production project URL pinned,
-   service-role present, `REC_CURSOR_HMAC_KEY` exactly 64 hex,
-   previous key absent or 64 hex and different. Otherwise generic
+   service-role present, `REC_CURSOR_HMAC_KEY` exactly 64
+   lowercase hex. Otherwise generic
    `503 {status: "secret_unconfigured"}` and no RPC call — fail
-   closed before touching the database.
+   closed before touching the database. The previous key is
+   validated only by `probe` (and, later, serving): a stale or
+   malformed previous key must not block shadow sampling, which
+   never uses it.
 3. `action=probe`: status-only verification (next section). Never
    calls the sampler, never writes.
 4. `action=sample`: call `rec_home_mmr_shadow_sample` via the
    service-role client with `p_hmac_key` = current key, and return
-   a whitelisted aggregate status (`status`, `ran`,
-   `sampled_out`, `skipped_recent` counts). SQL gates decide
+   a whitelisted aggregate status matching the sampler's real
+   return shape (`status`, `ran`, `sampled_out`, `sample_rate`,
+   and the aggregate `statuses` map — required, because top-level
+   `status` is `ok` even when every run was `profile_disabled` or
+   `error`, and `ran` counts attempts). SQL gates decide
    everything else; with the shadow flag off this returns
-   `disabled` and writes nothing.
+   `disabled` and writes nothing. `action=prune` calls
+   `rec_home_mmr_shadow_prune` and returns its deleted count;
+   this assigns the 30-day retention an owner instead of assuming
+   it runs itself.
 5. Responses are `private, no-store`, contain no ids, and never
    echo headers, keys, or raw error objects. Errors surface as a
    generic status plus SQLSTATE where the SQL layer provides one.
@@ -176,8 +207,9 @@ The probe proves the boundary without enabling shadow and without
 revealing any value. It returns booleans/status only:
 
 - `current_key_present`, `current_key_format_ok`,
-  `previous_key_present`, `trigger_secret_present`,
-  `service_role_present`;
+  `previous_key_present`, `previous_key_format_ok`,
+  `previous_hmac_agreement` (when present),
+  `trigger_secret_present`, `service_role_present`;
 - RFC 4231 HMAC-SHA-256 known-answer test through the SQL
   `rec_hmac_sha256_hex` using the published test key (not the
   production key);
@@ -194,11 +226,23 @@ Probe pass is required before shadow activation and after every
 rotation. A probe run is not shadow evidence and does not start
 the evidence window.
 
+Invocation path (nobody shares the trigger secret): Mia sets the
+plain Worker variable `REC_SHADOW_PROBE_ENABLED=true`; the next
+`*/5` tick sends `action=probe` independently of maintenance, and
+the Edge Function upserts the boolean status plus `checked_at`
+into `rec_config` key `home_mmr_shadow_probe_status` (status only,
+no secret material, not evidence). Glint reads that row read-only
+and reports it; Mia then sets the variable back to `false`.
+Post-rotation probes use the same path.
+
 ## Mia's provisioning steps (when separately approved)
 
-Generate each value with a password manager's generator (64 hex
-characters / 32 bytes), store it in the password manager, and
-never paste it into chat. One screen at a time:
+Generate each value as 64 lowercase hex characters (32 random
+bytes) with a password manager generator set to a custom character
+set `0123456789abcdef`, length 64; store it in the password
+manager and never paste it into chat. If the generator cannot do
+hex, stop and ask — do not substitute a weaker format. One screen
+at a time:
 
 1. Supabase dashboard → production project **FreeUpper** → Edge
    Functions → Secrets → add `REC_CURSOR_HMAC_KEY`, then
@@ -209,8 +253,9 @@ never paste it into chat. One screen at a time:
    the resulting Worker version if the dashboard asks. Do not add
    anything to `freeupper-api`.
 3. Reply "secrets set" with a screenshot of the **names only** if
-   needed. Glint then runs the approved probe and reports status
-   booleans; values are never read back.
+   needed. The approved probe then runs via the
+   `REC_SHADOW_PROBE_ENABLED` path above; values are never read
+   back.
 
 ## Rotation
 
@@ -220,8 +265,10 @@ no previous key is needed and no client is affected.
 
 Serving phase (future, when cursors reach clients): set
 `REC_CURSOR_HMAC_KEY_PREVIOUS` to the old current value, set
-`REC_CURSOR_HMAC_KEY` to the new value, probe both, wait at least
-the 15-minute cursor TTL plus propagation, then delete the
+`REC_CURSOR_HMAC_KEY` to the new value (the transient
+previous==current moment between the two saves is safe and does
+not fail closed), probe both keys via the probe path, wait at
+least the 15-minute cursor TTL plus propagation, then delete the
 previous key and probe again. Cursors signed with the retired key
 reset to page one (replace, never append) — the G1-proven
 behaviour. The serving RPC must pass both keys to
@@ -240,7 +287,11 @@ compromise is discarded and restarted under Mia's decision.
 
 Log only: action, status, duration, aggregate counts, SQLSTATE.
 Never log keys, trigger headers, request bodies, viewer ids, or
-cursor payloads. Cloudflare Workers Logs and Supabase log
+cursor payloads. Because `p_hmac_key` transits PostgREST as an
+RPC parameter, activation must first verify that platform and
+statement logs do not capture RPC request bodies for this
+function; if they do, stop and redesign before provisioning.
+Cloudflare Workers Logs and Supabase log
 retention stay as they are on the Free plans (no paid logging);
 the durable record is the aggregate `rec_shadow_runs` health
 function, checked on demand during the evidence window.
@@ -253,22 +304,31 @@ not to retry blindly.
 In order, each step independently sufficient to stop shadow work:
 shadow flag off (SQL kill switch) → `REC_SHADOW_TRIGGER_ENABLED`
 absent/`false` → delete trigger secret on either store → remove
-the `*/30` cron in a code PR → delete HMAC secrets → undeploy the
+the crons in a code PR → delete HMAC secrets → undeploy the
 Edge Function. Serving, cohort, and the installed SQL are
-untouched by every step; aggregates expire via the existing
-30-day prune.
+untouched by every step; aggregates are deleted by the monthly
+prune action above (30-day retention), which stays scheduled
+until the last aggregate ages out.
 
 ## Next code PR scope (separate approval; not this PR)
 
 - `supabase/functions/rec-home-mmr-shadow/index.ts` + tests:
   trigger auth (constant-time), config validation, probe, sample
   whitelist response, fail-closed unit tests with synthetic keys.
-- `cloudflare/` scheduled branch + `*/30` cron in
+- `cloudflare/` scheduled branches + `*/30` and monthly crons in
   `wrangler.jsonc` + tests: disabled-by-default (no fetch),
-  header shape, failure isolation from protected maintenance.
+  exact-cron branching, header shape, probe switch, failure
+  isolation from protected maintenance. There is no
+  `supabase/config.toml` in the repo, so `verify_jwt=true` for the
+  new function is a deploy-time setting that must be verified on
+  the deployed function, not assumed from code.
 - No SQL migration, no secret values, no flag/cohort/serving
   change, no version/cache bump (no client asset changes).
-- Exact-head CI + independent review before merge; Edge deploy,
-  Worker deploy, secret provisioning, probe, trigger enable,
-  profile enable, and shadow flag each remain separate approvals,
-  in that dependency order.
+- Exact-head CI + independent review before merge (merge
+  auto-deploys the Worker with disabled branches; the Edge
+  Function deploys separately). Activation order, each step
+  separately approved, with expected status: Edge deploy →
+  secret provisioning → probe pass → Mia sets
+  `REC_SHADOW_TRIGGER_ENABLED=true` (sample returns `disabled`) →
+  `candidate_mmr` profile enable (still `disabled`, flag off) →
+  shadow flag on (runs begin; health shows ok sessions).
