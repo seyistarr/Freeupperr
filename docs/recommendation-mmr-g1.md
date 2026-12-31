@@ -1,12 +1,12 @@
 # Recommendation Slice 0 — G1 MMR operator + snapshot pagination
 
-Status: G1 proof artefact. The migration
+Status: G1 proof artefact, merged as PR #163. The migration
 `supabase/migrations/20261231120000_recommendation_home_mmr_shadow.sql`
-is **unapplied**; applying it, enabling shadow, shipping a mode-aware
-client, and serving are separate approvals (G2/G3/G5). Production
-behaviour, flags, and cohort are unchanged by this PR. All G1 evidence
-is synthetic/disposable and must not be described as production
-equivalence.
+was later applied inert in production as M1a (recorded
+`20261231122800`, service-role only); enabling shadow, shipping a
+mode-aware client, and serving remain separate approvals (G2/G3/G5).
+All G1 evidence is synthetic/disposable and must not be described
+as production equivalence.
 
 ## Layer A — operator equivalence
 

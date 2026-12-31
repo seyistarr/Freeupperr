@@ -1,11 +1,13 @@
-# FreeUpper M1b — Home MMR shadow wiring (PR only, unapplied)
+# FreeUpper M1b — Home MMR shadow wiring (installed, default OFF)
 
-Status: PR artefact only. M1a functions are live inert in production
-(migration `20261231120000`, recorded `20261231122800`). This PR adds
-migration `20261231130000_recommendation_home_mmr_shadow_wiring.sql`
-**unapplied**, tests, and this doc. No serving, client, cohort, flag,
-or version/cache change. Applying M1b SQL, provisioning the HMAC
-secret, and enabling shadow are three separate Mia approvals.
+Status: merged as PR #164; migration
+`20261231130000_recommendation_home_mmr_shadow_wiring.sql` applied
+in production (recorded `20261231132054`) with shadow/serving OFF,
+`candidate_mmr` disabled, and no HMAC secret provisioned. M1a
+functions are live inert (migration `20261231120000`, recorded
+`20261231122800`). Provisioning the HMAC secret and enabling shadow
+remain separate Mia approvals; see
+`recommendation-mmr-secret-architecture.md`.
 
 ## What M1b adds (all default OFF)
 
@@ -51,11 +53,12 @@ SECURITY DEFINER (need core/profile/cohort reads), no client grants.
 
 ## HMAC secret (unconfigured)
 
-Shadow cannot run until Mia sets `REC_CURSOR_HMAC_KEY` (≥32 chars)
-in the shadow runner host's secret store — named exactly at
-activation approval, never in chat/DB/repo/client. Runner receives
-it as a service-role parameter; rotation uses previous-key
-verification during the 15-minute cursor TTL (G1-proven).
+Shadow cannot run until Mia sets `REC_CURSOR_HMAC_KEY` in the
+Supabase Edge Function secrets for the `rec-home-mmr-shadow` owner
+(see `recommendation-mmr-secret-architecture.md`) — never in
+chat/DB/repo/client. Runner receives it as a service-role
+parameter; rotation uses previous-key verification during the
+15-minute cursor TTL (G1-proven).
 
 ## Evidence bar (frozen, G0)
 
