@@ -96,6 +96,8 @@ test('genuine fail states record; inconsistent pass rejected', async () => {
   await call(db, 'fail', { prev: true, prevAgree: 'NULL', agree: false });
   await assert.rejects(call(db, 'pass', { agree: false }),
     /invalid_probe_status/);
+  await assert.rejects(call(db, 'pass', { prev: true, prevAgree: 'NULL' }),
+    /invalid_probe_status/);
   await assert.rejects(call(db, 'pass', { prevAgree: 'true' }),
     /invalid_probe_status/);
   await assert.rejects(call(db, 'evil'), /invalid_probe_status/);

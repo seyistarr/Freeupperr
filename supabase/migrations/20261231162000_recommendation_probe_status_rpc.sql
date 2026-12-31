@@ -56,7 +56,8 @@ BEGIN
      OR (p_status = 'pass' AND NOT (
         p_current_key_present AND p_current_key_format_ok
         AND p_previous_key_format_ok
-        AND p_previous_hmac_agreement IS DISTINCT FROM false
+        AND (NOT p_previous_key_present
+             OR p_previous_hmac_agreement IS TRUE)
         AND p_trigger_secret_present AND p_trigger_secret_distinct
         AND p_service_role_present AND p_rfc4231_ok
         AND p_hmac_agreement AND p_tamper_rejected)) THEN
