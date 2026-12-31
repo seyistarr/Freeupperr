@@ -452,3 +452,19 @@ test('drift guard: stratum and old-cap JSON mutations also raise', async () => {
     await db.close();
   }
 });
+
+test('drift guard: one mutated leakage occurrence raises (count must be 2)', async () => {
+  const db = await setup();
+  await db.exec(m1a); await db.exec(m1b);
+  await db.exec(`
+    DO $do$ DECLARE v text; BEGIN
+      SELECT pg_get_functiondef(p.oid) INTO v FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public' AND p.proname='rec_home_mmr_shadow_run';
+      EXECUTE regexp_replace(v,
+        'rec_post_readable\\(t\\.post_id::uuid, p_viewer\\)',
+        'rec_post_readable(t.post_id::uuid,  p_viewer)');
+    END $do$;`);
+  await assert.rejects(() => db.exec(fix), /drift/);
+  await db.close();
+});

@@ -172,7 +172,9 @@ BEGIN
   -- not a string a different replace introduces (drift must raise at
   -- apply time, never install a runner that errors at runtime).
   IF v_new NOT LIKE '%shadow_leakage_viewer_context_v1%'
-     OR v_new NOT LIKE '%rec_post_readable_for(t.post_id::uuid, p_viewer)%'
+     OR (length(v_new) - length(replace(v_new,
+          'rec_post_readable_for(t.post_id::uuid, p_viewer)', '')))
+        / length('rec_post_readable_for(t.post_id::uuid, p_viewer)') <> 2
      OR v_new LIKE '%NOT public.rec_post_readable(t.post_id%'
      OR v_new NOT LIKE '%AS engaged_seen_nonown_top20,%'
      OR v_new NOT LIKE '%AS engaged_own_top20,%'
