@@ -1,6 +1,7 @@
 import { invoke } from './adapter.js';
 import { postMedia } from './post-media.js';
 import { runProtectedMaintenance } from './protected-cleanup.js';
+import { runRecShadowTrigger, runScheduled } from './rec-shadow-trigger.js';
 import { releaseHealth } from './release-health.js';
 import '../js/freeupper-routes.js';
 import profilePreview from './generated/api/profile-preview.js';
@@ -27,7 +28,13 @@ function unavailable(status, message, extra = {}) {
   } });
 }
 export default {
-  async scheduled(event, env, ctx) { ctx.waitUntil(runProtectedMaintenance(env)); },
+  async scheduled(event, env, ctx) {
+    // Exact-cron branches, failure-isolated. Shadow branches are
+    // disabled (no fetch) unless their variables are exactly "true";
+    // merging auto-deploys them disabled. Edge Function deploys separately.
+    ctx.waitUntil(runScheduled(event, env,
+      { maintenance: runProtectedMaintenance, trigger: runRecShadowTrigger }));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
