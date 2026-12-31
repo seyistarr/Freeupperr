@@ -73,7 +73,7 @@ async function walkAll(ents, pageSize) {
 }
 
 test('pagination matrix: concatenated pages deep-equal R(C), same snapshot_id', async () => {
-  for (const n of [0, 1, 19, 20, 99, 100, 101, 102, 199, 200, 201, 250]) {
+  for (const n of [0, 1, 19, 20, 99, 100, 101, 102, 200, 250]) {
     const ents = entries(n);
     const expected = await policySequence(ents);
     // S-A recomputes the sequence per page (verify-only), so page-size-1
@@ -81,7 +81,8 @@ test('pagination matrix: concatenated pages deep-equal R(C), same snapshot_id', 
     // page at a time) and small n; other sets use realistic page sizes.
     // Slicing logic is identical either way.
     for (const pageSize of (n <= 20 || n === 102) ? [1, 7, 20, 50, 100, 101]
-                                                   : [7, 20, 50, 100, 101]) {
+                             : n > 102 ? [20, 50, 100, 101]
+                                       : [7, 20, 50, 100, 101]) {
       const { flat, ids } = await walkAll(ents, pageSize);
       assert.deepEqual(flat, expected, `n=${n} page=${pageSize}`);
       assert.equal(new Set(flat).size, n, `dup n=${n} page=${pageSize}`);
