@@ -231,6 +231,21 @@ test('invalid domain: operator rejects duplicates; policy dedupes/clamps/default
     'SELECT public.rec_home_mmr_policy($1::jsonb)',
     [JSON.stringify([{ post_id: 'x', score: 1, ordinal: 0, stratum: 'bogus' }])]),
     /unknown stratum/);
+  // Tightened invalid domain: duplicate ordinals, non-numeric options.
+  await assert.rejects(db.query(
+    'SELECT public.rec_mmr_rank($1::jsonb, $2::jsonb)',
+    [JSON.stringify([{ post_id: 'a', score: 1, ordinal: 0 },
+                     { post_id: 'b', score: 2, ordinal: 0 }]), '{}']),
+    /duplicate ordinal/);
+  await assert.rejects(serverMmr([entry()], { mmr_lambda: '0.5' }),
+    /numeric mmr_lambda/);
+  await assert.rejects(serverMmr([entry()], { mmr_candidate_limit: '80' }),
+    /numeric mmr_lambda/);
+  await assert.rejects(db.query(
+    'SELECT public.rec_home_mmr_policy($1::jsonb)',
+    [JSON.stringify([{ post_id: 'a', score: 1, ordinal: 0, stratum: 'fill' },
+                     { post_id: 'b', score: 2, ordinal: 0, stratum: 'fill' }])]),
+    /duplicate ordinal/);
 });
 
 test('strata mechanics: fill -> old_excess -> recycled -> own_excess', async () => {
@@ -259,4 +274,28 @@ test('strata mechanics: fill -> old_excess -> recycled -> own_excess', async () 
     assert.equal(r.rows[0].ids.length, f.length);
     assert.equal(new Set(r.rows[0].ids).size, f.length);
   }
+});
+
+test('recycled stratum: oldest-seen first is FINAL order, MMR must not reverse', async () => {
+  // Reviewer probe shape: r0 oldest -> r9 newest, scores increasing, so
+  // score/MMR ordering would return r9..r0. Contract requires r0..r9.
+  const recycled = Array.from({ length: 10 }, (_, i) => ({
+    post_id: 'r' + i, user_id: 'ru' + i, score: 10 + i * 9,
+    exploration: 0, topics: [], stratum: 'recycled',
+    last_seen_epoch: 1000 + i * 100, ordinal: i
+  }));
+  const { rows } = await db.query(
+    'SELECT public.rec_home_mmr_policy($1::jsonb) AS ids',
+    [JSON.stringify(recycled)]);
+  assert.deepEqual(rows[0].ids, recycled.map(e => e.post_id));
+  // Mixed strata: recycled segment keeps oldest-first between old/own.
+  const mixed = [
+    { post_id: 'own1', user_id: 'own', score: 99, stratum: 'own_excess', ordinal: 0 },
+    ...recycled.map((e, i) => ({ ...e, ordinal: i + 1 })),
+    { post_id: 'fill1', user_id: 'f', score: 50, stratum: 'fill', ordinal: 11 }
+  ];
+  const r2 = await db.query('SELECT public.rec_home_mmr_policy($1::jsonb) AS ids',
+    [JSON.stringify(mixed)]);
+  assert.deepEqual(r2.rows[0].ids,
+    ['fill1', ...recycled.map(e => e.post_id), 'own1']);
 });

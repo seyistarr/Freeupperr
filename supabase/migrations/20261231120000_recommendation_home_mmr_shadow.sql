@@ -9,8 +9,13 @@
 -- first-in-pool tie behaviour use that ordinal, never post-id ordering.
 -- Layer B: public.rec_home_mmr_policy applies strata segmentation
 -- fill -> old_excess -> recycled -> own_excess, MMR within each stratum
--- in fixed 100-blocks, then concatenation. Policy divergence from
--- whole-pool client MMR is deliberate and measured in G2 shadow, not G1.
+-- in fixed 100-blocks (recycled excepted: oldest-seen first is its final
+-- order, MMR must not re-sort it), then concatenation. Policy divergence
+-- from whole-pool client MMR is deliberate and measured in G2 shadow.
+-- Pagination is S-A stateless verify-only: no stored snapshots. The
+-- signed cursor carries the immutable snapshot_id + input fingerprint;
+-- each page recomputes from caller-supplied entries and slices only on
+-- exact fingerprint/snapshot match, otherwise it resets.
 
 create or replace function public.rec_mmr_similarity(a jsonb, b jsonb)
 returns double precision
@@ -62,6 +67,7 @@ declare
   best int; best_objective double precision;
   objective double precision; max_sim double precision; sim double precision;
   a_topics text[]; b_topics text[]; inter int; t text;
+  n_entries int; sims double precision[]; cidx int[]; recent_counts int[];
 begin
   if entries is null or jsonb_typeof(entries) <> 'array' then
     raise exception 'rec_mmr_rank: entries must be a jsonb array';
@@ -71,11 +77,28 @@ begin
     raise exception 'rec_mmr_rank: duplicate post_id (dedupe upstream)';
   end if;
   if exists (select 1 from jsonb_array_elements(entries) e
-             where e->>'post_id' is null or e->>'ordinal' is null
-                or jsonb_typeof(e->'score') <> 'number') then
-    raise exception 'rec_mmr_rank: post_id, ordinal and numeric score are required';
+             where e->>'post_id' is null
+                or jsonb_typeof(e->'ordinal') <> 'number'
+                or (e->>'ordinal')::double precision <> floor((e->>'ordinal')::double precision)
+                or jsonb_typeof(e->'score') <> 'number'
+                or (e ? 'exploration' and e->'exploration' <> 'null'::jsonb
+                    and jsonb_typeof(e->'exploration') <> 'number')
+                or (e ? 'topics' and e->'topics' <> 'null'::jsonb
+                    and jsonb_typeof(e->'topics') <> 'array')) then
+    raise exception 'rec_mmr_rank: post_id, integer ordinal, numeric score/exploration and array topics are required';
+  end if;
+  if (select count(*) from jsonb_array_elements(entries)) <>
+     (select count(distinct (e->>'ordinal')::int) from jsonb_array_elements(entries) e) then
+    raise exception 'rec_mmr_rank: duplicate ordinal (canonical input requires unique ordinals)';
   end if;
   options := coalesce(options, '{}'::jsonb);
+  if jsonb_typeof(options) <> 'object'
+     or (options ? 'mmr_lambda' and options->'mmr_lambda' <> 'null'::jsonb
+         and jsonb_typeof(options->'mmr_lambda') <> 'number')
+     or (options ? 'mmr_candidate_limit'
+         and jsonb_typeof(options->'mmr_candidate_limit') <> 'number') then
+    raise exception 'rec_mmr_rank: options must be an object with numeric mmr_lambda/mmr_candidate_limit';
+  end if;
   if options ? 'mmr_lambda' then
     lambda := case when jsonb_typeof(options->'mmr_lambda') = 'number'
                    then greatest(0, least(1, (options->>'mmr_lambda')::double precision))
@@ -97,6 +120,7 @@ begin
     into ids, users, sounds, medias, scores, expls, topics_csv
     from jsonb_array_elements(entries) e;
   if ids is null then return '[]'::jsonb; end if;
+  n_entries := array_length(ids, 1);
 
   -- Stable score-descending shortlist order via explicit ordinal.
   select array_agg(g order by scores[g] desc, g asc) into remaining
@@ -108,6 +132,43 @@ begin
       creator_order := creator_order || creator;
       creator_counts := creator_counts || 1;
     else creator_counts[cpos] := creator_counts[cpos] + 1; end if;
+  end loop;
+
+  -- Precompute creator index per entry and the symmetric similarity
+  -- matrix once (identical arithmetic to per-pair computation; this is
+  -- a performance optimisation only, equivalence fixtures prove it).
+  cidx := array_fill(0, array[n_entries]);
+  for i in 1..n_entries loop
+    cidx[i] := array_position(creator_order,
+                 coalesce(nullif(users[i], ''), '__unknown__'));
+  end loop;
+  sims := array_fill(0::double precision, array[n_entries * n_entries]);
+  for i in 1..n_entries loop
+    a_topics := case when topics_csv[i] = '' then '{}'::text[]
+                     else string_to_array(topics_csv[i], chr(31)) end;
+    for j in i+1..n_entries loop
+      sim := 0;
+      if nullif(users[i],'') is not null and users[i] = users[j] then
+        sim := sim + 0.55; end if;
+      b_topics := case when topics_csv[j] = '' then '{}'::text[]
+                       else string_to_array(topics_csv[j], chr(31)) end;
+      if coalesce(array_length(a_topics,1),0) > 0
+         and coalesce(array_length(b_topics,1),0) > 0 then
+        inter := 0;
+        foreach t in array a_topics loop
+          if t = any (b_topics) then inter := inter + 1; end if;
+        end loop;
+        sim := sim + 0.30 * (inter::double precision /
+          (array_length(a_topics,1) + array_length(b_topics,1) - inter));
+      end if;
+      if nullif(sounds[i],'') is not null and sounds[i] = sounds[j] then
+        sim := sim + 0.15; end if;
+      if nullif(medias[i],'') is not null and medias[i] = medias[j] then
+        sim := sim + 0.08; end if;
+      sim := greatest(0, least(1, sim));
+      sims[(i-1)*n_entries + j] := sim;
+      sims[(j-1)*n_entries + i] := sim;
+    end loop;
   end loop;
 
   while coalesce(array_length(remaining,1),0) > 0 loop
@@ -167,53 +228,23 @@ begin
 
     recent := case when position = 0 then '{}'::int[]
                    else selected[greatest(1, position-8):position] end;
+    recent_counts := array_fill(0, array[array_length(creator_order,1)]);
+    foreach j in array recent loop
+      recent_counts[cidx[j]] := recent_counts[cidx[j]] + 1;
+    end loop;
     all_break := true;
     foreach idx in array pool loop
-      recent_count := 0;
-      foreach j in array recent loop
-        if coalesce(nullif(users[j],''),'__unknown__') =
-           coalesce(nullif(users[idx],''),'__unknown__') then
-          recent_count := recent_count + 1;
-        end if;
-      end loop;
-      if recent_count < 2 then all_break := false; exit; end if;
+      if recent_counts[cidx[idx]] < 2 then all_break := false; exit; end if;
     end loop;
 
     best := null; best_objective := '-Infinity'::double precision;
     foreach idx in array pool loop
-      recent_count := 0;
-      foreach j in array recent loop
-        if coalesce(nullif(users[j],''),'__unknown__') =
-           coalesce(nullif(users[idx],''),'__unknown__') then
-          recent_count := recent_count + 1;
-        end if;
-      end loop;
-      breaks := recent_count >= 2;
+      breaks := recent_counts[cidx[idx]] >= 2;
       if breaks and not all_break and not urgent_dominant then continue; end if;
       max_sim := 0;
       if has_last then
-        a_topics := case when topics_csv[idx] = '' then '{}'::text[]
-                         else string_to_array(topics_csv[idx], chr(31)) end;
         foreach j in array recent loop
-          sim := 0;
-          if nullif(users[idx],'') is not null and users[idx] = users[j] then
-            sim := sim + 0.55; end if;
-          b_topics := case when topics_csv[j] = '' then '{}'::text[]
-                           else string_to_array(topics_csv[j], chr(31)) end;
-          if coalesce(array_length(a_topics,1),0) > 0
-             and coalesce(array_length(b_topics,1),0) > 0 then
-            inter := 0;
-            foreach t in array a_topics loop
-              if t = any (b_topics) then inter := inter + 1; end if;
-            end loop;
-            sim := sim + 0.30 * (inter::double precision /
-              (array_length(a_topics,1) + array_length(b_topics,1) - inter));
-          end if;
-          if nullif(sounds[idx],'') is not null and sounds[idx] = sounds[j] then
-            sim := sim + 0.15; end if;
-          if nullif(medias[idx],'') is not null and medias[idx] = medias[j] then
-            sim := sim + 0.08; end if;
-          sim := greatest(0, least(1, sim));
+          sim := sims[(idx-1)*n_entries + j];
           if sim > max_sim then max_sim := sim; end if;
         end loop;
       end if;
@@ -268,6 +299,22 @@ begin
                ('fill', 'old_excess', 'recycled', 'own_excess')) then
     raise exception 'rec_home_mmr_policy: unknown stratum';
   end if;
+  if exists (select 1 from jsonb_array_elements(entries) e
+             where e->>'post_id' is null
+                or jsonb_typeof(e->'ordinal') <> 'number'
+                or (e->>'ordinal')::double precision <> floor((e->>'ordinal')::double precision)
+                or (e ? 'score' and e->'score' <> 'null'::jsonb
+                    and jsonb_typeof(e->'score') <> 'number')
+                or (e ? 'exploration' and e->'exploration' <> 'null'::jsonb
+                    and jsonb_typeof(e->'exploration') <> 'number')
+                or (e ? 'last_seen_epoch' and e->'last_seen_epoch' <> 'null'::jsonb
+                    and jsonb_typeof(e->'last_seen_epoch') <> 'number')) then
+    raise exception 'rec_home_mmr_policy: post_id, integer ordinal and numeric score/exploration/last_seen_epoch are required';
+  end if;
+  if (select count(*) from jsonb_array_elements(entries)) <>
+     (select count(distinct (e->>'ordinal')::int) from jsonb_array_elements(entries) e) then
+    raise exception 'rec_home_mmr_policy: duplicate ordinal';
+  end if;
 
   -- Dedupe first occurrence (lowest ordinal), clamp, default exploration.
   select coalesce(jsonb_agg(e order by (e->>'ordinal')::int), '[]'::jsonb)
@@ -297,6 +344,15 @@ begin
        where coalesce(e->>'stratum', 'fill') = stratum_name;
     end if;
 
+    if stratum_name = 'recycled' then
+      -- Oldest-seen first is the FINAL recycled order (G0 contract);
+      -- MMR must not re-sort this stratum by score.
+      result := result || coalesce(
+        (select jsonb_agg(e->>'post_id' order by ord)
+           from jsonb_array_elements(stratum_entries) with ordinality as t(e, ord)),
+        '[]'::jsonb);
+      continue;
+    end if;
     block_start := 0;
     while block_start < jsonb_array_length(stratum_entries) loop
       select coalesce(jsonb_agg(
@@ -312,41 +368,115 @@ begin
 end;
 $$;
 
--- Immutable snapshot pagination (P-A). A snapshot preserves the exact
--- ordered candidate sequence and the exact ranking inputs that produced
--- it. Every page cursor references the same immutable snapshot_id;
--- signing prevents tampering, snapshot identity freezes the set.
--- Stored-snapshot rows are private: RLS on, no client policies/grants.
-create table if not exists public.rec_ranking_snapshots (
-  snapshot_id uuid primary key,
-  viewer_id uuid not null,
-  surface text not null,
-  tab text not null default '',
-  ranking_version text not null,
-  sequence jsonb not null,
-  inputs jsonb not null,
-  inputs_hash text not null,
-  created_at timestamptz not null,
-  expires_at timestamptz not null
-);
-alter table public.rec_ranking_snapshots enable row level security;
-revoke all on public.rec_ranking_snapshots from public, anon, authenticated;
-grant select, insert, delete on public.rec_ranking_snapshots to service_role;
+-- Immutable snapshot pagination (P-A, S-A stateless verify-only).
+-- No stored snapshots: nothing is persisted. Page 1 derives an immutable
+-- snapshot_id from viewer/surface/tab/ranking_version + the exact input
+-- fingerprint + creation epoch, and returns a signed cursor carrying
+-- that snapshot_id and fingerprint. Every later page must present the
+-- same cursor AND the same candidate entries; the server recomputes the
+-- ranked sequence and slices it only when fingerprint, snapshot_id,
+-- viewer/surface/tab/version binding, offset/last binding and expiry all
+-- match exactly. Any mutation, expiry, replay or mismatch returns a
+-- reset status and never a slice of a different sequence; the client
+-- restarts at page one replacing -- never appending to -- the old feed.
+-- Signing prevents tampering; snapshot identity + fingerprint freeze
+-- the candidate set. Signing is proper HMAC-SHA-256 (RFC 2104, built on
+-- the sha256() primitive so no pgcrypto extension is required) and the
+-- cursor is base64url without padding/newlines.
+-- Key handling: the signing key is a service-role-only function
+-- parameter, provisioned from a server secret at G2/M1, never sent to
+-- clients and never stored in the database. Rotation: create cursors
+-- with the current key; page verification also accepts one previous key
+-- (p_previous_signing_key) during the 15-minute TTL overlap, then the
+-- previous key is retired and its cursors reset to page one.
 
-create or replace function public.rec_snapshot_cursor(
-  p_snapshot_id uuid, p_offset int, p_last_post_id text,
-  p_ranking_version text, p_expires_at timestamptz, p_signing_key text)
+create or replace function public.rec_hmac_sha256_hex(p_key text, p_message text)
 returns text
 language plpgsql immutable
 set search_path = ''
 as $$
 declare
-  payload jsonb := jsonb_build_object(
-    'sid', p_snapshot_id, 'off', p_offset, 'last', p_last_post_id,
-    'rv', p_ranking_version, 'exp', extract(epoch from p_expires_at)::bigint);
-  sig text := encode(sha256(convert_to(p_signing_key || '.' || payload::text, 'UTF8')), 'hex');
+  k bytea := convert_to(p_key, 'UTF8');
+  ipad bytea := ''::bytea;
+  opad bytea := ''::bytea;
+  i int;
 begin
-  return encode(convert_to((payload || jsonb_build_object('sig', sig))::text, 'UTF8'), 'base64');
+  if p_key is null or p_key = '' then
+    raise exception 'rec_hmac_sha256_hex: signing key required';
+  end if;
+  if length(k) > 64 then k := sha256(k); end if;
+  if length(k) < 64 then
+    k := k || decode(repeat('00', 64 - length(k)), 'hex');
+  end if;
+  for i in 0..63 loop
+    ipad := ipad || decode(lpad(to_hex(get_byte(k, i) # 54), 2, '0'), 'hex');
+    opad := opad || decode(lpad(to_hex(get_byte(k, i) # 92), 2, '0'), 'hex');
+  end loop;
+  return encode(sha256(opad || sha256(ipad || convert_to(p_message, 'UTF8'))), 'hex');
+end;
+$$;
+
+create or replace function public.rec_b64url_encode(p_data bytea)
+returns text
+language sql immutable
+set search_path = ''
+as $$
+  select translate(encode(p_data, 'base64'), '+/' || chr(10) || '=', '-_');
+$$;
+
+create or replace function public.rec_b64url_decode(p_text text)
+returns bytea
+language plpgsql immutable
+set search_path = ''
+as $$
+declare
+  s text := translate(p_text, '-_', '+/');
+begin
+  if p_text is null or p_text !~ '^[A-Za-z0-9_-]+$' then
+    raise exception 'rec_b64url_decode: invalid base64url';
+  end if;
+  s := s || repeat('=', (4 - length(s) % 4) % 4);
+  return decode(s, 'base64');
+end;
+$$;
+
+create or replace function public.rec_snapshot_inputs_hash(p_entries jsonb)
+returns text
+language sql immutable
+set search_path = ''
+as $$
+  select encode(sha256(convert_to(p_entries::text, 'UTF8')), 'hex');
+$$;
+
+create or replace function public.rec_snapshot_id(
+  p_viewer_id uuid, p_surface text, p_tab text, p_ranking_version text,
+  p_inputs_hash text, p_created_epoch bigint)
+returns uuid
+language plpgsql immutable
+set search_path = ''
+as $$
+declare
+  h text := encode(sha256(convert_to(
+    p_viewer_id::text || '|' || p_surface || '|' || coalesce(p_tab, '') || '|' ||
+    p_ranking_version || '|' || p_inputs_hash || '|' || p_created_epoch::text,
+    'UTF8')), 'hex');
+begin
+  return (substr(h, 1, 8) || '-' || substr(h, 9, 4) || '-4' || substr(h, 14, 3) ||
+          '-a' || substr(h, 18, 3) || '-' || substr(h, 21, 12))::uuid;
+end;
+$$;
+
+create or replace function public.rec_snapshot_cursor(
+  p_payload jsonb, p_signing_key text)
+returns text
+language plpgsql immutable
+set search_path = ''
+as $$
+declare
+  sig text := public.rec_hmac_sha256_hex(p_signing_key, p_payload::text);
+begin
+  return public.rec_b64url_encode(
+    convert_to((p_payload || jsonb_build_object('sig', sig))::text, 'UTF8'));
 end;
 $$;
 
@@ -355,122 +485,144 @@ create or replace function public.rec_snapshot_create(
   p_entries jsonb, p_signing_key text, p_now timestamptz default now(),
   p_page_size int default 20)
 returns jsonb
-language plpgsql
+language plpgsql immutable
 set search_path = ''
 as $$
 declare
-  v_id uuid := gen_random_uuid();
   v_sequence jsonb := public.rec_home_mmr_policy(p_entries);
+  v_hash text := public.rec_snapshot_inputs_hash(p_entries);
+  v_iat bigint := extract(epoch from p_now)::bigint;
   v_expires timestamptz := p_now + interval '15 minutes';
+  v_id uuid := public.rec_snapshot_id(p_viewer_id, p_surface, p_tab,
+                 p_ranking_version, v_hash, v_iat);
+  v_size int := greatest(1, p_page_size);
   v_page jsonb;
+  v_payload jsonb;
 begin
-  insert into public.rec_ranking_snapshots
-    (snapshot_id, viewer_id, surface, tab, ranking_version, sequence,
-     inputs, inputs_hash, created_at, expires_at)
-  values (v_id, p_viewer_id, p_surface, coalesce(p_tab, ''), p_ranking_version,
-     v_sequence, p_entries,
-     encode(sha256(convert_to(p_entries::text, 'UTF8')), 'hex'),
-     p_now, v_expires);
   select coalesce(jsonb_agg(e order by ord), '[]'::jsonb) into v_page
     from jsonb_array_elements(v_sequence) with ordinality as t(e, ord)
-   where ord <= greatest(1, p_page_size);
+   where ord <= v_size;
+  v_payload := jsonb_build_object(
+    'sid', v_id, 'ih', v_hash,
+    'vh', substr(encode(sha256(convert_to(p_viewer_id::text, 'UTF8')), 'hex'), 1, 32),
+    'surf', p_surface, 'tab', coalesce(p_tab, ''), 'rv', p_ranking_version,
+    'iat', v_iat, 'exp', extract(epoch from v_expires)::bigint,
+    'off', v_size, 'last', v_sequence->>(v_size - 1));
   return jsonb_build_object(
-    'status', 'ok', 'snapshot_id', v_id, 'ranking_version', p_ranking_version,
-    'expires_at', v_expires, 'page', v_page,
-    'total', jsonb_array_length(v_sequence),
-    'next_cursor', case when jsonb_array_length(v_sequence) > greatest(1, p_page_size)
-      then public.rec_snapshot_cursor(v_id, greatest(1, p_page_size),
-             v_sequence->>(greatest(1, p_page_size) - 1),
-             p_ranking_version, v_expires, p_signing_key) end);
+    'status', 'ok', 'snapshot_id', v_id, 'inputs_hash', v_hash,
+    'ranking_version', p_ranking_version, 'expires_at', v_expires,
+    'page', v_page, 'total', jsonb_array_length(v_sequence),
+    'next_cursor', case when jsonb_array_length(v_sequence) > v_size
+      then public.rec_snapshot_cursor(v_payload, p_signing_key) end);
 end;
 $$;
 
--- Page fetch: verifies signature, snapshot identity, viewer/surface/tab/
--- version scope, expiry, offset/last binding, and (when supplied) that
--- current inputs still hash to the frozen inputs. Any mismatch returns a
--- reset status and never a slice of a different sequence.
+-- Page fetch (verify-only): caller re-presents the candidate entries;
+-- recomputation must reproduce the exact frozen fingerprint, snapshot
+-- identity and sequence, otherwise reset. p_current_entries is therefore
+-- required in effect: omitting it cannot prove the frozen set, so it
+-- resets rather than slicing unverified content.
 create or replace function public.rec_snapshot_page(
   p_cursor text, p_viewer_id uuid, p_surface text, p_tab text,
   p_ranking_version text, p_signing_key text,
   p_now timestamptz default now(), p_page_size int default 20,
-  p_current_entries jsonb default null)
+  p_current_entries jsonb default null,
+  p_previous_signing_key text default null)
 returns jsonb
-language plpgsql
+language plpgsql immutable
 set search_path = ''
 as $$
 declare
   payload jsonb;
-  snap public.rec_ranking_snapshots%rowtype;
+  v_sequence jsonb;
+  v_hash text;
   v_offset int;
+  v_size int := greatest(1, p_page_size);
   v_page jsonb;
-  expected_sig text;
+  v_payload jsonb;
 begin
   begin
-    payload := convert_from(decode(p_cursor, 'base64'), 'UTF8')::jsonb;
+    payload := convert_from(public.rec_b64url_decode(p_cursor), 'UTF8')::jsonb;
   exception when others then
     return jsonb_build_object('status', 'snapshot_changed');
   end;
-  expected_sig := encode(sha256(convert_to(p_signing_key || '.' ||
-    (payload - 'sig')::text, 'UTF8')), 'hex');
-  if payload->>'sig' is distinct from expected_sig
-     or payload->>'rv' is distinct from p_ranking_version then
+  if payload->>'sig' is distinct from
+       public.rec_hmac_sha256_hex(p_signing_key, (payload - 'sig')::text)
+     and (p_previous_signing_key is null or payload->>'sig' is distinct from
+       public.rec_hmac_sha256_hex(p_previous_signing_key, (payload - 'sig')::text)) then
     return jsonb_build_object('status', 'snapshot_changed');
   end if;
-  select * into snap from public.rec_ranking_snapshots
-   where snapshot_id = (payload->>'sid')::uuid;
-  if not found or snap.viewer_id <> p_viewer_id
-     or snap.surface <> p_surface or snap.tab <> coalesce(p_tab, '')
-     or snap.ranking_version <> p_ranking_version then
+  if payload->>'rv' is distinct from p_ranking_version
+     or payload->>'surf' is distinct from p_surface
+     or payload->>'tab' is distinct from coalesce(p_tab, '')
+     or payload->>'vh' is distinct from
+        substr(encode(sha256(convert_to(p_viewer_id::text, 'UTF8')), 'hex'), 1, 32) then
     return jsonb_build_object('status', 'snapshot_changed');
   end if;
-  if p_now >= snap.expires_at
-     or extract(epoch from p_now)::bigint >= (payload->>'exp')::bigint then
+  if extract(epoch from p_now)::bigint >= (payload->>'exp')::bigint then
     return jsonb_build_object('status', 'snapshot_expired',
-                              'snapshot_id', snap.snapshot_id);
+                              'snapshot_id', payload->>'sid');
   end if;
-  if p_current_entries is not null
-     and encode(sha256(convert_to(p_current_entries::text, 'UTF8')), 'hex')
-         <> snap.inputs_hash then
+  if p_current_entries is null then
     return jsonb_build_object('status', 'snapshot_changed',
-                              'snapshot_id', snap.snapshot_id);
+                              'snapshot_id', payload->>'sid');
   end if;
+  v_hash := public.rec_snapshot_inputs_hash(p_current_entries);
+  if v_hash is distinct from payload->>'ih'
+     or public.rec_snapshot_id(p_viewer_id, p_surface, p_tab, p_ranking_version,
+          v_hash, (payload->>'iat')::bigint)::text is distinct from payload->>'sid' then
+    return jsonb_build_object('status', 'snapshot_changed',
+                              'snapshot_id', payload->>'sid');
+  end if;
+  v_sequence := public.rec_home_mmr_policy(p_current_entries);
   v_offset := (payload->>'off')::int;
-  if v_offset < 0 or v_offset > jsonb_array_length(snap.sequence)
-     or (v_offset > 0 and snap.sequence->>(v_offset - 1) is distinct from payload->>'last') then
+  if v_offset < 0 or v_offset > jsonb_array_length(v_sequence)
+     or (v_offset > 0 and v_sequence->>(v_offset - 1) is distinct from payload->>'last') then
     return jsonb_build_object('status', 'snapshot_changed',
-                              'snapshot_id', snap.snapshot_id);
+                              'snapshot_id', payload->>'sid');
   end if;
   select coalesce(jsonb_agg(e order by ord), '[]'::jsonb) into v_page
-    from jsonb_array_elements(snap.sequence) with ordinality as t(e, ord)
-   where ord > v_offset and ord <= v_offset + greatest(1, p_page_size);
+    from jsonb_array_elements(v_sequence) with ordinality as t(e, ord)
+   where ord > v_offset and ord <= v_offset + v_size;
+  v_payload := (payload - 'sig') || jsonb_build_object(
+    'off', v_offset + v_size,
+    'last', v_sequence->>(v_offset + v_size - 1));
   return jsonb_build_object(
-    'status', 'ok', 'snapshot_id', snap.snapshot_id,
-    'ranking_version', snap.ranking_version, 'expires_at', snap.expires_at,
-    'page', v_page, 'total', jsonb_array_length(snap.sequence),
+    'status', 'ok', 'snapshot_id', payload->>'sid', 'inputs_hash', v_hash,
+    'ranking_version', p_ranking_version,
+    'expires_at', to_timestamp((payload->>'exp')::bigint),
+    'page', v_page, 'total', jsonb_array_length(v_sequence),
     'next_cursor', case
-      when v_offset + greatest(1, p_page_size) < jsonb_array_length(snap.sequence)
-      then public.rec_snapshot_cursor(snap.snapshot_id,
-             v_offset + greatest(1, p_page_size),
-             snap.sequence->>(v_offset + greatest(1, p_page_size) - 1),
-             snap.ranking_version, snap.expires_at, p_signing_key) end);
+      when v_offset + v_size < jsonb_array_length(v_sequence)
+      then public.rec_snapshot_cursor(v_payload, p_signing_key) end);
 end;
 $$;
 
 revoke all on function public.rec_mmr_similarity(jsonb, jsonb) from public, anon, authenticated;
 revoke all on function public.rec_mmr_rank(jsonb, jsonb) from public, anon, authenticated;
 revoke all on function public.rec_home_mmr_policy(jsonb) from public, anon, authenticated;
-revoke all on function public.rec_snapshot_cursor(uuid, int, text, text, timestamptz, text)
+revoke all on function public.rec_hmac_sha256_hex(text, text) from public, anon, authenticated;
+revoke all on function public.rec_b64url_encode(bytea) from public, anon, authenticated;
+revoke all on function public.rec_b64url_decode(text) from public, anon, authenticated;
+revoke all on function public.rec_snapshot_inputs_hash(jsonb) from public, anon, authenticated;
+revoke all on function public.rec_snapshot_id(uuid, text, text, text, text, bigint)
   from public, anon, authenticated;
+revoke all on function public.rec_snapshot_cursor(jsonb, text) from public, anon, authenticated;
 revoke all on function public.rec_snapshot_create(uuid, text, text, text, jsonb, text, timestamptz, int)
   from public, anon, authenticated;
-revoke all on function public.rec_snapshot_page(text, uuid, text, text, text, text, timestamptz, int, jsonb)
+revoke all on function public.rec_snapshot_page(text, uuid, text, text, text, text, timestamptz, int, jsonb, text)
   from public, anon, authenticated;
 grant execute on function public.rec_mmr_similarity(jsonb, jsonb) to service_role;
 grant execute on function public.rec_mmr_rank(jsonb, jsonb) to service_role;
 grant execute on function public.rec_home_mmr_policy(jsonb) to service_role;
-grant execute on function public.rec_snapshot_cursor(uuid, int, text, text, timestamptz, text)
+grant execute on function public.rec_hmac_sha256_hex(text, text) to service_role;
+grant execute on function public.rec_b64url_encode(bytea) to service_role;
+grant execute on function public.rec_b64url_decode(text) to service_role;
+grant execute on function public.rec_snapshot_inputs_hash(jsonb) to service_role;
+grant execute on function public.rec_snapshot_id(uuid, text, text, text, text, bigint)
   to service_role;
+grant execute on function public.rec_snapshot_cursor(jsonb, text) to service_role;
 grant execute on function public.rec_snapshot_create(uuid, text, text, text, jsonb, text, timestamptz, int)
   to service_role;
-grant execute on function public.rec_snapshot_page(text, uuid, text, text, text, text, timestamptz, int, jsonb)
+grant execute on function public.rec_snapshot_page(text, uuid, text, text, text, text, timestamptz, int, jsonb, text)
   to service_role;
