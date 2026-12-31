@@ -47,7 +47,19 @@ async function setup() {
       surface text DEFAULT 'home', metrics jsonb,
       created_at timestamptz DEFAULT now());
     CREATE TABLE public.posts(id uuid PRIMARY KEY, user_id uuid,
-      created_at timestamptz DEFAULT now());
+      created_at timestamptz DEFAULT now(), media_type text,
+      sound_id uuid, is_hidden boolean DEFAULT false);
+    CREATE TABLE public.profile_setup(user_id uuid PRIMARY KEY,
+      home_country_code text);
+    CREATE TABLE public.user_interests(user_id uuid, interest_key text,
+      dismissed_at timestamptz, PRIMARY KEY(user_id,interest_key));
+    CREATE TABLE public.post_location_snapshots(post_id uuid PRIMARY KEY,
+      loc_country text);
+    CREATE TABLE public.post_impressions(id bigint GENERATED ALWAYS AS
+      IDENTITY PRIMARY KEY, user_id uuid, post_id uuid);
+    CREATE FUNCTION public.rec_post_readable(uuid, uuid) RETURNS boolean
+    LANGUAGE sql STABLE AS $$ SELECT EXISTS (SELECT 1 FROM public.posts
+      WHERE id=$1 AND NOT is_hidden) $$;
     CREATE TABLE public.post_topics(post_id uuid, topic_key text,
       PRIMARY KEY(post_id,topic_key));
     CREATE TABLE public.user_seen_posts(user_id uuid, post_id uuid,
@@ -77,7 +89,17 @@ async function setup() {
     const age = i > 25 ? 120 : i;
     rows.push(`('${post(i)}','${author}',now()-interval '${age} days')`);
   }
-  await db.exec(`INSERT INTO public.posts VALUES ${rows.join(',')};
+  await db.exec(`INSERT INTO public.posts(id,user_id,created_at) VALUES ${rows.join(',')};
+    UPDATE public.posts SET media_type='video',
+      sound_id='00000000-0000-4000-8000-000000000301'
+      WHERE id IN ('${post(6)}','${post(7)}');
+    UPDATE public.posts SET media_type='image' WHERE media_type IS NULL;
+    INSERT INTO public.profile_setup VALUES ('${viewer}','NG');
+    INSERT INTO public.user_interests VALUES ('${viewer}','football',NULL);
+    INSERT INTO public.post_topics VALUES
+      ('${post(6)}','football'),('${post(7)}','music');
+    INSERT INTO public.post_location_snapshots
+      SELECT id,'NG' FROM public.posts;
     INSERT INTO public.user_seen_posts VALUES
       ('${viewer}','${post(10)}',now()-interval '5 days',false,'preview'),
       ('${viewer}','${post(11)}',now()-interval '4 days',false,'preview'),
@@ -145,6 +167,28 @@ test('non-allowlist viewer skipped; allowlist run aggregate guardrails', async (
   assert.equal(m.engaged_recycled, 0);
   assert.equal(m.recycled_count, 2);
   assert.equal(m.snapshot_reset, false);
+  assert.equal(m.snapshot_page1_matches_ranked, true);
+  assert.equal(m.snapshot_page2_matches_ranked, true);
+  assert.equal(m.snapshot_duplicates, 0);
+  assert.equal(m.snapshot_gaps, 0);
+  assert.equal(m.strata_violations, 0);
+  assert.equal(m.recycled_order_violations, 0);
+  assert.equal(m.leakage_top20, 0);
+  assert.equal(m.seen_repeat_top20, 0);
+  assert.ok(m.top_author_share_top20 > 0 && m.top_author_share_top20 <= 1);
+  assert.ok(m.author_count_top20 >= 2);
+  assert.ok(m.median_age_days_top20 >= 0);
+  assert.ok(m.pool_shares_top20.home >= 1);
+  assert.ok(m.kendall_tau_pre >= -1 && m.kendall_tau_pre <= 1);
+  assert.ok(m.rbo_top20_pre > 0 && m.rbo_top20_pre <= 1);
+  assert.equal(m.interest_available, true);
+  assert.equal(m.location_available, true);
+  assert.equal(m.location_share_mmr_top20, 1);
+  assert.ok(m.interest_drop_pp <= 100);
+  assert.equal(m.simulated_v6_inputs.media_type_present, 30);
+  assert.equal(m.simulated_v6_inputs.sound_id_present, 2);
+  assert.equal(m.simulated_v6_inputs.exploration, 'derived_client_formula');
+  assert.equal(m.simulated_v6_inputs.client_local_signals, 'unavailable');
   assert.ok(!JSON.stringify(m).includes(post(1)), 'no post ids in metrics');
   const health = await q(db,
     `SELECT public.rec_home_mmr_shadow_health(7) AS h`);
@@ -202,4 +246,91 @@ test('idempotent re-apply keeps defaults and profile disabled', async () => {
   const cfg = await q(db, `SELECT value FROM public.rec_config
     WHERE key='home_mmr_shadow_enabled'`);
   assert.equal(cfg[0].value, false);
+});
+
+async function enable(db) {
+  await db.exec(`UPDATE public.rec_config SET value='true'
+      WHERE key='home_mmr_shadow_enabled';
+    UPDATE public.rec_shadow_profiles SET enabled=true
+      WHERE variant='candidate_mmr';`);
+}
+
+test('sample rate honoured: 0 runs nobody, partial subset, 1 all', async () => {
+  const db = await setup(); await enable(db);
+  // 19 extra allowlist viewers with deliveries (20 total).
+  let users = [], allow = [`'${viewer}'`], deliveries = [];
+  for (let i = 0; i < 19; i++) {
+    const u = `00000000-0000-4000-8000-0000000010${String(i).padStart(2,'0')}`;
+    users.push(`('${u}')`); allow.push(`'${u}'`);
+    deliveries.push(`('${u}','${post(1)}')`);
+  }
+  await db.exec(`INSERT INTO auth.users VALUES ${users.join(',')};
+    UPDATE public.rec_home_cohort_config
+      SET allowlist = ARRAY[${allow.join(',')}]::uuid[];
+    INSERT INTO public.rec_candidate_deliveries(user_id,post_id)
+      VALUES ${deliveries.join(',')}
+      ON CONFLICT DO NOTHING;
+    UPDATE public.rec_config SET value='0'
+      WHERE key='home_mmr_shadow_sample_rate';`);
+  let r = await q(db, `SELECT public.rec_home_mmr_shadow_sample('${KEY}') AS r`);
+  assert.equal(r[0].r.ran, 0);
+  assert.equal(r[0].r.sampled_out, 20);
+  await db.exec(`UPDATE public.rec_config SET value='0.5'
+    WHERE key='home_mmr_shadow_sample_rate';`);
+  r = await q(db, `SELECT public.rec_home_mmr_shadow_sample('${KEY}') AS r`);
+  assert.ok(r[0].r.ran > 0 && r[0].r.ran < 20,
+    `partial ran ${r[0].r.ran}`);
+  assert.equal(r[0].r.ran + r[0].r.sampled_out, 20);
+  // Clear dedupe window, rate 1 runs everyone eligible.
+  await db.exec(`DELETE FROM public.rec_shadow_runs;
+    UPDATE public.rec_config SET value='1'
+      WHERE key='home_mmr_shadow_sample_rate';`);
+  r = await q(db, `SELECT public.rec_home_mmr_shadow_sample('${KEY}') AS r`);
+  assert.equal(r[0].r.ran, 20);
+  assert.equal(r[0].r.sampled_out, 0);
+});
+
+test('health sessions count ok runs only; bounds breach flagged', async () => {
+  const db = await setup(); await enable(db);
+  await q(db, `SELECT public.rec_home_mmr_shadow_run('${viewer}',NULL) AS r`);
+  let h = await q(db, `SELECT public.rec_home_mmr_shadow_health(7) AS h`);
+  assert.equal(h[0].h.ok_runs, 0);
+  assert.equal(h[0].h.sessions, 0, 'secret-unconfigured must not count');
+  await q(db, `SELECT public.rec_home_mmr_shadow_run('${viewer}','${KEY}') AS r`);
+  h = await q(db, `SELECT public.rec_home_mmr_shadow_health(7) AS h`);
+  assert.equal(h[0].h.ok_runs, 1);
+  assert.equal(h[0].h.sessions, 1);
+  assert.equal(h[0].h.latency_bound_breached, false);
+  await db.exec(`UPDATE public.rec_config SET value='0'
+    WHERE key='home_mmr_shadow_latency_p95_bound_ms';`);
+  h = await q(db, `SELECT public.rec_home_mmr_shadow_health(7) AS h`);
+  assert.equal(h[0].h.latency_bound_breached, true);
+});
+
+test('leakage measured: hidden candidate in feed counts, not hardcoded', async () => {
+  const db = await setup(); await enable(db);
+  await db.exec(`UPDATE public.posts SET is_hidden=true WHERE id='${post(6)}'`);
+  const run = await q(db,
+    `SELECT public.rec_home_mmr_shadow_run('${viewer}','${KEY}') AS r`);
+  assert.equal(run[0].r.status, 'ok');
+  assert.ok(run[0].r.leakage_total >= 1,
+    `leakage_total ${run[0].r.leakage_total}`);
+});
+
+test('error recording never raises for nonexistent viewer', async () => {
+  const db = await setup(); await enable(db);
+  await db.exec(`UPDATE public.rec_config SET value='false'
+    WHERE key='home_mmr_allowlist_only';`);
+  const ghost = '00000000-0000-4000-8000-000000000099';
+  const run = await q(db,
+    `SELECT public.rec_home_mmr_shadow_run('${ghost}',NULL) AS r`);
+  assert.equal(run[0].r.status, 'secret_unconfigured');
+});
+
+test('re-apply after enable preserves config (not a kill switch)', async () => {
+  const db = await setup(); await enable(db);
+  await db.exec(m1b);
+  const cfg = await q(db, `SELECT value FROM public.rec_config
+    WHERE key='home_mmr_shadow_enabled'`);
+  assert.equal(cfg[0].value, true);
 });

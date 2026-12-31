@@ -81,3 +81,31 @@ PGlite, stub core): defaults OFF/no writes, secret fail-closed,
 non-allowlist skip, allowlist aggregate guardrails + no post ids in
 metrics, sampler dedupe, service-role grants, 30d prune scope,
 idempotent re-apply. Synthetic evidence only.
+
+## HOLD corrections (review at a9bbbd5)
+
+- Guardrails measured, never hardcoded: strata/recycled-order
+  violations counted from the output sequence; leakage via
+  `rec_post_readable`; interest/location shares + drop (pp) with
+  explicit `*_available=false` and null shares when viewer
+  interests/home country or post location are missing;
+  seen-repeat (preview), engaged-seen, top-author share,
+  author/topic/media diversity, median age, pool shares,
+  smaller-creator share (author ≤5 posts), Kendall tau and
+  truncated RBO (p=0.9, depth 20) vs pre-MMR and simulated v6.
+- Snapshot probe asserts page 1 = ranked[1..20] and cursor page =
+  ranked[21..40]; duplicates/gaps measured.
+- Sample rate honoured deterministically per viewer per Lagos day
+  (0 = nobody, 1 = all eligible, partial = stable subset).
+  Changing the rate resets the evidence window.
+- Health sessions count ok (eligible) runs only; error rate,
+  strata/leakage totals, reset rate and latency p95 are compared
+  against recorded bounds with breach flags.
+- Simulated v6 uses identical frozen inputs with genuine
+  media_type/sound_id from posts and exploration derived by the
+  client formula from real impressions/age/creator count;
+  client-local signals reported `unavailable`, never fabricated.
+- Error/secret recording can never raise; sampler serializes per
+  viewer with an advisory lock and re-checks dedupe under it.
+- Re-applying the migration preserves enabled config/profile: it
+  is not a kill switch. Shadow flag off is.
