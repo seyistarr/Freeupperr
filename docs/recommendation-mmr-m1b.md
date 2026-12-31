@@ -1,0 +1,83 @@
+# FreeUpper M1b — Home MMR shadow wiring (PR only, unapplied)
+
+Status: PR artefact only. M1a functions are live inert in production
+(migration `20261231120000`, recorded `20261231122800`). This PR adds
+migration `20261231130000_recommendation_home_mmr_shadow_wiring.sql`
+**unapplied**, tests, and this doc. No serving, client, cohort, flag,
+or version/cache change. Applying M1b SQL, provisioning the HMAC
+secret, and enabling shadow are three separate Mia approvals.
+
+## What M1b adds (all default OFF)
+
+- Config: `home_mmr_shadow_enabled=false`,
+  `home_mmr_serving_enabled=false` (stays false through G2–G4),
+  `home_mmr_allowlist_only=true`,
+  `home_mmr_shadow_sample_rate=1.0` (100% of allowlist sessions),
+  latency p95 bound 250 ms, snapshot reset-rate bound 5% — bounds
+  recorded before the evidence window starts.
+- Profile `candidate_mmr` cloned from settled Home candidate
+  (freshness 22, soft cap 4), MMR λ0.78 / limit 80 /
+  `ranking_version=home-mmr-v1`, **enabled=false** (never refreshed
+  by re-apply).
+- `rec_home_mmr_shadow_run(viewer, hmac_key)` — service-role only,
+  off the user path. Gates in order: shadow flag, profile enabled,
+  allowlist membership, HMAC key present (≥32 chars, fail-closed
+  `secret_unconfigured`). Captures one frozen candidate set from
+  existing `rec_post_candidates_core`, derives strata
+  fill → old_excess → recycled (oldest-seen final) → own_excess,
+  runs `rec_home_mmr_policy`, simulated whole-pool v6
+  (`rec_mmr_rank`, labelled simulated — client-local signals
+  unavailable), and an S-A snapshot create/page probe. Stores
+  aggregate metrics only in existing `rec_shadow_runs`: counts,
+  top-10/20 overlap, own/old top-10, recycled/engaged-recycled,
+  snapshot reset, latency. No post ids, text, location, IP, DOB.
+  Errors are caught, recorded aggregate-only with SQLSTATE, and
+  returned as status — fail-open for serving (never in serving
+  path), fail-visible in monitoring.
+- `rec_home_mmr_shadow_sample(hmac_key)` — off-path sampler:
+  allowlist viewers with Home deliveries in last 24h, at most one
+  comparison per viewer per 30 minutes (session proxy). Viewer
+  identity comes from recorded deliveries/cohort config server-side,
+  never client input. Host (scheduled service-role job) is chosen
+  at shadow-activation approval; nothing schedules it yet.
+- `rec_home_mmr_shadow_health(days)` — aggregate window health:
+  runs/ok/error/secret-unconfigured, sessions, engaged-recycled
+  total, snapshot resets, latency p95. No ids in output.
+- `rec_home_mmr_shadow_prune()` — deletes `candidate_mmr` runs
+  older than 30 days only.
+
+All four functions: service-role execute only, `search_path=''`,
+SECURITY DEFINER (need core/profile/cohort reads), no client grants.
+
+## HMAC secret (unconfigured)
+
+Shadow cannot run until Mia sets `REC_CURSOR_HMAC_KEY` (≥32 chars)
+in the shadow runner host's secret store — named exactly at
+activation approval, never in chat/DB/repo/client. Runner receives
+it as a service-role parameter; rotation uses previous-key
+verification during the 15-minute cursor TTL (G1-proven).
+
+## Evidence bar (frozen, G0)
+
+Beyond allowlist requires, over one window: 7 consecutive days
+shadow, ≥100 eligible sessions, hard guardrails daily (leakage 0,
+engaged-recycled 0, strata violations 0, own top-10 ≤3, >90d
+top-10 ≤4, interest/location drop ≤5pp), zero pagination
+duplicates/gaps, RPC errors <1%, latency/reset within bounds
+above, separate Mia approval. Evidence classes labelled synthetic /
+frozen-snapshot / real allowlist; "equivalence" is Layer A only.
+
+## Rollback
+
+Shadow flag off stops all shadow work; serving/cohort untouched.
+SQL rollback = drop the four `rec_home_mmr_shadow_*` functions;
+config keys/profile row additive and harmless off. Aggregates
+expire via prune or separate deletion approval.
+
+## Tests
+
+`tests/recommendation-mmr-shadow-wiring.test.js` (disposable
+PGlite, stub core): defaults OFF/no writes, secret fail-closed,
+non-allowlist skip, allowlist aggregate guardrails + no post ids in
+metrics, sampler dedupe, service-role grants, 30d prune scope,
+idempotent re-apply. Synthetic evidence only.
