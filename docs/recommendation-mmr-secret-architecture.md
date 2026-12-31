@@ -190,9 +190,12 @@ is harmless (verification accepts either) and must not fail closed.
 3. `action=probe`: status-only verification (next section). It never
    calls the sampler and never writes sampling or aggregate data.
    Its only permitted write is the strictly whitelisted
-   boolean/status fields plus `checked_at` to the designated
-   probe-status record (`rec_config` key
-   `home_mmr_shadow_probe_status`). No secret, digest, key
+   boolean/status fields plus `checked_at`, through the narrow
+   service-role-only `rec_record_shadow_probe_status` RPC, to the
+   designated probe-status record (`rec_config` key
+   `home_mmr_shadow_probe_status`). `service_role` has no general
+   `rec_config` write grant and must not be given one for this.
+   No secret, digest, key
    material, or raw error is persisted.
 4. `action=sample`: call `rec_home_mmr_shadow_sample` via the
    service-role client with `p_hmac_key` = current key, and return
@@ -250,8 +253,10 @@ the evidence window.
 Invocation path (nobody shares the trigger secret): Mia sets the
 plain Worker variable `REC_SHADOW_PROBE_ENABLED=true`; the next
 `*/5` tick sends `action=probe` independently of maintenance, and
-the Edge Function upserts only the strictly whitelisted
-boolean/status fields plus `checked_at` into `rec_config` key
+the Edge Function records only the strictly whitelisted
+boolean/status fields plus `checked_at`, via the typed
+service-role-only `rec_record_shadow_probe_status` RPC, into
+`rec_config` key
 `home_mmr_shadow_probe_status`. That designated probe-status record
 is the probe's only permitted write: it never calls the sampler,
 never writes sampling or aggregate data, and persists no secret,
@@ -413,3 +418,23 @@ and of the deployed function, and both must be evidenced.
   `REC_SHADOW_TRIGGER_ENABLED=true` (sample returns `disabled`) →
   `candidate_mmr` profile enable (still `disabled`, flag off) →
   shadow flag on (runs begin; health shows ok sessions).
+
+
+## Probe-record RPC correction (2026-12-31)
+
+The first probe attempt reached the Edge Function on every `*/5`
+tick but returned `probe_record_failed`: `service_role` has no
+SELECT/INSERT/UPDATE grant on `rec_config`. The probe switch was
+turned back to `false` before any fix. Migration
+`20261231162000_recommendation_probe_status_rpc.sql` adds only
+`rec_record_shadow_probe_status(...)`: SECURITY DEFINER,
+`search_path=''`, EXECUTE for `service_role` only, typed
+status/boolean/`checked_at` arguments, validation including
+pass-state consistency, and an idempotent upsert of the one fixed
+`home_mmr_shadow_probe_status` key. It accepts no key name,
+arbitrary JSON, secret, digest, or raw error, and grants no table
+access. Deployment order after merge, each separately approved:
+apply this SQL first, redeploy the Edge handler that calls the RPC
+with explicit `verify_jwt: true`, verify both, then Mia flips the
+probe switch for one fresh probe and back to `false`. Shadow and
+serving remain OFF throughout.

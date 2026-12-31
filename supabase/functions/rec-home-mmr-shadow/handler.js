@@ -151,9 +151,24 @@ export function createRecHomeMmrShadowHandler({ createClient, env, now = () => n
       status.status = pass ? "pass" : "fail";
       const record = Object.fromEntries(
         PROBE_FIELDS.map(field => [field, status[field]]));
-      const { error } = await db.from("rec_config").upsert(
-        { key: "home_mmr_shadow_probe_status", value: record,
-          updated_at: record.checked_at }, { onConflict: "key" });
+      // Narrow SECURITY DEFINER RPC: service_role has no general
+      // rec_config write grant, and this typed call can only record
+      // the fixed probe-status fields above.
+      const { error } = await db.rpc("rec_record_shadow_probe_status", {
+        p_status: record.status,
+        p_current_key_present: record.current_key_present,
+        p_current_key_format_ok: record.current_key_format_ok,
+        p_previous_key_present: record.previous_key_present,
+        p_previous_key_format_ok: record.previous_key_format_ok,
+        p_previous_hmac_agreement: record.previous_hmac_agreement,
+        p_trigger_secret_present: record.trigger_secret_present,
+        p_trigger_secret_distinct: record.trigger_secret_distinct,
+        p_service_role_present: record.service_role_present,
+        p_rfc4231_ok: record.rfc4231_ok,
+        p_hmac_agreement: record.hmac_agreement,
+        p_tamper_rejected: record.tamper_rejected,
+        p_checked_at: record.checked_at
+      });
       if (error) return done(503, { status: "probe_record_failed" });
       return done(pass ? 200 : 503, record);
     }

@@ -19,7 +19,7 @@ const PROBE_FIELDS = ['status', 'current_key_present',
   'service_role_present', 'rfc4231_ok', 'hmac_agreement',
   'tamper_rejected', 'checked_at'];
 
-function harness(envOverrides = {}, rpcImpl, upsertError = null) {
+function harness(envOverrides = {}, rpcImpl, recordError = null) {
   const env = new Map(Object.entries({
     SUPABASE_URL: 'https://jmjtqidirpmnegzvmiaq.supabase.co',
     SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE,
@@ -29,6 +29,13 @@ function harness(envOverrides = {}, rpcImpl, upsertError = null) {
   const db = {
     rpc: async (name, args) => {
       calls.push({ name, args });
+      if (name === 'rec_record_shadow_probe_status') {
+        const value = Object.fromEntries(PROBE_FIELDS.map(f =>
+          [f, args['p_' + f]]));
+        upserts.push({ table: 'rec_record_shadow_probe_status',
+          row: { key: 'home_mmr_shadow_probe_status', value }, args });
+        return { data: null, error: recordError };
+      }
       if (rpcImpl) return rpcImpl(name, args);
       if (name === 'rec_hmac_sha256_hex')
         return { data: createHmac('sha256', args.p_key).update(args.p_message).digest('hex'), error: null };
@@ -36,9 +43,7 @@ function harness(envOverrides = {}, rpcImpl, upsertError = null) {
         return { data: { status: 'disabled', ran: 0 }, error: null };
       if (name === 'rec_home_mmr_shadow_prune') return { data: 3, error: null };
       return { data: null, error: { code: '42883' } };
-    },
-    from: table => ({ upsert: async (row, opts) => {
-      upserts.push({ table, row, opts }); return { error: upsertError }; } })
+    }
   };
   const handler = createRecHomeMmrShadowHandler({
     createClient: () => db, env: { get: n => env.get(n) },
@@ -121,8 +126,10 @@ test('probe passes, writes only whitelisted status, never calls sampler', async 
 });
 
 test('probe RPC failure: fail status, whitelist only, no SQLSTATE anywhere', async () => {
-  const { handler, upserts } = harness({}, () =>
-    ({ data: null, error: { code: '42501', message: 'raw detail' } }));
+  const { handler, upserts } = harness({}, name =>
+    name === 'rec_record_shadow_probe_status'
+      ? { data: null, error: null }
+      : ({ data: null, error: { code: '42501', message: 'raw detail' } }));
   const res = await handler(req('probe'));
   assert.equal(res.status, 503);
   const body = await res.json();
