@@ -490,10 +490,10 @@ test('index.html: delayed skeleton only, pull spinner bound to refresh, generati
   assert.match(html, /window\.retryHomeFeed = retryHomeFeed/);
 });
 
-test('release version pins: 2.5.18 / v85 home-content-first, changed assets precached', () => {
+test('release version pins: 2.5.19 / v86 home-content-first, changed assets precached', () => {
   const sw = read('service-worker.js');
-  assert.match(sw, /APP_VERSION = '2\.5\.18'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v85-home-content-first-v1'/);
+  assert.match(sw, /APP_VERSION = '2\.5\.19'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v86-home-content-first-v1'/);
   for (const asset of ['foryou.js', 'explore.js', 'market.js', 'posts.js', 'index-feed.js']) {
     assert.ok(sw.includes(`./${asset}?v=home-content-first-v1`), asset + ' precache pin');
   }

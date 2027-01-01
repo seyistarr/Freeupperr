@@ -40,7 +40,7 @@ async function harness({root='home',pwa=false,delay=100,route=null,guest=false,p
   const url=new URL(req.url,'http://fixture');
   try{
    if(url.pathname==='/service-worker.js' && legacyWorker){res.setHeader('Content-Type','text/javascript');res.setHeader('Cache-Control','no-cache');res.end(await readFile(workerUpdated?'service-worker.js':'tests/fixtures/service-worker-v26.js'));return;}
-   if(url.searchParams.has('fixtureRenderer')){res.setHeader('Content-Type','text/html');res.end('<!doctype html><head><script src="/js/freeupper-routes.js?v=clean-urls-v1"></script><script src="/js/screen-lifecycle.js?v=sidebar-v1"></script></head><body><input id="rendererInput"><main>Owned renderer</main></body>');return;}
+   if(url.searchParams.has('fixtureRenderer')){res.setHeader('Content-Type','text/html');res.end('<!doctype html><head><script src="/js/freeupper-routes.js?v=clean-urls-v1"></script><script src="/js/screen-lifecycle.js?v=floating-pill-nav-v1"></script></head><body><input id="rendererInput"><main>Owned renderer</main></body>');return;}
    const key=Object.keys(names).find(key=>url.pathname==='/'+names[key]+'.html' || url.pathname===routes[key]) || (url.pathname.startsWith('/u/')||url.pathname.startsWith('/@')?'profile':null);
    if(!key){if(url.pathname==='/profile-shell.js' && coordinatorDelay)await new Promise(r=>setTimeout(r,coordinatorDelay));const path=url.pathname==='/'?'/index.html':url.pathname;const body=await readFile('.'+path);res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'application/octet-stream');res.end(body);return;}
    documents.push({url:req.url,time:Date.now()});
@@ -52,8 +52,8 @@ async function harness({root='home',pwa=false,delay=100,route=null,guest=false,p
    let code=key==='search'?'<script src="/search.js?v=post-show-more-v1"></script>':key==='create'?'<script>const state={postMedia:[],marketImages:[],postEmbeddings:[]};'+createGuard+';window.handlePostUpload=event=>{window.handedFiles=Array.from(event.target.files);};</script>':key==='video'?'<script>'+videoMain+'</script>':key==='profile'?'<script>'+profile.cache+'</script><script>'+profile.bootstrap+'</script><script>window.fixtureSB=window.sb;</script><script>'+bootstrap.replace('setTimeout(r,80)','setTimeout(r,'+dataDelay+')')+'</script><script>sb.from=fixtureSB.from;sb.rpc=fixtureSB.rpc;</script><script>'+profile.main+'</script>':`<script>window.__fuInitialHydrated=${prefetch};addEventListener("DOMContentLoaded",()=>{if(window.__fuInitialHydrated)dispatchEvent(new Event("fu-app-hydrated"));});</script>`;
    // Profile fixture provides identity/relationship RPCs; keep shared auth and
    // realtime semantics from this harness, and its real production page logic.
-   html=html.replace('<head>','<head><script src="/js/freeupper-routes.js?v=clean-urls-v1"></script><script>'+bootstrap.replace('setTimeout(r,80)','setTimeout(r,'+dataDelay+')')+'</script><script src="/js/screen-lifecycle.js?v=sidebar-v1"></script><script src="/theme.js?v=2"></script>');
-   html=html.replace('</body>',code+'<script src="/router.js?v=clean-urls-v1"></script><script src="/side-nav.js?v=sidebar-v1"></script><script src="/bottom-nav.js?v=sidebar-v1"></script></body>');
+   html=html.replace('<head>','<head><script src="/js/freeupper-routes.js?v=clean-urls-v1"></script><script>'+bootstrap.replace('setTimeout(r,80)','setTimeout(r,'+dataDelay+')')+'</script><script src="/js/screen-lifecycle.js?v=floating-pill-nav-v1"></script><script src="/theme.js?v=2"></script>');
+   html=html.replace('</body>',code+'<script src="/router.js?v=clean-urls-v1"></script><script src="/nav-icons.js?v=floating-pill-nav-v1"></script><script src="/side-nav.js?v=floating-pill-nav-v1"></script><script src="/bottom-nav.js?v=floating-pill-nav-v1"></script></body>');
    res.setHeader('Content-Type','text/html');if(holdFirstProfile && key==='profile' && url.searchParams.has('fuMounted')){heldProfiles.push(()=>res.end(html));profileRequestedResolve();}else if(holdFirstCreate && key==='create' && url.searchParams.has('fuMounted'))heldCreate=()=>res.end(html);else if(holdFirstSearch && key==='search' && url.searchParams.has('fuMounted'))heldSearch=()=>setTimeout(()=>res.end(html),delay);else setTimeout(()=>res.end(html),url.searchParams.has('fuMounted')?delay:0);
   }catch(e){res.writeHead(404);res.end();}
  });
@@ -106,7 +106,7 @@ test('five tabs: cold/warm timing, persistent nav identity, state, geometry, his
   await video.evaluate(async()=>{await document.getElementById('native-audio').play();await new Promise(requestAnimationFrame);});assert(await video.locator('#native-audio').evaluate(a=>a.paused));
   await h.select('video');if(process.env.FREEUPPER_DEBUG)t.diagnostic('media after show '+JSON.stringify(await video.locator('#vid-0').evaluate(v=>({time:v.currentTime,duration:v.duration,ready:v.readyState}))));assert(Math.abs(await video.locator('#vid-0').evaluate(v=>v.currentTime)-4.25)<0.1);assert.equal(await video.evaluate(()=>repostSubscriptions),1);await video.evaluate(()=>{document.getElementById('feedTrack').innerHTML='<div class="v-card"><div class="v-progress visible" id="geometryScrubber"></div></div>';});
   await h.page.evaluate(()=>{document.documentElement.style.setProperty('--bottom-safe-area','34px');dispatchEvent(new Event('resize'));});
-  const bar=await h.page.locator('.bottom-nav').boundingBox(),scrub=await video.locator('#geometryScrubber').boundingBox();assert.equal(bar.height,98);assert(scrub.y+scrub.height<=bar.y-11);
+  const bar=await h.page.locator('.bottom-nav').boundingBox(),scrub=await video.locator('#geometryScrubber').boundingBox();assert.equal(bar.height,60);assert.equal(Math.round(bar.y),844-17-60);assert(scrub.y+scrub.height<=bar.y-11);
   await h.page.evaluate(()=>{document.documentElement.style.setProperty('--bottom-safe-area','0px');dispatchEvent(new Event('resize'));});
   await h.select('profile');await h.select('home');
   const historyCount=await h.page.evaluate(()=>history.length);
@@ -115,7 +115,7 @@ test('five tabs: cold/warm timing, persistent nav identity, state, geometry, his
   for(let round=0;round<4;round++){for(const key of ['create','video','profile','home','search']){
    await h.select(key);
    const state=await h.page.evaluate(()=>({status:FreeUpperProfileShell.status(),same:originalNav===document.querySelector('bottom-nav'),doc:originalDocument===document,nav:document.querySelector('.bottom-nav').getBoundingClientRect().toJSON(),hit:document.elementFromPoint(30,innerHeight-32)?.closest('bottom-nav')===originalNav,visible:[...document.querySelectorAll('iframe[data-fu-mounted]')].filter(f=>getComputedStyle(f).visibility==='visible').length}));
-   assert(state.same);assert(state.doc);assert(state.status.documents<=5,JSON.stringify(state));assert.equal(state.nav.height,64);assert(state.hit);assert(state.visible<=1);
+   assert(state.same);assert(state.doc);assert(state.status.documents<=5,JSON.stringify(state));assert.equal(state.nav.height,60);assert.equal(state.nav.left,16);assert(state.hit);assert(state.visible<=1);
    assert.equal(await h.page.locator('bottom-nav [aria-current=page]').getAttribute('data-nav-key'),key);
    assert.equal(await composer.locator('#postContent').inputValue(),'Unsent work');
    if(key!=='home')assert.equal(await h.screen(key).locator('.bottom-nav').count(),0);
@@ -360,9 +360,10 @@ test('sidebar: blocked cold shell, all five destinations, warm state, logo, hist
   const cold=await h.page.evaluate(async()=>{
    const start=performance.now();document.querySelector('side-nav [data-side-key=search]').click();await new Promise(requestAnimationFrame);
    const shell=document.querySelector('[data-fu-mounted=shell]'),rail=document.querySelector('side-nav .side-nav');
-   return {ms:performance.now()-start,visible:!shell.hidden && getComputedStyle(shell).visibility==='visible',title:shell.querySelector('h1').textContent,interactive:!document.querySelector('side-nav').inert,hit:document.elementFromPoint(30,180)?.closest('side-nav')===retainedRail,clear:shell.getBoundingClientRect().left>=rail.getBoundingClientRect().right,opening:document.body.innerText.includes('Opening')};
+   const box=rail.getBoundingClientRect();
+   return {ms:performance.now()-start,visible:!shell.hidden && getComputedStyle(shell).visibility==='visible',title:shell.querySelector('h1').textContent,interactive:!document.querySelector('side-nav').inert,hit:document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)?.closest('side-nav')===retainedRail,clear:shell.getBoundingClientRect().left>=box.right,left:box.left,width:box.width,centreY:box.top+box.height/2,keys:[...rail.querySelectorAll('.side-btn')].map(el=>el.dataset.sideKey),labels:[...rail.querySelectorAll('.side-btn')].map(el=>el.getAttribute('aria-label')),badgeHidden:rail.querySelector('.side-badge').hidden,opening:document.body.innerText.includes('Opening')};
   });
-  assert(cold.visible);assert(cold.interactive);assert(cold.hit);assert(cold.clear);assert.equal(cold.title,'Search');assert.equal(cold.opening,false);
+  assert(cold.visible);assert(cold.interactive);assert(cold.hit);assert(cold.clear);assert.equal(cold.left,16);assert.equal(cold.width,64);assert.equal(cold.centreY,384);assert.deepEqual(cold.keys,['home','search','chat','create','video','profile']);assert.deepEqual(cold.labels,['Home','Search','Chat','Create','Video','Profile']);assert.equal(cold.badgeHidden,true);assert.equal(cold.title,'Search');assert.equal(cold.opening,false);
   await h.page.locator('[data-fu-mounted=shell] input').fill('cold sidebar query');
   // Escape a blocked cold screen using the same rail, then return to its shell.
   await sidebarSelect(h,'home');await h.page.locator('side-nav [data-side-key=search]').click();
@@ -428,6 +429,12 @@ test('sidebar: desktop modal ownership, themes, accessible keyboard and account 
   await h.page.waitForFunction(()=>document.querySelector('side-nav').inert);
   assert.equal(await h.page.locator('.side-nav').evaluate(el=>getComputedStyle(el).visibility),'hidden');
   await search.locator('#sidebarModal').evaluate(el=>el.remove());await h.page.waitForFunction(()=>!document.querySelector('side-nav').inert);
+  // The centred pill's centre is a real segment now; a dialog covering
+  // only its lower quarter (not the centre) must still hide it.
+  await search.evaluate(()=>{const modal=document.createElement('div');modal.id='sidebarSheet';modal.setAttribute('role','dialog');modal.style.cssText='position:fixed;left:0;bottom:0;width:300px;height:300px;z-index:1000;background:var(--bg)';document.body.append(modal);});
+  await h.page.waitForFunction(()=>document.querySelector('side-nav').inert);
+  assert.equal(await h.page.locator('.side-nav').evaluate(el=>getComputedStyle(el).visibility),'hidden');
+  await search.locator('#sidebarSheet').evaluate(el=>el.remove());await h.page.waitForFunction(()=>!document.querySelector('side-nav').inert);
   await h.page.evaluate(()=>applyTheme('light'));assert.equal(await search.evaluate(()=>document.documentElement.dataset.theme),'light');
   await h.page.locator('side-nav [data-side-key=create]').focus();await h.page.keyboard.press('Enter');await h.page.waitForFunction(()=>FreeUpperProfileShell.getActive()==='create');await sidebarSelect(h,'create');
   await h.screen('create').locator('#postContent').fill('Private account A draft');

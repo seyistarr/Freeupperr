@@ -8,57 +8,47 @@
      ...
      <side-nav></side-nav>
      ...
+     <script src="nav-icons.js" defer></script>
      <script src="side-nav.js" defer></script>
 
-   Optional: add a Chat link with unread badge (currently
-   only video.html had this) by adding the attribute:
+   Optional: add a Chat link by adding the attribute:
      <side-nav show-chat></side-nav>
+   The Chat unread dot is driven only by real counts:
+   header-badges.js calls sideNavEl.setBadge('chat', count > 0).
+   It never renders on its own.
 ══════════════════════════════════════════ */
 
 (function () {
   'use strict';
 
   const BASE_ITEMS = [
-    {
-      key: 'home',
-      href: '/home',
-      label: 'Home',
-      svg: '<path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0a1 1 0 01-1-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 01-1 1"/>'
-    },
-    {
-      key: 'search',
-      href: '/search',
-      label: 'Search',
-      svg: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'
-    },
-    {
-      key: 'chat',
-      href: '/messages',
-      label: 'Chat',
-      svg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
-      optional: true,
-      badge: true
-    },
-    {
-      key: 'create',
-      href: '/create',
-      label: 'Create',
-      svg: '<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>'
-    },
-    {
-      key: 'video',
-      href: '/videos',
-      label: 'Video',
-      svg: '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>'
-    },
-    { key: 'gap' },
-    {
-      key: 'profile',
-      href: '/profile',
-      label: 'Profile',
-      isAvatar: true
-    }
+    { key: 'home', href: '/home', label: 'Home', icon: 'home' },
+    { key: 'search', href: '/search', label: 'Search', icon: 'search' },
+    { key: 'chat', href: '/messages', label: 'Chat', icon: 'chat', optional: true, badge: true },
+    { key: 'create', href: '/create', label: 'Create', icon: 'create', isCreate: true },
+    { key: 'video', href: '/videos', label: 'Video', icon: 'video' },
+    { key: 'profile', href: '/profile', label: 'Profile', isAvatar: true }
   ];
+
+  // Icons come from the one shared definition (nav-icons.js). If a page
+  // loads this component without it, fetch it once and fill the glyphs in;
+  // the anchors, labels and routing never wait on it.
+  const icon = name => window.FreeUpperNavIcons?.[name] || '';
+  let iconsLoading = null;
+  function ensureIcons(root) {
+    const patch = () => root.querySelectorAll('svg[data-fu-nav-icon]').forEach(svg => {
+      svg.innerHTML = icon(svg.dataset.fuNavIcon);
+    });
+    if (window.FreeUpperNavIcons) { patch(); return; }
+    if (!iconsLoading) iconsLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/nav-icons.js?v=floating-pill-nav-v1';
+      script.onload = resolve;
+      script.onerror = () => { iconsLoading = null; reject(new Error('Navigation icons unavailable')); };
+      document.head.appendChild(script);
+    });
+    iconsLoading.then(patch).catch(() => {});
+  }
 
   function currentPageKey() {
     const key = window.FreeUpperRoutes.screen(location.pathname);
@@ -124,33 +114,47 @@
       const activeKey = currentPageKey();
 
       const itemsHtml = BASE_ITEMS.map((item) => {
-        if (item.key === 'gap') return '<div class="side-gap"></div>';
         if (item.optional && !showChat) return '';
 
         const isActive = item.key === activeKey;
-        const badgeHtml = item.badge ? '<div class="side-badge"></div>' : '';
+        const labelAttrs = `aria-label="${item.label}" title="${item.label}" data-i18n="${item.label}" data-i18n-attr="aria-label"`;
+        const badgeHtml = item.badge ? '<div class="side-badge" hidden></div>' : '';
 
         if (item.isAvatar) {
           return `
-            <a href="${item.href}" target="_top" class="side-btn${isActive ? ' active' : ''}" data-side-key="${item.key}">
+            <a href="${item.href}" target="_top" class="side-btn${isActive ? ' active' : ''}" data-side-key="${item.key}" ${labelAttrs}>
               <img class="side-av" data-side-avatar src="" alt=""
-                   onerror="this.style.display='none'">
-              <span data-i18n="${item.label}">${item.label}</span>
+                   onerror="this.style.background='linear-gradient(135deg,#1a1035,#3b1a6b)'">
+            </a>`;
+        }
+        if (item.isCreate) {
+          return `
+            <a href="${item.href}" target="_top" class="side-btn side-create${isActive ? ' active' : ''}" data-side-key="${item.key}" ${labelAttrs}>
+              <span class="add-post-circle" aria-hidden="true"><svg viewBox="0 0 24 24" data-fu-nav-icon="${item.icon}">${icon(item.icon)}</svg></span>
             </a>`;
         }
         return `
-          <a href="${item.href}" target="_top" class="side-btn${isActive ? ' active' : ''}" data-side-key="${item.key}">
-            <svg viewBox="0 0 24 24">${item.svg}</svg>
-            <span data-i18n="${item.label}">${item.label}</span>
+          <a href="${item.href}" target="_top" class="side-btn${isActive ? ' active' : ''}" data-side-key="${item.key}" ${labelAttrs}>
+            <svg viewBox="0 0 24 24" data-fu-nav-icon="${item.icon}" aria-hidden="true">${icon(item.icon)}</svg>
             ${badgeHtml}
           </a>`;
       }).join('');
 
       this.innerHTML = `
         <nav class="side-nav" aria-label="Main navigation">
-          <div class="side-logo"><a href="/home" target="_top" data-side-key="home" aria-label="Home">◈</a></div>
+          <div class="side-logo"><a href="/home" target="_top" data-side-key="home" aria-label="Home" title="Home" data-i18n="Home" data-i18n-attr="aria-label">◈</a></div>
           ${itemsHtml}
         </nav>`;
+      ensureIcons(this);
+      if (this._chatUnread) this.setBadge('chat', true);
+    }
+
+    // Real unread only: header-badges.js drives this from the server count.
+    setBadge(key, on) {
+      if (key === 'chat') this._chatUnread = !!on;
+      const item = this.querySelector(`[data-side-key="${key}"]`);
+      const dot = item?.querySelector('.side-badge');
+      if (dot) dot.hidden = !on;
     }
 
     setActive(key) {
@@ -164,7 +168,7 @@
     updateAvatar() {
       const user = getUser();
       const img = this.querySelector('[data-side-avatar]');
-      if(img){if(user?.avatar){img.src=user.avatar;img.style.display='';}else{img.removeAttribute('src');img.style.display='none';}}
+      if(img){if(user?.avatar)img.src=user.avatar;else img.removeAttribute('src');}
     }
   }
 

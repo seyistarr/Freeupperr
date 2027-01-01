@@ -4,8 +4,8 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.18';
-const CACHE_NAME = 'freeupper-pwa-v85-home-content-first-v1';
+const APP_VERSION = '2.5.19';
+const CACHE_NAME = 'freeupper-pwa-v86-home-content-first-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -22,7 +22,7 @@ const URLS_TO_CACHE = [
   './gallery.css?v=notes-scroll-v1',
   './video-player.css?v=gallery-v1',
   './video-player.js?v=gallery-v1',
-  './video-shell.js?v=gallery-v1',
+  './video-shell.js?v=floating-pill-nav-v1',
 
   './',
   './index.html',
@@ -33,7 +33,7 @@ const URLS_TO_CACHE = [
   './video.html',
   './chat.html',
   './notification.html',
-  './notifications.css?v=2',
+  './notifications.css?v=floating-pill-nav-v1',
   './notification.js?v=post-show-more-v1',
   './js/freeupper-routes.js?v=clean-urls-v1',
   './chat.js?v=e2ee-default-v13',
@@ -69,19 +69,20 @@ const URLS_TO_CACHE = [
   './js/vendor/i18next.js',
   './locales/en.json',
   './bottom-nav.css',
-  './bottom-nav.css?v=clean-urls-v1',
+  './bottom-nav.css?v=theme-aware-pill-v1',
+  './nav-icons.js?v=floating-pill-nav-v1',
   './router.js?v=clean-urls-v1',
   './posts.js?v=home-content-first-v1',
   './search.js?v=post-show-more-v1',
   './profile-detail.js?v=clean-urls-v1',
-  './header-badges.js?v=sounds-v3-clean-urls-v1',
+  './header-badges.js?v=floating-pill-nav-v1',
   './protected-media-client.js?v=clean-urls-v1',
-  './side-nav.css?v=sidebar-v1',
-  './side-nav.js?v=interaction-sounds-v4',
+  './side-nav.css?v=theme-aware-pill-v1',
+  './side-nav.js?v=floating-pill-nav-v1',
 
-  './profile-shell.js?v=sidebar-v1',
-  './js/screen-lifecycle.js?v=sidebar-v1',
-  './bottom-nav.js?v=interaction-sounds-v4',
+  './profile-shell.js?v=floating-pill-nav-v1',
+  './js/screen-lifecycle.js?v=floating-pill-nav-v1',
+  './bottom-nav.js?v=floating-pill-nav-v1',
   './global.css',
   './global.js?v=smart-updates-v1',
   './impression-reporter.js?v=rec-phase1-v2',

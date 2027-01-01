@@ -54,8 +54,16 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
    .replace('global.js?v=smart-updates-v1','global.js?v=clean-urls-v1')
    .replace('auth.js?v=profile-setup-v1','auth.js')
    .replace('auth.js?v=interaction-sounds-v4','auth.js')
-   .replace('side-nav.js?v=interaction-sounds-v4','side-nav.js?v=sidebar-v1')
-   .replace('bottom-nav.js?v=interaction-sounds-v4','bottom-nav.js?v=sidebar-v1');
+   .replace('    <script src="nav-icons.js?v=floating-pill-nav-v1"></script>\n','')
+   .replace('side-nav.js?v=floating-pill-nav-v1','side-nav.js?v=sidebar-v1')
+   .replace('bottom-nav.js?v=floating-pill-nav-v1','bottom-nav.js?v=sidebar-v1')
+   .replace('side-nav.css?v=floating-pill-nav-v1','side-nav.css?v=sidebar-v1')
+   .replace('bottom-nav.css?v=floating-pill-nav-v1','bottom-nav.css?v=clean-urls-v1')
+   .replace('side-nav.css?v=theme-aware-pill-v1','side-nav.css?v=sidebar-v1')
+   .replace('bottom-nav.css?v=theme-aware-pill-v1','bottom-nav.css?v=clean-urls-v1')
+   .replace('js/screen-lifecycle.js?v=floating-pill-nav-v1','js/screen-lifecycle.js?v=sidebar-v1')
+   .replace('video-shell.js?v=floating-pill-nav-v1','video-shell.js?v=gallery-v1')
+   .replace('<svg viewBox="0 0 24 24" data-fu-nav-icon="video"></svg>','<svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>');
   const legacy=soundNeutral.replaceAll('side-nav.css?v=sidebar-v1','side-nav.css').replaceAll('side-nav.js?v=sidebar-v1','side-nav.js?v=clean-urls-v1').replaceAll('js/screen-lifecycle.js?v=sidebar-v1','js/screen-lifecycle.js?v=native-tabs-v1').replaceAll('bottom-nav.js?v=sidebar-v1','bottom-nav.js?v=native-tabs-v1').replaceAll('js/screen-lifecycle.js?v=native-tabs-v1','js/screen-lifecycle.js?v=clean-urls-v1').replaceAll('bottom-nav.js?v=native-tabs-v1','bottom-nav.js?v=clean-urls-v1');
   // Approved fullscreen video author header: 17px display name, 14px handle,
   // 15/5 character UI limits, safe escaping and the existing verified badge.

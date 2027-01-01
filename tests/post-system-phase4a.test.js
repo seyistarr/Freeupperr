@@ -174,8 +174,8 @@ test('Phase 4a boundaries: runtime owns context, Home is consumer', async () => 
   assert.match(runtime, /FreeUpperPostSystem\.init/);
   assert.match(runtime, /createCard/);
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.18'/);
-  assert.match(sw, /freeupper-pwa-v85-home-content-first-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.19'/);
+  assert.match(sw, /freeupper-pwa-v86-home-content-first-v1/);
   assert.match(sw, /post-system\.js\?v=post-show-more-v1/);
   assert.match(sw, /post-system\.css\?v=post-show-more-v1/);
   // 4c Search migrated in v2.5.16 (consumer, no duplicate viewer).

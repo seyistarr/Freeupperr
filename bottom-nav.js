@@ -8,6 +8,7 @@
      ...
      <bottom-nav></bottom-nav>
      ...
+     <script src="nav-icons.js" defer></script>
      <script src="bottom-nav.js" defer></script>
 
    Notes:
@@ -24,32 +25,32 @@
   'use strict';
 
   const NAV_ITEMS = [
-    {
-      key: 'home',
-      href: '/home',
-      label: 'Home',
-      svg: '<path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0a1 1 0 01-1-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 01-1 1"/>'
-    },
-    {
-      key: 'search',
-      href: '/search',
-      label: 'Search',
-      svg: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'
-    },
-    { key: 'create', isCreateButton: true, href: '/create' },
-    {
-      key: 'video',
-      href: '/videos',
-      label: 'Video',
-      svg: '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>'
-    },
-    {
-      key: 'profile',
-      href: '/profile',
-      label: 'Profile',
-      isAvatar: true
-    }
+    { key: 'home', href: '/home', label: 'Home', icon: 'home' },
+    { key: 'search', href: '/search', label: 'Search', icon: 'search' },
+    { key: 'create', isCreateButton: true, href: '/create', label: 'Create', icon: 'create' },
+    { key: 'video', href: '/videos', label: 'Video', icon: 'video' },
+    { key: 'profile', href: '/profile', label: 'Profile', isAvatar: true }
   ];
+
+  // Icons come from the one shared definition (nav-icons.js). If a page
+  // loads this component without it, fetch it once and fill the glyphs in;
+  // the anchors, labels and routing never wait on it.
+  const icon = name => window.FreeUpperNavIcons?.[name] || '';
+  let iconsLoading = null;
+  function ensureIcons(root) {
+    const patch = () => root.querySelectorAll('svg[data-fu-nav-icon]').forEach(svg => {
+      svg.innerHTML = icon(svg.dataset.fuNavIcon);
+    });
+    if (window.FreeUpperNavIcons) { patch(); return; }
+    if (!iconsLoading) iconsLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/nav-icons.js?v=floating-pill-nav-v1';
+      script.onload = resolve;
+      script.onerror = () => { iconsLoading = null; reject(new Error('Navigation icons unavailable')); };
+      document.head.appendChild(script);
+    });
+    iconsLoading.then(patch).catch(() => {});
+  }
 
   function currentPageKey() {
     const key = window.FreeUpperRoutes.screen(location.pathname);
@@ -73,7 +74,7 @@
     if(window.FreeUpperScreen?.ensureCoordinator)return window.FreeUpperScreen.ensureCoordinator();
     if(window.FreeUpperProfileShell)return Promise.resolve(window.FreeUpperProfileShell);
     if(!shellLoading)shellLoading=new Promise((resolve,reject)=>{
-      const script=document.createElement('script');script.src='/profile-shell.js?v=sidebar-v1';
+      const script=document.createElement('script');script.src='/profile-shell.js?v=floating-pill-nav-v1';
       script.onload=()=>resolve(window.FreeUpperProfileShell);script.onerror=()=>{shellLoading=null;reject(new Error('Profile navigation unavailable'));};
       document.head.appendChild(script);
     });
@@ -167,30 +168,29 @@
       const activeKey = currentPageKey();
 
       const itemsHtml = NAV_ITEMS.map((item) => {
+        const isActive = item.key === activeKey;
+        const labelAttrs = `aria-label="${item.label}" data-i18n="${item.label}" data-i18n-attr="aria-label"`;
         if (item.isCreateButton) {
           return `
-            <button class="add-post-btn" aria-label="Create" data-nav-create data-nav-key="create"${activeKey === 'create' ? ' aria-current="page"' : ''}>
-              <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <button class="add-post-btn" ${labelAttrs} data-nav-create data-nav-key="create"${isActive ? ' aria-current="page"' : ''}>
+              <span class="add-post-circle" aria-hidden="true"><svg viewBox="0 0 24 24" data-fu-nav-icon="${item.icon}">${icon(item.icon)}</svg></span>
             </button>`;
         }
-        const isActive = item.key === activeKey;
         if (item.isAvatar) {
           return `
-            <a href="${item.href}" class="nav-item${isActive ? ' active' : ''}" data-nav-key="${item.key}"${isActive ? ' aria-current="page"' : ''}>
+            <a href="${item.href}" class="nav-item${isActive ? ' active' : ''}" data-nav-key="${item.key}" ${labelAttrs}${isActive ? ' aria-current="page"' : ''}>
               <img class="nav-av" data-nav-avatar src="" alt=""
                    onerror="this.style.background='linear-gradient(135deg,#1a1035,#3b1a6b)'">
-              <span data-i18n="${item.label}">${item.label}</span>
             </a>`;
         }
         return `
-          <a href="${item.href}" class="nav-item${isActive ? ' active' : ''}" data-nav-key="${item.key}"${isActive ? ' aria-current="page"' : ''}>
-            <svg viewBox="0 0 24 24">${item.svg}</svg>
-            <span data-i18n="${item.label}">${item.label}</span>
+          <a href="${item.href}" class="nav-item${isActive ? ' active' : ''}" data-nav-key="${item.key}" ${labelAttrs}${isActive ? ' aria-current="page"' : ''}>
+            <svg viewBox="0 0 24 24" data-fu-nav-icon="${item.icon}" aria-hidden="true">${icon(item.icon)}</svg>
           </a>`;
       }).join('');
 
-      this.innerHTML = `<nav class="bottom-nav">${itemsHtml}</nav>`;
-
+      this.innerHTML = `<nav class="bottom-nav" aria-label="Main navigation">${itemsHtml}</nav>`;
+      ensureIcons(this);
     }
 
     setActive(key) {

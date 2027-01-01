@@ -20,7 +20,7 @@ test('bottom navigation follows persisted themes, live switches and page navigat
       let body = await readFile('.' + path, 'utf8');
       if (path.endsWith('.html')) {
         body = body.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
-          /src=["']\/?(?:js\/freeupper-routes|theme|bottom-nav)\.js(?:\?[^"']*)?["']/.test(script) ? script : '');
+          /src=["']\/?(?:js\/freeupper-routes|theme|nav-icons|bottom-nav|side-nav)\.js(?:\?[^"']*)?["']/.test(script) ? script : '');
         body = body.replace(/<link\b[^>]*https:[^>]*>/gi, '');
       }
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html');
@@ -35,7 +35,7 @@ test('bottom navigation follows persisted themes, live switches and page navigat
     const origin = `http://127.0.0.1:${server.address().port}`;
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
-    async function check(theme) {
+    async function check(theme, path = '') {
       await page.waitForFunction(() => !document.documentElement.classList.contains('theme-initializing'));
       await page.waitForTimeout(350);
       await page.waitForFunction(() => !!document.querySelector('.bottom-nav .nav-item'));
@@ -45,43 +45,52 @@ test('bottom navigation follows persisted themes, live switches and page navigat
         nav.append(probe);
         const token = (name, property = 'color') => { probe.style[property] = `var(${name})`; return getComputedStyle(probe)[property]; };
         const style = getComputedStyle(nav);
-        const active = nav.querySelector('.nav-item.active');
+        const active = nav.querySelector('.nav-item.active, .add-post-btn.active');
         const inactive = nav.querySelector('.nav-item:not(.active)');
         const result = {
           theme: document.documentElement.dataset.theme,
-          background: style.backgroundColor, expectedBackground: token('--navbg', 'backgroundColor'),
-          label: getComputedStyle(inactive.querySelector('span')).color, muted: token('--muted'),
-          icon: getComputedStyle(inactive.querySelector('svg')).stroke,
-          activeLabel: active && getComputedStyle(active.querySelector('span')).color,
+          background: style.backgroundColor, expectedBackground: token('--fu-nav-surface', 'backgroundColor'),
+          icon: getComputedStyle(inactive.querySelector('svg')).stroke, expectedIcon: token('--fu-nav-icon'),
+          activeBackground: active && getComputedStyle(active).backgroundColor,
+          expectedActiveBackground: token('--fu-nav-active-bg', 'backgroundColor'),
           activeIcon: active?.querySelector('svg') && getComputedStyle(active.querySelector('svg')).stroke,
-          purple: token('--p'), height: nav.getBoundingClientRect().height,
-          extension: getComputedStyle(nav, '::after').backgroundColor,
+          height: nav.getBoundingClientRect().height,
+          radius: style.borderTopLeftRadius,
+          extension: getComputedStyle(nav, '::after').content,
+          labels: [...nav.querySelectorAll('[data-nav-key]')].map(el => el.getAttribute('aria-label')),
+          visibleLabels: nav.querySelectorAll('span:not(.add-post-circle)').length,
         };
         probe.remove(); return result;
       });
       assert.equal(result.theme, theme);
+      // Theme-aware pill: light translucent surface with dark icons in
+      // light mode, dark surface with light icons in dark mode. Video
+      // page exception: always dark-styled, even in light mode.
       assert.equal(result.background, result.expectedBackground, page.url());
-      assert.equal(result.extension, result.expectedBackground);
-      assert.equal(result.label, result.muted);
-      assert.equal(result.icon, result.muted);
-      if (result.activeLabel) assert.equal(result.activeLabel, result.purple);
-      if (result.activeIcon) assert.equal(result.activeIcon, result.purple);
-      assert.equal(result.height, 64);
+      assert.equal(result.background, theme === 'dark' || path === 'video.html' ? 'rgba(32, 32, 40, 0.72)' : 'rgba(255, 255, 255, 0.88)', page.url());
+      assert.equal(result.extension, 'none');
+      assert.equal(result.icon, result.expectedIcon);
+      if (result.activeBackground) assert.equal(result.activeBackground, result.expectedActiveBackground);
+      if (result.activeIcon) assert.equal(result.activeIcon, theme === 'dark' || path === 'video.html' ? 'rgb(255, 255, 255)' : 'rgb(124, 58, 237)');
+      assert.equal(result.height, 60);
+      assert.equal(result.radius, '999px');
+      assert.deepEqual(result.labels, ['Home', 'Search', 'Create', 'Video', 'Profile']);
+      assert.equal(result.visibleLabels, 0);
     }
     for (const theme of ['dark', 'light']) {
       await context.addInitScript(value => localStorage.setItem('freeupper_theme', value), theme);
       for (const path of pages) {
         await page.goto(`${origin}/${path}`);
-        await check(theme);
+        await check(theme, path);
         await page.waitForFunction(() => !document.documentElement.classList.contains('theme-initializing'));
         await page.evaluate(() => window.navigationMarker = true);
         await page.evaluate(() => toggleTheme());
         await page.waitForTimeout(350);
-        await check(theme === 'dark' ? 'light' : 'dark');
+        await check(theme === 'dark' ? 'light' : 'dark', path);
         assert.equal(await page.evaluate(() => window.navigationMarker), true);
         await page.evaluate(() => toggleTheme());
         await page.waitForTimeout(350);
-        await check(theme);
+        await check(theme, path);
       }
     }
     // Real anchor navigation retains storage preference and selects the new tab.
@@ -95,7 +104,7 @@ test('bottom navigation follows persisted themes, live switches and page navigat
         await linked.locator(`[data-nav-key="${key}"]`).click();
         await linked.waitForFunction(value => document.documentElement.dataset.theme === value && !!document.querySelector('.nav-item.active'), theme);
         assert.equal(await linked.locator('.nav-item.active').getAttribute('data-nav-key'), key);
-        assert.equal(await linked.locator('.bottom-nav').evaluate(el => getComputedStyle(el).backgroundColor), await linked.locator('.bottom-nav').evaluate(el => { const probe = document.createElement('div'); el.append(probe); probe.style.backgroundColor = 'var(--navbg)'; const color = getComputedStyle(probe).backgroundColor; probe.remove(); return color; }));
+        assert.equal(await linked.locator('.bottom-nav').evaluate(el => getComputedStyle(el).backgroundColor), await linked.locator('.bottom-nav').evaluate(el => { const probe = document.createElement('div'); el.append(probe); probe.style.backgroundColor = 'var(--fu-nav-surface)'; const color = getComputedStyle(probe).backgroundColor; probe.remove(); return color; }));
       }
     }
     // Cross-tab updates and bfcache-style restores use the shared controller.
@@ -104,14 +113,41 @@ test('bottom navigation follows persisted themes, live switches and page navigat
     await linked.evaluate(() => applyTheme('light'));
     await other.waitForFunction(() => getCurrentTheme() === 'light');
     await other.waitForTimeout(350);
-    assert.equal(await other.locator('.bottom-nav').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(242, 242, 247, 0.97)');
+    assert.equal(await other.locator('.bottom-nav').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(255, 255, 255, 0.88)');
     await other.evaluate(() => { localStorage.setItem('freeupper_theme', 'dark'); window.dispatchEvent(new Event('pageshow')); });
     await other.waitForTimeout(350);
-    assert.equal(await other.locator('.bottom-nav').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0.97)');
+    assert.equal(await other.locator('.bottom-nav').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(32, 32, 40, 0.72)');
     await other.reload();
     assert.equal(await other.evaluate(() => getCurrentTheme()), 'dark');
     await other.setViewportSize({ width: 1024, height: 768 });
     assert.equal(await other.locator('.bottom-nav').evaluate(el => getComputedStyle(el).display), 'none');
+    // Side pill follows the same theme tokens as the bottom pill.
+    for (const [theme, surface, activeIcon] of [['dark', 'rgba(32, 32, 40, 0.72)', 'rgb(255, 255, 255)'], ['light', 'rgba(255, 255, 255, 0.88)', 'rgb(124, 58, 237)']]) {
+      await other.evaluate(value => applyTheme(value), theme);
+      await other.waitForTimeout(350);
+      const side = await other.locator('.side-nav').evaluate(el => ({
+        display: getComputedStyle(el).display,
+        background: getComputedStyle(el).backgroundColor,
+        activeIcon: getComputedStyle(el.querySelector('.side-btn.active svg')).stroke,
+        width: el.getBoundingClientRect().width,
+      }));
+      assert.equal(side.display, 'flex');
+      assert.equal(side.background, surface);
+      assert.equal(side.activeIcon, activeIcon);
+      assert.equal(side.width, 64);
+    }
+    // Video exception: light theme + Video page = dark pill on both navs;
+    // leaving to Home restores the light pill.
+    await other.setViewportSize({ width: 390, height: 844 });
+    await other.goto(`${origin}/video.html`);
+    await other.evaluate(() => applyTheme('light'));
+    await other.waitForTimeout(350);
+    assert.equal(await other.locator('.bottom-nav').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(32, 32, 40, 0.72)');
+    await other.setViewportSize({ width: 1024, height: 768 });
+    assert.equal(await other.locator('.side-nav').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(32, 32, 40, 0.72)');
+    await other.goto(`${origin}/index.html`);
+    await other.waitForTimeout(350);
+    assert.equal(await other.locator('.side-nav').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(255, 255, 255, 0.88)');
     await fresh.close();
     await context.close();
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

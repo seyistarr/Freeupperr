@@ -12,12 +12,12 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
     read('service-worker.js'), read('settings.html'), read('locales/en.json')
   ]);
   assert.match(html, /<body class="notifications-page">/);
-  assert.match(html, /href="\/notifications\.css\?v=2"/);
+  assert.match(html, /href="\/notifications\.css\?v=floating-pill-nav-v1"/);
   assert.match(html, /src="notification\.js\?v=post-show-more-v1"/);
   assert.doesNotMatch(html, /<style>/);
   for (const id of ['bellBadge', 'tabBadge', 'filters', 'listRoot']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /bottom-nav\.css/);
-  assert.match(html, /side-nav\.css\?v=sidebar-v1/);
+  assert.match(html, /side-nav\.css\?v=theme-aware-pill-v1/);
   assert.match(html, /href="\/settings"/);
 
   // The supplied sheet's global reset/button/svg/token rules are scoped to
@@ -40,12 +40,12 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   assert.match(js, /e\.key !== 'Escape'/);
   assert.match(js, /Could not mark as read/);
 
-  assert.match(sw, /APP_VERSION = '2\.5\.18'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v85-home-content-first-v1'/);
-  for (const asset of ['./notification.html', './notifications.css?v=2', './notification.js?v=post-show-more-v1']) {
+  assert.match(sw, /APP_VERSION = '2\.5\.19'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v86-home-content-first-v1'/);
+  for (const asset of ['./notification.html', './notifications.css?v=floating-pill-nav-v1', './notification.js?v=post-show-more-v1']) {
     assert.ok(sw.includes(`'${asset}'`), asset);
   }
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.18</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.19</);
   const locale = JSON.parse(en);
   for (const key of [
     'Stay connected with what matters on FreeUpper 💜', 'Notification filters', 'All', 'Follows',
@@ -152,7 +152,7 @@ test('notifications redesign filters, badges, menus, escaping and themes', { tim
       if (path === '/notification.html') {
         body = body
           .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, script =>
-            /src=["']\/?(?:js\/freeupper-routes|theme|js\/freeupper-time|bottom-nav|side-nav|notification)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
+            /src=["']\/?(?:js\/freeupper-routes|theme|js\/freeupper-time|nav-icons|bottom-nav|side-nav|notification)\.js(?:\?[^"']*)?["']/.test(script) ? script : '')
           .replace(/<link\b[^>]*https:[^>]*>/gi, '')
           .replace('<script src="notification.js?v=post-show-more-v1" defer></script>',
             `<script>${mockScript}</script><script src="notification.js?v=post-show-more-v1" defer></script>`);
@@ -208,7 +208,7 @@ test('notifications redesign filters, badges, menus, escaping and themes', { tim
     assert.equal(await page.locator('.notif-row[data-type^="x"] .type-badge').getAttribute('class'), 'type-badge t-system');
     assert.equal(await page.locator('.notif-row img[src="x"]').count(), 0, 'actor name is text, not markup');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    assert.equal(Math.round((await page.locator('.bottom-nav').boundingBox()).height), 64);
+    assert.equal(Math.round((await page.locator('.bottom-nav').boundingBox()).height), 60);
     assert.equal(await page.locator('.header .icon-btn').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(22, 13, 51)');
     assert.equal(await page.locator('.chip').nth(1).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(22, 13, 51)');
     assert.equal(await page.locator('.view-btn').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(124, 16, 255)');
