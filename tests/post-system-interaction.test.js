@@ -45,8 +45,8 @@ test('interaction controls have one shared owner (static gates)', async () => {
   assert.doesNotMatch(viewer, /refreshCommentsList\(S\.currentPostId, 'comments-list'\)/,
     'no hardcoded explore refresh from shared controls');
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.16'/);
-  assert.match(sw, /freeupper-pwa-v83-post-show-more-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.18'/);
+  assert.match(sw, /freeupper-pwa-v85-home-content-first-v1/);
 });
 
 test('notes and search: loader, sorting, menus work identically', { timeout: 90000 }, async () => {

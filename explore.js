@@ -106,9 +106,10 @@
         document.querySelectorAll('.explore-cat-chip').forEach(btn => {
             btn.classList.toggle('active', (btn.dataset.cat || '') === window.getCategoryFilter());
         });
-        const gc = document.getElementById('explore-grid-content');
-        if (gc) gc.innerHTML = exploreSkeletonGrid();
-        setTimeout(() => { renderExploreCardsOnly(); }, 350);
+        // Content-first (L1): the posts are already in memory, so
+        // render the filter instantly — no skeleton, no artificial
+        // 350ms delay discarding visible content.
+        renderExploreCardsOnly();
     }
 
     // ─── FILTERING ───────────────────────────────────────────────────
@@ -194,11 +195,39 @@
         }).join('');
     }
 
+    function feedStatus() {
+        return typeof window.getHomeFeedStatus === 'function' ? window.getHomeFeedStatus() : 'ready';
+    }
+
+    let exploreSkeletonTimer = null;
     function renderExploreCardsOnly() {
         const gc = document.getElementById('explore-grid-content');
         if (!gc || window.getUiPage() !== 'explore') return;
+        if (exploreSkeletonTimer) { clearTimeout(exploreSkeletonTimer); exploreSkeletonTimer = null; }
         const p = getExplorePostsFiltered();
         if (p.length === 0) {
+            const status = feedStatus();
+            const hasAnyPosts = window.getAllPosts().length > 0;
+            if (status === 'error' && !hasAnyPosts) {
+                gc.innerHTML = `<div class="flex flex-col items-center justify-center py-16 text-center" style="grid-column:1/-1;padding:0 12px;">
+                    <p class="text-sm" style="color:var(--muted);">Couldn't load posts. Check your connection and try again.</p>
+                    <button type="button" class="text-sm font-bold" style="margin-top:14px;padding:10px 22px;border-radius:999px;background:var(--p,#8b5cf6);color:#fff;" onclick="window.retryHomeFeed && window.retryHomeFeed()">Retry</button>
+                </div>`;
+                return;
+            }
+            if (status === 'loading' && !hasAnyPosts) {
+                // Genuinely empty, first response pending: skeleton
+                // only past the delay threshold, never a flash.
+                gc.innerHTML = '';
+                exploreSkeletonTimer = setTimeout(() => {
+                    exploreSkeletonTimer = null;
+                    if (document.getElementById('explore-grid-content') !== gc) return;
+                    if (window.getUiPage() !== 'explore') return;
+                    if (feedStatus() !== 'loading' || window.getAllPosts().length) return;
+                    gc.innerHTML = exploreSkeletonGrid();
+                }, 300);
+                return;
+            }
             gc.innerHTML = '<div class="flex flex-col items-center justify-center py-16 text-center" style="grid-column:1/-1;padding:0 12px;"><p class="text-sm" style="color:var(--muted);">No posts yet. Be the first to post!</p></div>';
             return;
         }
@@ -214,9 +243,19 @@
 
     // ─── TAB TEMPLATE ────────────────────────────────────────────────
     function renderExploreTab(container) {
+        // Content-first (L1): no unconditional skeleton grid. Cards
+        // render synchronously from memory below; a skeleton is
+        // scheduled only if genuinely empty and still loading.
+        const banner = feedStatus() === 'error' && window.getAllPosts().length
+            ? `<div class="flex items-center justify-between gap-3" style="margin:12px;padding:12px 14px;border:1px solid var(--brd);border-radius:14px;background:var(--bg3);">
+                <p class="text-sm" style="color:var(--text);">Couldn't refresh. Showing posts already loaded.</p>
+                <button type="button" class="text-sm font-bold" style="color:var(--p,#8b5cf6);flex-shrink:0;" onclick="window.retryHomeFeed && window.retryHomeFeed()">Retry</button>
+              </div>`
+            : '';
         container.innerHTML = `<div class="explore-page-wrap">
                 <div id="explore-cat-chips-slot"></div>
-                <div class="explore-grid" id="explore-grid-content">${exploreSkeletonGrid()}</div>
+                ${banner}
+                <div class="explore-grid" id="explore-grid-content"></div>
               </div>`;
 
         ensureExploreInterests().then(interests => {
@@ -232,7 +271,7 @@
             }
         });
 
-        requestAnimationFrame(() => { renderExploreCardsOnly(); });
+        renderExploreCardsOnly();
     }
 
     function triggerExploreRefresh() {

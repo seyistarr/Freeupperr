@@ -227,7 +227,7 @@ test('v6 is wired into the home feed in load order', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const v5At = html.indexOf('src="index-algorithm.js"');
   const v6At = html.indexOf('src="index-algorithm-v6.js?v=algorithm-v6"');
-  const feedAt = html.indexOf('src="index-feed.js"');
+  const feedAt = html.indexOf('src="index-feed.js?v=home-content-first-v1"');
   assert.ok(v5At >= 0 && v6At > v5At && feedAt > v6At,
     'index-algorithm-v6.js must load after v5 and before index-feed.js');
 
