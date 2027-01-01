@@ -62,7 +62,7 @@
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
     <script src="auth.js?v=profile-setup-v1" defer></script>
-    <script src="posts.js?v=notes-gallery-v1" data-fu-quotes defer></script>
+    <script src="posts.js?v=home-content-first-v1" data-fu-quotes defer></script>
     <script src="gallery-api.js?v=gallery-v1"></script>
     <script src="protected-media-client.js?v=clean-urls-v1" defer></script>
     <script src="header-badges.js?v=floating-pill-nav-v1" defer></script>
@@ -71,7 +71,7 @@
     <script src="image-embedding.js" defer></script>
     <script src="index-algorithm.js" defer></script>
     <script src="index-algorithm-v6.js?v=algorithm-v6" defer></script>
-    <script src="index-feed.js" defer></script>
+    <script src="index-feed.js?v=home-content-first-v1" defer></script>
     <script src="index-render.js" defer></script>
     <script src="impression-reporter.js?v=rec-phase1-v2" defer></script>
     <script src="index-interactions.js" defer></script>
@@ -2191,6 +2191,18 @@
             let _feedShuffleSeed = 0;
             let _shuffleHomeOnce = false;
 
+            // ─── HOME CONTENT-FIRST LOADING (L1, in-memory layer) ────
+            // 'loading' only until the first posts response settles;
+            // then 'ready' (including a genuine empty success) or
+            // 'error'. Retained allPosts are never wiped by a failure:
+            // renderers show them plus an error/retry affordance, and
+            // "No posts yet" is reserved for a genuine empty success.
+            let homeFeedStatus = 'loading';
+            let _reloadPostsGeneration = 0;
+            let _initialSkeletonTimer = null;
+            let _feedSeedPromise = null;
+            const INITIAL_SKELETON_DELAY_MS = 300;
+
             let _lockedScrollY = 0;
             let _scrollSafetyTimer = null;
 
@@ -2648,8 +2660,13 @@
                     if(post)document.querySelectorAll('[data-repost-btn]').forEach(el=>el.classList.toggle('reposted',!!post.myRepost));
                     return allPosts;
                 }
+                // Generation guard: overlapping refreshes must not
+                // resolve out of order — only the newest reload may
+                // assign allPosts or flip the feed status.
+                const generation = ++_reloadPostsGeneration;
                 try {
                     const feedItems = await window.PostsAPI.loadFeedWithReposts(0, 100, 'composer');
+                    if (generation !== _reloadPostsGeneration) return allPosts;
                     const filtered = feedItems.filter(entry => {
                         if (entry.feedType !== 'repost') return true;
                         return entry.post.mediaType !== 'video';
@@ -2669,17 +2686,29 @@
                         p.is_hidden = p.is_hidden || false;
                         if (p.likedByMe) appData.userReactions[p.id + '-like'] = true;
                     });
+                    homeFeedStatus = 'ready';
+                    cancelInitialSkeleton();
                     const _cuSync = getCurrentUser();
                     if (_cuSync && _cuSync.isLoggedIn) { window.FreeUpperImpressions?.setUser(_cuSync.id); window.FreeUpperImpressions?.uploadLocalSeenOnce(); }
                     if (_cuSync && _cuSync.isLoggedIn && window.FreeUpperFeed) {
-                        window.FreeUpperFeed.loadInitial({ userId: _cuSync.id, source: 'composer' })
+                        // Seed the feed controller from the pool just
+                        // fetched instead of loadInitial() re-running
+                        // the same candidate pipeline (L1 dedupe).
+                        // Fire-and-forget, as before, so first paint
+                        // never waits on the profile/interests load.
+                        _feedSeedPromise = window.FreeUpperFeed.seedInitial({ userId: _cuSync.id, source: 'composer', posts })
                             .catch(err => console.warn('FreeUpperFeed sync failed:', err));
                     }
                     return posts;
                 } catch (err) {
+                    if (generation !== _reloadPostsGeneration) return allPosts;
+                    // Failure never wipes retained posts: keep allPosts
+                    // (and the visible DOM) and surface error/retry.
+                    homeFeedStatus = 'error';
+                    cancelInitialSkeleton();
                     console.error('Failed to load posts:', err);
                     window.showToast(window.fuT('Failed to load feed. Please try again.'), 'r');
-                    return [];
+                    return allPosts;
                 }
             }
 
@@ -3546,15 +3575,22 @@
                     pt.textContent = window.fuT('Pull down to refresh');
                     pi.style.transform = 'rotate(0deg)';
                     if (wasReady) {
-                        document.getElementById('refresh-spinner').classList.remove('hidden');
-                        setTimeout(() => document.getElementById('refresh-spinner').classList.add('hidden'), 1000);
-                        refreshCurrentTab();
+                        // Spinner is bound to the actual refresh
+                        // promise, not a fixed timer: it stays until
+                        // the refresh settles, success or failure.
+                        const spinner = document.getElementById('refresh-spinner');
+                        spinner.classList.remove('hidden');
+                        Promise.resolve(refreshCurrentTab())
+                            .catch(() => {})
+                            .finally(() => spinner.classList.add('hidden'));
                     }
                 });
             }
 
             // ─── REFRESH / SHUFFLE ────────────────────────────────────────────
+            let _refreshGeneration = 0;
             async function refreshHome() {
+                const generation = ++_refreshGeneration;
                 setCommentBarVisible(false);
                 _feedShuffleSeed++;
                 // Recommendation Phase 1: logged-in refresh re-ranks fresh
@@ -3563,14 +3599,20 @@
                 _shuffleHomeOnce = !getCurrentUser().isLoggedIn;
                 { const _cu = getCurrentUser(); window.FreeUpperImpressions?.setUser(_cu && _cu.isLoggedIn ? _cu.id : null); }
                 window.FreeUpperImpressions?.uploadLocalSeenOnce();
+                // Existing DOM stays visible during the fetch; it is
+                // only replaced once the refresh settles (retained
+                // posts + error/retry on failure, fresh posts on
+                // success). No skeleton over content, ever.
                 await reloadData();
+                if (generation !== _refreshGeneration) return homeFeedStatus === 'ready';
                 currentCategoryFilter = '';
                 searchQuery = '';
                 currentSortMethod = 'foryou';
                 uiPage = 'home';
                 renderUI();
                 window.scrollTo({ top: 0, behavior: 'smooth' });
-                showToast(window.fuT('Feed refreshed'));
+                if (homeFeedStatus === 'ready') showToast(window.fuT('Feed refreshed'));
+                return homeFeedStatus === 'ready';
             }
 
             async function refreshCurrentTab() {
@@ -3580,17 +3622,28 @@
                     await reloadData();
                     renderUI();
                     window.scrollTo({ top: 0, behavior: 'smooth' });
-                    showToast(window.fuT('Explore refreshed'));
-                    return;
+                    if (homeFeedStatus === 'ready') showToast(window.fuT('Explore refreshed'));
+                    return homeFeedStatus === 'ready';
                 }
                 if (uiPage === 'market') {
-                    window.triggerMarketRefresh();
-                    renderUI();
+                    // Listings stay visible while the refresh runs;
+                    // triggerMarketRefresh resolves when it settles
+                    // and updates the grid in place.
+                    const ok = await window.triggerMarketRefresh();
                     window.scrollTo({ top: 0, behavior: 'smooth' });
-                    showToast(window.fuT('Marketplace refreshed'));
-                    return;
+                    if (ok) showToast(window.fuT('Marketplace refreshed'));
+                    return ok;
                 }
-                await refreshHome();
+                return refreshHome();
+            }
+
+            // Retry from the For You / Explore error state: refetch in
+            // place (retained content stays visible), then re-render
+            // whichever Home tab is showing.
+            async function retryHomeFeed() {
+                await reloadData();
+                renderUI();
+                return homeFeedStatus === 'ready';
             }
 
             // ─── KEYBOARD AVOIDANCE ──────────────────────────────────────────
@@ -3779,6 +3832,29 @@
                 co.innerHTML = `<div class="max-w-2xl mx-auto"><div></div><div id="feed-container" class="px-0">${h}</div></div>`;
             }
 
+            // Delayed skeleton (L1): only when genuinely empty and
+            // still awaiting the first response after the threshold,
+            // so fast loads never flash grey and retained/in-memory
+            // content is never skeletoned over.
+            function scheduleInitialSkeleton() {
+                cancelInitialSkeleton();
+                if (profileDetailShell || allPosts.length || homeFeedStatus !== 'loading') return;
+                _initialSkeletonTimer = setTimeout(() => {
+                    _initialSkeletonTimer = null;
+                    if (allPosts.length || homeFeedStatus !== 'loading') return;
+                    const co = document.getElementById('user-content');
+                    if (!co || co.querySelector('.feed-post, fu-post-card')) return;
+                    renderInitialSkeleton();
+                }, INITIAL_SKELETON_DELAY_MS);
+            }
+
+            function cancelInitialSkeleton() {
+                if (_initialSkeletonTimer) {
+                    clearTimeout(_initialSkeletonTimer);
+                    _initialSkeletonTimer = null;
+                }
+            }
+
             // ─── VISIBILITY CHANGE ───────────────────────────────────────────
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
@@ -3795,7 +3871,12 @@
 
             // ─── INIT ─────────────────────────────────────────────────────────
             async function init() {
-                renderInitialSkeleton();
+                // Content-first: no unconditional skeleton. Retained
+                // content (return to a kept-alive Home document)
+                // renders from memory; a genuinely empty first load
+                // gets a skeleton only after the delay threshold.
+                if (allPosts.length && typeof window.renderForYouTab === 'function') renderUI();
+                else scheduleInitialSkeleton();
                 if (window.AuthUser && window.AuthUser.getCurrentUser) {} else {
                     await new Promise(resolve => setTimeout(resolve, 300));
                 }
@@ -3810,7 +3891,14 @@
 
                 const _cu = getCurrentUser();
                 if (!profileDetailShell && _cu && _cu.isLoggedIn && window.FreeUpperFeed) {
-                    window.FreeUpperFeed.loadInitial({ userId: _cu.id, source: 'composer', limit: 20 })
+                    // reloadPosts() already seeded FreeUpperFeed from
+                    // the fetched pool (L1 dedupe) — do not run the
+                    // candidate pipeline again here. Onboarding only
+                    // needs the profile, which the seed loads; if the
+                    // posts fetch failed there is no seed, so load
+                    // just the profile.
+                    const warmUp = _feedSeedPromise || window.FreeUpperFeed.loadProfile(_cu.id);
+                    Promise.resolve(warmUp)
                         .then(() => {
                             if (window.FreeUpperFeed.needsOnboarding() && window.FreeUpperOnboarding) {
                                 window.FreeUpperOnboarding.showOnboarding();
@@ -4152,6 +4240,10 @@
             window.reloadData = reloadData;
             window.refreshHome = refreshHome;
             window.refreshCurrentTab = refreshCurrentTab;
+            window.retryHomeFeed = retryHomeFeed;
+            // 'loading' | 'ready' | 'error' for the tab modules:
+            // error is distinct from a genuine empty success.
+            window.getHomeFeedStatus = () => homeFeedStatus;
             window.closeRepostersSheet = closeRepostersSheet;
             window.openCommentActionsMenu = openCommentActionsMenu;
             window.startEditComment = startEditComment;
@@ -4182,10 +4274,10 @@
     </script>
 
     <!-- Page modules (depend on functions defined in the main module) -->
-    <script src="market.js?v=interaction-sounds-v4" defer></script>
-    <script src="explore.js" defer></script>
+    <script src="market.js?v=home-content-first-v1" defer></script>
+    <script src="explore.js?v=home-content-first-v1" defer></script>
     <script src="/post-system.js?v=post-show-more-v1" defer></script>
-    <script src="foryou.js?v=post-show-more-v1" defer></script>
+    <script src="foryou.js?v=home-content-first-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->
     <div class="tags-modal" id="tagsModal">

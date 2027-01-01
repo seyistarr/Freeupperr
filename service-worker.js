@@ -4,13 +4,13 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.18';
-const CACHE_NAME = 'freeupper-pwa-v85-theme-aware-pill-nav-v1';
+const APP_VERSION = '2.5.19';
+const CACHE_NAME = 'freeupper-pwa-v86-home-content-first-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
-  './posts.js?v=notes-gallery-v1',
-  './foryou.js?v=post-show-more-v1',
+  './posts.js?v=home-content-first-v1',
+  './foryou.js?v=home-content-first-v1',
   './gallery-viewer.html',
   './post-system.js?v=post-show-more-v1',
   './post-system.css?v=post-show-more-v1',
@@ -58,7 +58,9 @@ const URLS_TO_CACHE = [
   './chat-private-text-signatures.js?v=e2ee-default-v13',
   './onboarding.js?v=profile-setup-v1',
   './onboarding-setup.js?v=profile-setup-v2',
-  './market.js?v=interaction-sounds-v4',
+  './market.js?v=home-content-first-v1',
+  './explore.js?v=home-content-first-v1',
+  './index-feed.js?v=home-content-first-v1',
   './js/freeupper-time.js',
   './js/freeupper-i18n.js',
   './js/i18n-core.js',
@@ -70,7 +72,7 @@ const URLS_TO_CACHE = [
   './bottom-nav.css?v=theme-aware-pill-v1',
   './nav-icons.js?v=floating-pill-nav-v1',
   './router.js?v=clean-urls-v1',
-  './posts.js?v=clean-urls-v1',
+  './posts.js?v=home-content-first-v1',
   './search.js?v=post-show-more-v1',
   './profile-detail.js?v=clean-urls-v1',
   './header-badges.js?v=floating-pill-nav-v1',
@@ -84,7 +86,7 @@ const URLS_TO_CACHE = [
   './global.css',
   './global.js?v=smart-updates-v1',
   './impression-reporter.js?v=rec-phase1-v2',
-  './foryou.js?v=author-header-v2',
+  './foryou.js?v=home-content-first-v1',
   './theme.js?v=2',
   './theme.css?v=2',
   './manifest.webmanifest',

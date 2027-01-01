@@ -563,9 +563,15 @@
 
     const { data, error } = await query;
 
+    // Errors propagate (Home content-first, L1): a failed load must
+    // never look like a genuine empty feed, or a failed refresh would
+    // overwrite retained posts with []. A successful empty result
+    // still returns [] below. Callers: index.html reloadPosts (keeps
+    // retained posts + error/retry), index-feed.js (catch keeps its
+    // pool), video-player.js loadVideoPosts (catch + toast).
     if (error) {
       console.error('loadAllPosts error:', error);
-      return [];
+      throw error;
     }
 
     return mapPostsWithInteractionState(data || []);
@@ -706,7 +712,7 @@
 
     if (error) {
       console.error('loadRepostFeedItems error:', error);
-      return [];
+      throw error;
     }
 
     return data || [];
@@ -798,9 +804,16 @@
     const candidatePosts = source === 'composer'
       ? await loadHomeCandidatePosts(offset, limit, source)
       : null;
+    // The posts fetch itself propagates errors (see loadAllPosts).
+    // Repost context is enrichment: if only that fetch fails, degrade
+    // to posts without repost context instead of failing a feed that
+    // loaded fine — but never turn a posts failure into [].
     const [posts, repostItemsRaw] = await Promise.all([
       candidatePosts !== null ? Promise.resolve(candidatePosts) : loadAllPosts(offset, limit, source),
-      loadRepostFeedItems(offset, Math.max(limit, 100))
+      loadRepostFeedItems(offset, Math.max(limit, 100)).catch(err => {
+        console.warn('Repost context unavailable, serving posts without it:', err);
+        return [];
+      })
     ]);
     const candidateIds = candidatePosts !== null ? new Set(posts.map(p => p.id)) : null;
     const repostItems = candidateIds
@@ -826,7 +839,12 @@
       }
 
       const { data, error } = await query;
-      if (!error && data) {
+      if (error) {
+        // Same degradation as repost context above: the main pool
+        // loaded, so serve it; only repost originals outside the
+        // pool are missing this round.
+        console.warn('Repost originals unavailable, serving main pool:', error);
+      } else if (data) {
         extraPosts = await mapPostsWithInteractionState(data);
       }
     }

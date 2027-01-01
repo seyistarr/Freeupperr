@@ -7,7 +7,7 @@ const loader=source.slice(source.indexOf('    async function loadMarketListings(
 const entry=source.slice(source.indexOf('    window.openProfileListing ='),source.indexOf('    window.openProductModal ='));
 test('Profile listing detail loads the exact authorized active item before opening',async()=>{
  const calls=[];let listing={id:'outside-first-page',status:'active',title:'Item',price:42,images:[{url:'https://example.com/photo.jpg'}],profiles:{display_name:'Seller'},market_categories:{name:'Art'}};
- const context={window:{ListingsAPI:{getListing:async id=>{calls.push(id);return listing;},getListings:()=>{throw Error('Unexpected bulk request');}}},console:{error(){}},openProductModal:id=>calls.push('open:'+id)};
+ const context={window:{ListingsAPI:{getListing:async id=>{calls.push(id);return listing;},getListings:()=>{throw Error('Unexpected bulk request');}}},console:{error(){},warn(){}},openProductModal:id=>calls.push('open:'+id)};
  vm.createContext(context);vm.runInContext('let marketListings=[];'+loader+entry,context);
  assert.equal(await context.window.openProfileListing('outside-first-page'),true);assert.deepEqual(calls,['outside-first-page','open:outside-first-page']);
  assert.equal(vm.runInContext('marketListings[0].seller',context),'Seller');assert.equal(vm.runInContext('marketListings[0].images[0]',context),'https://example.com/photo.jpg');
