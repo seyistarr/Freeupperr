@@ -301,8 +301,8 @@ test('Phase 4b boundaries: Notifications installs Post System, release pins', as
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   const search = await readFile('search.js', 'utf8');
   assert.match(search, /FreeUpperPostSystem\.open/, 'Search migrated in 4c');
-  assert.match(sw, /APP_VERSION = '2\.5\.17'/);
-  assert.match(sw, /freeupper-pwa-v84-floating-pill-nav-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.18'/);
+  assert.match(sw, /freeupper-pwa-v85-theme-aware-pill-nav-v1/);
   assert.match(sw, /notification\.js\?v=post-show-more-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.17</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.18</);
 });

@@ -135,6 +135,6 @@ test('no page-specific modal variants remain', async () => {
   assert.ok(!/function buildSinglePostHTML/.test(index), 'single-post builder not duplicated in index');
   assert.match(viewer, /function buildSinglePostHTML/, 'builder owned by standalone viewer');
   assert.match(runtime, /options\.comments \|\| options\.commentId/, 'commentId uses same modal');
-  assert.match(sw, /APP_VERSION = '2\.5\.17'/);
-  assert.match(sw, /freeupper-pwa-v84-floating-pill-nav-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.18'/);
+  assert.match(sw, /freeupper-pwa-v85-theme-aware-pill-nav-v1/);
 });

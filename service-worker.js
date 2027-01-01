@@ -4,8 +4,8 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.17';
-const CACHE_NAME = 'freeupper-pwa-v84-floating-pill-nav-v1';
+const APP_VERSION = '2.5.18';
+const CACHE_NAME = 'freeupper-pwa-v85-theme-aware-pill-nav-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -67,7 +67,7 @@ const URLS_TO_CACHE = [
   './js/vendor/i18next.js',
   './locales/en.json',
   './bottom-nav.css',
-  './bottom-nav.css?v=floating-pill-nav-v1',
+  './bottom-nav.css?v=theme-aware-pill-v1',
   './nav-icons.js?v=floating-pill-nav-v1',
   './router.js?v=clean-urls-v1',
   './posts.js?v=clean-urls-v1',
@@ -75,7 +75,7 @@ const URLS_TO_CACHE = [
   './profile-detail.js?v=clean-urls-v1',
   './header-badges.js?v=floating-pill-nav-v1',
   './protected-media-client.js?v=clean-urls-v1',
-  './side-nav.css?v=floating-pill-nav-v1',
+  './side-nav.css?v=theme-aware-pill-v1',
   './side-nav.js?v=floating-pill-nav-v1',
 
   './profile-shell.js?v=floating-pill-nav-v1',
