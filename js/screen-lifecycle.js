@@ -101,7 +101,7 @@
     if(mounted)return Promise.resolve(shell);
     if(window.FreeUpperProfileShell)return Promise.resolve(window.FreeUpperProfileShell);
     if(!coordinatorLoading)coordinatorLoading=new Promise((resolve,reject)=>{
-      const script=document.createElement('script');script.src='/profile-shell.js?v=sidebar-v1';
+      const script=document.createElement('script');script.src='/profile-shell.js?v=floating-pill-nav-v1';
       script.onload=()=>resolve(window.FreeUpperProfileShell);
       script.onerror=()=>{coordinatorLoading=null;script.remove();reject(new Error('Navigation unavailable'));};
       document.head.append(script);
@@ -127,14 +127,24 @@
     const bar=[...root.document.querySelectorAll('bottom-nav .bottom-nav, side-nav .side-nav')].map(el=>el.getBoundingClientRect()).find(box=>box.width && box.height);
     if(!bar?.height){coordinator.setOverlay(window,false);return;}
     const box=mounted?window.frameElement.getBoundingClientRect():{left:0,top:0};
-    const x=bar.left+bar.width/2-box.left,y=bar.top+bar.height/2-box.top;
-    const leaf=document.elementsFromPoint(x,y).find(el=>!el.closest('bottom-nav, side-nav'));
+    // The pill is centred and content-sized, so its centre now lands on a
+    // real segment instead of the old rail's empty middle. Sample the
+    // centre and the quarter points along the pill's long axis: a dialog
+    // covering any part of the pill hides it, exactly as a full-screen
+    // dialog covering the old bar did.
+    const points=[.5,.25,.75].map(f=>bar.width>=bar.height
+      ? [bar.left+bar.width*f-box.left,bar.top+bar.height/2-box.top]
+      : [bar.left+bar.width/2-box.left,bar.top+bar.height*f-box.top]);
     let covered=false;
-    for(let el=leaf;el && el!==document.documentElement;el=el.parentElement){
-      const css=getComputedStyle(el);
-      const box=el.getBoundingClientRect();
-      const dialog=el.getAttribute('role')==='dialog' || el.getAttribute('aria-modal')==='true';
-      if(css.position==='fixed' && Number(css.zIndex)>=50 && (dialog || box.width>=bar.width*.9 && box.height>=innerHeight*.5)){covered=true;break;}
+    for(const [x,y] of points){
+      const leaf=document.elementsFromPoint(x,y).find(el=>!el.closest('bottom-nav, side-nav'));
+      for(let el=leaf;el && el!==document.documentElement;el=el.parentElement){
+        const css=getComputedStyle(el);
+        const box=el.getBoundingClientRect();
+        const dialog=el.getAttribute('role')==='dialog' || el.getAttribute('aria-modal')==='true';
+        if(css.position==='fixed' && Number(css.zIndex)>=50 && (dialog || box.width>=bar.width*.9 && box.height>=innerHeight*.5)){covered=true;break;}
+      }
+      if(covered)break;
     }
     coordinator.setOverlay(window,covered);
   }

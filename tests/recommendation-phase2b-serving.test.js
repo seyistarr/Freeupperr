@@ -378,8 +378,8 @@ test('client wiring: serving RPC with Phase 1 fallback, version/cache together',
   assert.match(posts, /get_home_candidates_serving/);
   assert.match(posts, /sb\.rpc\('get_home_candidates', rpcArgs\)/);
   const sw = await readFile(new URL('../service-worker.js', import.meta.url), 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.16'/);
-  assert.match(sw, /freeupper-pwa-v83-post-show-more-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.17'/);
+  assert.match(sw, /freeupper-pwa-v84-floating-pill-nav-v1/);
 });
 
 test('candidate pagination beyond 300: page 4+, no overlap or gap', async () => {

@@ -80,9 +80,16 @@
   }
   function syncLayout(frame) {
     try{
+      // Footprint-based: the floating pill's rect height excludes the float
+      // offset below it, so derive the offset from the distance between the
+      // pill top and the screen bottom, minus the pill height. The child's
+      // float is max(12px, safe-area / 2), so hand it twice the host offset
+      // and its clearance equals the host footprint, not just the pill.
       const nav=document.querySelector('bottom-nav .bottom-nav');
-      const contentHeight=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bottom-nav-height')) || 64;
-      const inset=Math.max(0,(nav?.getBoundingClientRect().height || 0)-contentHeight)+'px';
+      const contentHeight=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bottom-nav-height')) || 60;
+      const rect=nav?.getBoundingClientRect();
+      const footprint=rect && rect.height ? window.innerHeight-rect.top : 0;
+      const inset=Math.max(0,(footprint-contentHeight)*2)+'px';
       const root=frame.contentDocument?.documentElement;
       if(root && root.style.getPropertyValue('--bottom-safe-area')!==inset)root.style.setProperty('--bottom-safe-area',inset);
     }catch(_){}
@@ -115,7 +122,7 @@
   function showColdShell(kind) {
     if (!coldShell) {
       coldShell=document.createElement('section');coldShell.dataset.fuMounted='shell';
-      coldShell.style.cssText='position:fixed;inset:0;z-index:19001;background:var(--bg,#fff);color:var(--text,#111);padding:24px 20px calc(var(--bottom-nav-height,64px) + 24px);overflow:auto';
+      coldShell.style.cssText='position:fixed;inset:0;z-index:19001;background:var(--bg,#fff);color:var(--text,#111);padding:24px 20px calc(var(--bottom-nav-clearance,84px) + 24px);overflow:auto';
       document.body.append(coldShell);
     }
     const entry=stateFor(kind);

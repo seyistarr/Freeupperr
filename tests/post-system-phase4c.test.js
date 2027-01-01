@@ -349,8 +349,8 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(viewerCss, /\.fu-single-post-overlay \{[\s\S]*?display: flex;/, 'text-only modal flex');
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   assert.match(profile, /post-system\.js/, 'Profile Notes mounts Post System directly (independence revision)');
-  assert.match(sw, /APP_VERSION = '2\.5\.16'/);
-  assert.match(sw, /freeupper-pwa-v83-post-show-more-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.17'/);
+  assert.match(sw, /freeupper-pwa-v84-floating-pill-nav-v1/);
   assert.match(sw, /search\.js\?v=post-show-more-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.16</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.17</);
 });

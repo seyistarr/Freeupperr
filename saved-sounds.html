@@ -12,8 +12,8 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <meta name="description" content="Your saved sounds on Freeupper." />
     <link rel="stylesheet" href="global.css?v=theme-v1" />
-    <link rel="stylesheet" href="bottom-nav.css" />
-    <link rel="stylesheet" href="side-nav.css?v=sidebar-v1" />
+    <link rel="stylesheet" href="bottom-nav.css?v=floating-pill-nav-v1" />
+    <link rel="stylesheet" href="side-nav.css?v=floating-pill-nav-v1" />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,400&display=swap" rel="stylesheet" />
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -30,7 +30,6 @@
             --p:#8b5cf6; --pd:#6c3fc5; --pdim:rgba(139,92,246,.15); --pbrd:rgba(139,92,246,.28);
             --red:#ff2d2d; --sheet-bg:#111; --sheet-bd:#2a2a2a; --inp-bg:#1a1a1a;
             --navbg:rgba(0,0,0,.97); --sidebg:#0a0a0a; --bg4:#2a2a2a; --rowh:rgba(255,255,255,.06);
-            --nav-h:78px;
         }
         [data-theme="light"] {
             --bg:#f5f5f7; --surface:rgba(0,0,0,.06); --brd:rgba(0,0,0,.1);
@@ -44,7 +43,7 @@
             overscroll-behavior:none;transition:background .3s,color .3s}
         button{font-family:inherit;border:none;cursor:pointer;background:none;color:inherit}
 
-        .main{width:100%;min-height:100vh;padding-bottom:calc(var(--nav-h) + 80px)}
+        .main{width:100%;min-height:100vh;padding-bottom:calc(var(--bottom-nav-clearance) + 80px)}
 
         .ss-topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:12px;
             padding:max(env(safe-area-inset-top),14px) 16px 12px;background:var(--bg)}
@@ -103,7 +102,7 @@
         .ss-skel-line.w2{width:35%}
         @keyframes ssShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 
-        .mini-player{position:fixed;left:0;right:0;bottom:var(--nav-h);z-index:60;
+        .mini-player{position:fixed;left:0;right:0;bottom:calc(var(--bottom-nav-total-height) + 8px);z-index:60;
             display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--sheet-bg);
             border-top:1px solid var(--sheet-bd);transform:translateY(120%);
             transition:transform .3s cubic-bezier(.4,0,.2,1)}
@@ -115,7 +114,7 @@
             display:flex;align-items:center;justify-content:center;flex-shrink:0}
         .mp-btn svg{width:14px;height:14px}
 
-        #toast{position:fixed;bottom:calc(var(--nav-h) + 20px);left:50%;transform:translateX(-50%) translateY(20px);
+        #toast{position:fixed;bottom:calc(var(--bottom-nav-total-height) + 20px);left:50%;transform:translateX(-50%) translateY(20px);
             background:rgba(30,30,30,.95);color:#fff;font-size:13px;font-weight:700;padding:10px 20px;
             border-radius:100px;border:1px solid rgba(255,255,255,.12);z-index:400;opacity:0;
             transition:opacity .25s,transform .25s;white-space:nowrap;pointer-events:none;backdrop-filter:blur(12px)}
@@ -157,8 +156,9 @@
     <div id="toast"></div>
     <audio id="previewAudio" preload="none"></audio>
 
-    <script src="bottom-nav.js?v=sidebar-v1" defer></script>
-    <script src="side-nav.js?v=sidebar-v1" defer></script>
+    <script src="nav-icons.js?v=floating-pill-nav-v1" defer></script>
+    <script src="bottom-nav.js?v=floating-pill-nav-v1" defer></script>
+    <script src="side-nav.js?v=floating-pill-nav-v1" defer></script>
     <script src="saved-sounds.js"></script>
 </body>
 </html>
