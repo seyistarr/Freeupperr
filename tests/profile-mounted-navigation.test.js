@@ -7,6 +7,7 @@ import {chromium,webkit} from '@playwright/test';
 import {profileFixtureParts as fixture} from './helpers/profile-navigation-fixture.js';
 const routeSource=await readFile(new URL('../js/freeupper-routes.js',import.meta.url),'utf8');
 const nav=await readFile(new URL('../bottom-nav.js',import.meta.url),'utf8');
+const navIcons=await readFile(new URL('../nav-icons.js',import.meta.url),'utf8');
 const sideNav=await readFile(new URL('../side-nav.js',import.meta.url),'utf8');
 const sideCSS=await readFile(new URL('../side-nav.css',import.meta.url),'utf8');
 const shell=await readFile(new URL('../profile-shell.js',import.meta.url),'utf8');
@@ -36,6 +37,7 @@ async function mountedHarness({root='home',delay=120,hydrated=true,sidebar=false
   if(url.pathname==='/side-nav.js'){res.setHeader('Content-Type','text/javascript');res.end(sideNav);return;}
   if(url.pathname==='/side-nav.css'){res.setHeader('Content-Type','text/css');res.end(sideCSS);return;}
   if(url.pathname==='/bottom-nav.js'){res.setHeader('Content-Type','text/javascript');res.end(nav);return;}
+  if(url.pathname==='/nav-icons.js'){res.setHeader('Content-Type','text/javascript');res.end(navIcons);return;}
   if(url.pathname==='/profile-shell.js'){res.setHeader('Content-Type','text/javascript');res.end(shell);return;}
   if(url.pathname==='/service-worker.js'){res.setHeader('Content-Type','text/javascript');res.end(fixture.worker);return;}
   if(url.pathname==='/fixture/primary'){res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','private, no-store');setTimeout(()=>{if(failPrimary){res.writeHead(503);res.end('{}');}else res.end(JSON.stringify({total:40}));},delay);return;}
@@ -43,10 +45,10 @@ async function mountedHarness({root='home',delay=120,hydrated=true,sidebar=false
   res.setHeader('Content-Type','text/html');
   if(url.pathname==='/profile.html' || url.pathname==='/profile'){
    documents.push(req.url);
-   res.end(fixture.html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('</body>',`<script>${routeSource}</script><script>${fixture.cache}</script><script>${fixture.bootstrap}</script><script>${sessionSetup}</script><script>${fixture.main}</script><script src="/bottom-nav.js?v=mounted-profile-v1"></script></body>`));return;
+   res.end(fixture.html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('</body>',`<script>${routeSource}</script><script>${fixture.cache}</script><script>${fixture.bootstrap}</script><script>${sessionSetup}</script><script>${fixture.main}</script><script src="/nav-icons.js?v=floating-pill-nav-v1"></script><script src="/bottom-nav.js?v=mounted-profile-v1"></script></body>`));return;
   }
   if(url.pathname.endsWith('.html') || url.pathname==='/')documents.push(req.url);
-  res.end(`<!doctype html><html data-theme="dark"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}#home{height:100vh;overflow:auto}bottom-nav{position:fixed;bottom:0;z-index:100}a{display:inline-block;padding:16px;background:white;color:black}</style>${sidebar?'<link rel="stylesheet" href="/side-nav.css"><side-nav show-chat></side-nav><script src="/side-nav.js" defer></script>':''}<main id="home"><h1>Home</h1><div style="height:3000px">Retained home feed</div></main><bottom-nav></bottom-nav><script>${routeSource}</script><script>${fixture.bootstrap}</script><script>${sessionSetup}</script><script src="/bottom-nav.js?v=mounted-profile-v1"></script><script>window.__fuInitialHydrated=${hydrated};if(window.__fuInitialHydrated)requestAnimationFrame(()=>dispatchEvent(new Event('fu-app-hydrated')));</script></html>`);
+  res.end(`<!doctype html><html data-theme="dark"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}#home{height:100vh;overflow:auto}bottom-nav{position:fixed;bottom:0;z-index:100}a{display:inline-block;padding:16px;background:white;color:black}</style>${sidebar?'<link rel="stylesheet" href="/side-nav.css"><side-nav show-chat></side-nav><script src="/nav-icons.js?v=floating-pill-nav-v1" defer></script><script src="/side-nav.js" defer></script>':''}<main id="home"><h1>Home</h1><div style="height:3000px">Retained home feed</div></main><bottom-nav></bottom-nav><script>${routeSource}</script><script>${fixture.bootstrap}</script><script>${sessionSetup}</script><script src="/nav-icons.js?v=floating-pill-nav-v1"></script><script src="/bottom-nav.js?v=mounted-profile-v1"></script><script>window.__fuInitialHydrated=${hydrated};if(window.__fuInitialHydrated)requestAnimationFrame(()=>dispatchEvent(new Event('fu-app-hydrated')));</script></html>`);
  });await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;
  const browser=await (engine==='webkit'?webkit.launch():chromium.launch({executablePath:process.env.FREEUPPER_CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']})).catch(async e=>{await new Promise(r=>server.close(r));throw e;});
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);if(process.env.FREEUPPER_DEBUG)console.error(e.message);});

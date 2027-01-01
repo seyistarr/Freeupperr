@@ -208,5 +208,5 @@ test('Home creates elements, Notes mounts Post System directly, viewer extracted
   assert.match(index, /post-system\.js\?v=post-show-more-v1/);
   assert.match(index, /post-system\.js\?v=post-show-more-v1/);
   const search = await readFile('search.js', 'utf8');
-  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.16)');
+  assert.match(search, /data-search-card/, 'Search trending posts mount full fu-post-cards (v2.5.17)');
 });

@@ -45,6 +45,16 @@
         return document.getElementById('chatUnreadBadge');
     }
 
+    /*
+     * The side pill's Chat dot shows the same real server count as the
+     * header badge. It is hidden until a count says otherwise — never
+     * rendered speculatively.
+     */
+    function setChatBadge(count) {
+        setBadge(getChatBadge(), count);
+        document.querySelector('side-nav')?.setBadge?.('chat', Number(count) > 0);
+    }
+
 
     /* =========================================================
        BADGE UI
@@ -165,10 +175,7 @@
                 notificationCount
             );
 
-            setBadge(
-                getChatBadge(),
-                chatCount
-            );
+            setChatBadge(chatCount);
 
         } catch (error) {
             console.error(
@@ -428,10 +435,7 @@
                 0
             );
 
-            setBadge(
-                getChatBadge(),
-                0
-            );
+            setChatBadge(0);
 
             cleanupRealtime();
 
@@ -493,10 +497,7 @@
                         0
                     );
 
-                    setBadge(
-                        getChatBadge(),
-                        0
-                    );
+                    setChatBadge(0);
                 }
             }
         );
@@ -558,10 +559,7 @@
         refreshChat: async () => {
             const count = await getUnreadChatCount();
 
-            setBadge(
-                getChatBadge(),
-                count
-            );
+            setChatBadge(count);
         },
 
         refreshNotifications: async () => {

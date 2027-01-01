@@ -1,15 +1,29 @@
-/* One mobile navigation geometry and surface for every page, including video.
-   Safe area belongs inside the bar, not in a pseudo-element below it. */
+/* One floating pill navigation system for every page, including video.
+   The mobile pill floats off the bottom edge; clearance variables keep
+   their old meaning ("distance from screen bottom to the top of the nav
+   footprint") so every existing consumer moves correctly. The same
+   --fu-nav-* tokens drive the desktop side pill in side-nav.css. */
 :root, [data-theme="dark"], [data-theme="light"] {
-    /* Resolve through the existing theme tokens on initial load and switches. */
-    --fu-bottom-nav-surface: var(--navbg);
-    --bottom-nav-height: 64px;
+    --fu-nav-surface: rgba(20, 20, 26, .82);
+    --fu-nav-surface-dark-theme: rgba(32, 32, 40, .72);
+    --fu-nav-icon: rgba(255, 255, 255, .72);
+    --fu-nav-icon-active: #fff;
+    --fu-nav-active-bg: rgba(139, 92, 246, .32);
+    --fu-nav-border: rgba(255, 255, 255, .10);
+    --fu-nav-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+    --fu-nav-radius: 999px;
+    --fu-side-nav-clearance: 96px;
+    --bottom-nav-height: 60px;
     --bottom-safe-area: env(safe-area-inset-bottom, 0px);
-    --bottom-nav-total-height: calc(var(--bottom-nav-height) + var(--bottom-safe-area));
+    --bottom-nav-float: max(12px, calc(var(--bottom-safe-area) * .5));
+    --bottom-nav-total-height: calc(var(--bottom-nav-height) + var(--bottom-nav-float));
     --bottom-content-gap: 12px;
     --bottom-nav-clearance: calc(var(--bottom-nav-total-height) + var(--bottom-content-gap));
     --fu-bottom-nav-content-height: var(--bottom-nav-height);
     --app-viewport-height: 100vh;
+}
+[data-theme="dark"] {
+    --fu-nav-surface: var(--fu-nav-surface-dark-theme);
 }
 @supports (height: 100dvh) {
     :root { --app-viewport-height: 100dvh; }
@@ -32,32 +46,6 @@
         pointer-events: none;
     }
 }
-@media (max-width: 767px) {
-    html { background-color: var(--fu-bottom-nav-surface) !important; }
-    .bottom-nav {
-        background: var(--fu-bottom-nav-surface) !important;
-        bottom: 0 !important;
-        height: var(--bottom-nav-total-height) !important;
-        min-height: 0 !important;
-        max-height: none !important;
-        padding: 0 0 var(--bottom-safe-area) !important;
-        box-sizing: border-box !important;
-        align-items: center !important;
-        backdrop-filter: none !important;
-        -webkit-backdrop-filter: none !important;
-    }
-}
-bottom-nav { background: var(--fu-bottom-nav-surface) !important; }
-.bottom-nav::after {
-    content: '';
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    height: 200px;
-    background: var(--fu-bottom-nav-surface);
-    pointer-events: none;
-}
 
 bottom-nav {
     display: block;
@@ -65,126 +53,124 @@ bottom-nav {
 
 .bottom-nav {
     position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    background: var(--fu-bottom-nav-surface);
+    left: 16px;
+    right: 16px;
+    bottom: var(--bottom-nav-float);
+    height: var(--bottom-nav-height);
     box-sizing: border-box;
-    backdrop-filter: blur(28px);
-    -webkit-backdrop-filter: blur(28px);
-    border-top: 1px solid var(--brd);
+    padding: 6px;
+    background: var(--fu-nav-surface);
+    backdrop-filter: blur(20px) saturate(1.4);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    border: none;
+    border-radius: var(--fu-nav-radius);
+    /* Inset ring instead of a border so 60px = 6px padding + 48px segment. */
+    box-shadow: var(--fu-nav-shadow), inset 0 0 0 1px var(--fu-nav-border);
     display: flex;
-    justify-content: space-around;
-    align-items: center;
-    padding: 0 0 var(--bottom-safe-area);
+    align-items: stretch;
     z-index: 50;
     transition: background .3s, border-color .3s, transform .35s cubic-bezier(.32, .94, .6, 1);
-    height: var(--bottom-nav-total-height);
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
-
-.bottom-nav.hidden-nav {
-    transform: translateY(100%);
+@media (max-width: 359px) {
+    .bottom-nav { left: 12px; right: 12px; }
 }
 
-.nav-item {
+/* Scroll-hide must clear the float offset, not just the pill height. */
+.bottom-nav.hidden-nav {
+    transform: translateY(calc(100% + var(--bottom-nav-float) + 8px));
+}
+
+.nav-item, .bottom-nav .add-post-btn {
+    flex: 1;
     min-width: 44px;
     min-height: 44px;
-    justify-content: center;
+    height: 48px;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: 4px;
+    justify-content: center;
     cursor: pointer;
-    padding: 6px clamp(8px, 3vw, 14px);
-    border-radius: 14px;
+    padding: 0;
+    border-radius: var(--fu-nav-radius);
     transition: background .15s;
     position: relative;
     background: none;
     border: none;
     text-decoration: none;
-    color: inherit;
+    color: var(--fu-nav-icon);
+    -webkit-tap-highlight-color: transparent;
 }
-.nav-item:hover {
-    background: var(--pdim);
+.nav-item:hover, .bottom-nav .add-post-btn:hover {
+    background: rgba(255, 255, 255, .08);
+}
+.nav-item.active, .bottom-nav .add-post-btn.active {
+    background: var(--fu-nav-active-bg);
+    color: var(--fu-nav-icon-active);
+}
+.nav-item:focus-visible, .bottom-nav .add-post-btn:focus-visible {
+    outline: 2px solid var(--p, #8b5cf6);
+    outline-offset: 2px;
 }
 .nav-item svg {
-    width: clamp(20px, 5vw, 24px);
-    height: clamp(20px, 5vw, 24px);
+    width: 24px;
+    height: 24px;
     fill: none;
-    stroke: var(--muted);
+    stroke: currentColor;
     stroke-width: 1.8;
     stroke-linecap: round;
     stroke-linejoin: round;
     transition: stroke .15s;
-}
-.nav-item span {
-    font-size: clamp(9px, 2vw, 10px);
-    color: var(--muted);
-    font-weight: 600;
-    letter-spacing: .03em;
-}
-.nav-item.active svg {
-    stroke: var(--p);
-}
-.nav-item.active span {
-    color: var(--p);
+    flex-shrink: 0;
 }
 .nav-item .nav-badge {
     position: absolute;
-    top: 3px;
-    right: clamp(4px, 2vw, 6px);
+    top: 5px;
+    right: calc(50% - 16px);
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--p);
-    border: 1.5px solid var(--bg);
+    background: var(--p, #8b5cf6);
+    border: 1.5px solid rgba(20, 20, 26, .9);
 }
 
 .nav-av {
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
     object-fit: cover;
     border: 2px solid transparent;
     background: linear-gradient(135deg, #1a1035, #3b1a6b);
+    box-sizing: border-box;
 }
 .nav-item.active .nav-av {
-    border-color: var(--p);
+    border-color: var(--p, #8b5cf6);
 }
 
-.add-post-btn {
-    background: var(--p);
+/* Create: the same filled purple circle in both pills, centred in its
+   segment with no lift. */
+.add-post-circle {
     width: 44px;
     height: 44px;
     border-radius: 50%;
+    background: var(--p, #8b5cf6);
     display: flex;
     align-items: center;
     justify-content: center;
-    border: none;
-    cursor: pointer;
-    box-shadow: 0 4px 10px var(--pglow);
-    transform: translateY(-2px);
+    box-shadow: 0 4px 10px var(--pglow, rgba(139, 92, 246, .45));
     flex-shrink: 0;
     transition: transform .15s, box-shadow .15s;
 }
-.add-post-btn:active {
-    transform: translateY(-2px) scale(.92);
+.add-post-btn:active .add-post-circle, .side-create:active .add-post-circle {
+    transform: scale(.92);
 }
-.add-post-btn svg {
+.add-post-circle svg {
     width: 22px;
     height: 22px;
     stroke: #fff;
     fill: none;
-    stroke-width: 2.5;
+    stroke-width: 2;
     stroke-linecap: round;
-}
-
-/* ─── Dark‑mode fix: remove blur artifacts ─── */
-[data-theme="dark"] .bottom-nav {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    background: var(--fu-bottom-nav-surface);
+    stroke-linejoin: round;
 }
 
 @media (min-width: 768px) {
@@ -193,7 +179,7 @@ bottom-nav {
     }
 }
 
-/* Shell ownership only: the existing 64px + safe-area contract is unchanged. */
+/* Shell ownership: one retained pill above the managed screen. */
 html[data-fu-screen-child] bottom-nav { display: none !important; }
 html[data-fu-shell] bottom-nav[data-fu-shell-nav] > .bottom-nav { z-index: 20000; }
 html[data-fu-shell] bottom-nav[data-fu-shell-nav] > .bottom-nav.hidden-nav { transform: none; }
@@ -206,7 +192,7 @@ html[data-fu-shell] bottom-nav[data-fu-shell-nav] > .bottom-nav.hidden-nav { tra
 .fu-navigation-status[hidden] { display: none; }
 html[data-fu-screen-suspended] canvas { visibility: hidden; }
 
-/* Preserve the original full-screen modal stacking above the 50-layer bar.
+/* Preserve the original full-screen modal stacking above the 50-layer pill.
    The single component remains mounted and returns when the modal closes. */
 html[data-nav-overlay] bottom-nav[data-fu-shell-nav] > .bottom-nav {
     visibility: hidden;
