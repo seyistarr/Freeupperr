@@ -17,7 +17,7 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   assert.doesNotMatch(html, /<style>/);
   for (const id of ['bellBadge', 'tabBadge', 'filters', 'listRoot']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /bottom-nav\.css/);
-  assert.match(html, /side-nav\.css\?v=floating-pill-nav-v1/);
+  assert.match(html, /side-nav\.css\?v=theme-aware-pill-v1/);
   assert.match(html, /href="\/settings"/);
 
   // The supplied sheet's global reset/button/svg/token rules are scoped to
@@ -40,12 +40,12 @@ test('notifications redesign wiring is scoped and release-coupled', async () => 
   assert.match(js, /e\.key !== 'Escape'/);
   assert.match(js, /Could not mark as read/);
 
-  assert.match(sw, /APP_VERSION = '2\.5\.17'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v84-floating-pill-nav-v1'/);
+  assert.match(sw, /APP_VERSION = '2\.5\.18'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v85-theme-aware-pill-nav-v1'/);
   for (const asset of ['./notification.html', './notifications.css?v=floating-pill-nav-v1', './notification.js?v=post-show-more-v1']) {
     assert.ok(sw.includes(`'${asset}'`), asset);
   }
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.17</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.18</);
   const locale = JSON.parse(en);
   for (const key of [
     'Stay connected with what matters on FreeUpper 💜', 'Notification filters', 'All', 'Follows',

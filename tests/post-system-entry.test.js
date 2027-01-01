@@ -57,8 +57,8 @@ test('consumers load only the single entry; bundle matches module sources', asyn
     assert.ok(css.includes(await readFile(m, 'utf8')), 'css bundle drift: ' + m);
   }
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.17'/);
-  assert.match(sw, /freeupper-pwa-v84-floating-pill-nav-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.18'/);
+  assert.match(sw, /freeupper-pwa-v85-theme-aware-pill-nav-v1/);
   assert.match(sw, /post-system\.js\?v=post-show-more-v1/);
   assert.match(sw, /post-system\.css\?v=post-show-more-v1/);
 });

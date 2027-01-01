@@ -2,15 +2,19 @@
    The mobile pill floats off the bottom edge; clearance variables keep
    their old meaning ("distance from screen bottom to the top of the nav
    footprint") so every existing consumer moves correctly. The same
-   --fu-nav-* tokens drive the desktop side pill in side-nav.css. */
-:root, [data-theme="dark"], [data-theme="light"] {
-    --fu-nav-surface: rgba(20, 20, 26, .82);
-    --fu-nav-surface-dark-theme: rgba(32, 32, 40, .72);
+   --fu-nav-* tokens drive the desktop side pill in side-nav.css.
+   The pill respects the app theme (html[data-theme], set by theme.js):
+   light translucent surface in light mode, dark in dark mode. */
+:root, [data-theme="dark"] {
+    --fu-nav-surface: rgba(32, 32, 40, .72);
     --fu-nav-icon: rgba(255, 255, 255, .72);
     --fu-nav-icon-active: #fff;
     --fu-nav-active-bg: rgba(139, 92, 246, .32);
+    --fu-nav-hover-bg: rgba(255, 255, 255, .08);
     --fu-nav-border: rgba(255, 255, 255, .10);
     --fu-nav-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+    --fu-nav-badge-border: rgba(20, 20, 26, .9);
+    --fu-nav-avatar-border: transparent;
     --fu-nav-radius: 999px;
     --fu-side-nav-clearance: 96px;
     --bottom-nav-height: 60px;
@@ -22,8 +26,33 @@
     --fu-bottom-nav-content-height: var(--bottom-nav-height);
     --app-viewport-height: 100vh;
 }
-[data-theme="dark"] {
-    --fu-nav-surface: var(--fu-nav-surface-dark-theme);
+[data-theme="light"] {
+    --fu-nav-surface: rgba(255, 255, 255, .88);
+    --fu-nav-icon: rgba(28, 28, 36, .66);
+    --fu-nav-icon-active: #7c3aed;
+    --fu-nav-active-bg: rgba(139, 92, 246, .16);
+    --fu-nav-hover-bg: rgba(20, 16, 40, .06);
+    --fu-nav-border: rgba(20, 16, 40, .09);
+    --fu-nav-shadow: 0 12px 32px rgba(20, 16, 40, .16);
+    --fu-nav-badge-border: rgba(255, 255, 255, .92);
+    --fu-nav-avatar-border: rgba(20, 16, 40, .14);
+}
+
+/* Video exception (Mia, 2027-01-01): the Video page background is
+   always dark, so its pill is always dark-styled regardless of the
+   app theme. Keyed to the active Video segment, so the retained
+   shell, standalone video page and desktop rail all agree, and
+   leaving Video restores the theme-aware pill. */
+.bottom-nav:has([data-nav-key="video"].active) {
+    --fu-nav-surface: rgba(32, 32, 40, .72);
+    --fu-nav-icon: rgba(255, 255, 255, .72);
+    --fu-nav-icon-active: #fff;
+    --fu-nav-active-bg: rgba(139, 92, 246, .32);
+    --fu-nav-hover-bg: rgba(255, 255, 255, .08);
+    --fu-nav-border: rgba(255, 255, 255, .10);
+    --fu-nav-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+    --fu-nav-badge-border: rgba(20, 20, 26, .9);
+    --fu-nav-avatar-border: transparent;
 }
 @supports (height: 100dvh) {
     :root { --app-viewport-height: 100dvh; }
@@ -101,7 +130,7 @@ bottom-nav {
     -webkit-tap-highlight-color: transparent;
 }
 .nav-item:hover, .bottom-nav .add-post-btn:hover {
-    background: rgba(255, 255, 255, .08);
+    background: var(--fu-nav-hover-bg);
 }
 .nav-item.active, .bottom-nav .add-post-btn.active {
     background: var(--fu-nav-active-bg);
@@ -130,7 +159,7 @@ bottom-nav {
     height: 8px;
     border-radius: 50%;
     background: var(--p, #8b5cf6);
-    border: 1.5px solid rgba(20, 20, 26, .9);
+    border: 1.5px solid var(--fu-nav-badge-border);
 }
 
 .nav-av {
@@ -138,7 +167,7 @@ bottom-nav {
     height: 30px;
     border-radius: 50%;
     object-fit: cover;
-    border: 2px solid transparent;
+    border: 2px solid var(--fu-nav-avatar-border);
     background: linear-gradient(135deg, #1a1035, #3b1a6b);
     box-sizing: border-box;
 }
