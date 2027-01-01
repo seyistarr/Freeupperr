@@ -365,6 +365,53 @@
   }
 
   // ===================================================================
+  // PUBLIC: SEED FROM AN ALREADY-FETCHED POOL (Home content-first, L1)
+  // -------------------------------------------------------------------
+  // index.html reloadPosts() already fetched the candidate pool for
+  // first paint (loadFeedWithReposts(0, 100, 'composer')). Seeding
+  // this controller from that same pool replaces the old behaviour of
+  // loadInitial() re-running the identical candidate pipeline a
+  // second (and, from init, potentially third) time per load/refresh.
+  // Profile/interests, creator scores and seen state load exactly as
+  // loadInitial() loaded them, and the snapshot is ranked from the
+  // same posts the visible feed ranks — ranking order and seen
+  // behaviour are unchanged; only the duplicate fetch is gone.
+  // Posts are shallow-cloned so patchPost()/realtime replacement in
+  // this controller never mutates index.html's allPosts objects.
+  // ===================================================================
+  let seedGeneration = 0;
+  async function seedInitial(options = {}) {
+    const generation = ++seedGeneration;
+    const source = options.source !== undefined ? options.source : state.source;
+    state.source = source;
+    const posts = Array.isArray(options.posts) ? options.posts : [];
+    try {
+      const userId = options.userId || state.profile?.id || null;
+      state.viewerId = userId;
+      if (userId && !state.profile) {
+        await loadProfile(userId);
+      }
+      // A newer seed (refresh) superseded this one while the profile
+      // loaded; do not let the older pool overwrite the newer state.
+      if (generation !== seedGeneration) return getCurrentPage();
+      if (!state.creatorScores.size) {
+        state.creatorScores = loadCreatorScoresFromStorage();
+      }
+      loadSeenFromStorage();
+      state.rawPosts = posts.map(post => ({ ...post }));
+      rerank();
+      state.hasMore = state.rawPosts.length >= CONFIG.CANDIDATE_POOL_SIZE;
+      state.initialized = true;
+      emit('loaded', { posts: getCurrentPage() });
+      return getCurrentPage();
+    } catch (err) {
+      console.error('index-feed.js: seedInitial error:', err);
+      emit('error', { error: err });
+      return getCurrentPage();
+    }
+  }
+
+  // ===================================================================
   // PUBLIC: PAGINATION (client-side, over the already-ranked pool)
   // ===================================================================
   function getCurrentPage() {
@@ -672,6 +719,7 @@
   window.FreeUpperFeed = {
     // lifecycle
     loadInitial,
+    seedInitial,
     refresh,
     setSource,
 

@@ -17,6 +17,13 @@
     let currentProductId = null;
     let currentImageIndexMap = {};
     let marketDataLoaded = false;
+    // Content-first (L1): a failed load is an error state with
+    // retry, never latched as a genuine empty market; retained
+    // listings/categories survive a failed refresh.
+    let marketLoadError = false;
+    let marketLoadPromise = null;
+    let marketLoadGeneration = 0;
+    let marketSkeletonTimer = null;
     let _shuffleMarketOnce = false;
 
     let savedListingsSet = new Set();
@@ -43,14 +50,12 @@
     }
 
     // ─── MARKETPLACE DATA ───────────────────────────────────────────
+    // Loaders return fresh data and throw on failure; callers assign
+    // only on success (and only for the newest generation), so a
+    // failed refresh never wipes retained categories/listings.
     async function loadMarketCategories() {
-        if (!window.CategoryAPI) return;
-        try {
-            marketCategories = await window.CategoryAPI.loadCategories();
-        } catch (e) {
-            console.error('Error loading market categories:', e);
-            marketCategories = [];
-        }
+        if (!window.CategoryAPI) return marketCategories;
+        return window.CategoryAPI.loadCategories();
     }
 
     async function loadMarketSubcategoriesForCategory(categoryId) {
@@ -64,18 +69,20 @@
     }
 
     async function loadSavedListings() {
-        if (!window.ListingsAPI) return;
+        if (!window.ListingsAPI) return savedListingsSet;
         const user = window.getCurrentUser();
         if (!user || !user.isLoggedIn) {
-            savedListingsSet = new Set();
             savedListingsLoaded = true;
-            return;
+            return new Set();
         }
         try {
             const saved = await window.ListingsAPI.getSavedListings({ limit: 200 });
-            savedListingsSet = new Set(saved.map(item => item.id));
+            return new Set(saved.map(item => item.id));
         } catch (e) {
+            // Saved-state is enrichment: keep the previous set rather
+            // than failing the whole market load over heart icons.
             console.warn('loadSavedListings error:', e);
+            return savedListingsSet;
         } finally {
             savedListingsLoaded = true;
         }
@@ -113,51 +120,59 @@
         }
     }
 
+    // Returns mapped listings and throws on failure (retained
+    // listings are the caller's to keep). A single-listing fetch
+    // merges into the cached grid instead of replacing it, so
+    // opening one product cannot poison the retained market.
     async function loadMarketListings(listingId) {
-        if (!window.ListingsAPI) return;
-        try {
-            const result = listingId
-                ? { data: [await window.ListingsAPI.getListing(listingId)].filter(item => item?.status === 'active') }
-                : await window.ListingsAPI.getListings({ status: 'active', limit: 100 });
-            marketListings = result.data.map(item => {
-                let images = [];
-                if (Array.isArray(item.images)) {
-                    images = item.images.map(img => typeof img === 'object' && img !== null ? (img.url || '') : String(img)).filter(Boolean);
-                } else if (typeof item.images === 'string') {
-                    try {
-                        const parsed = JSON.parse(item.images);
-                        images = Array.isArray(parsed)
-                            ? parsed.map(img => typeof img === 'object' && img !== null ? (img.url || '') : String(img)).filter(Boolean)
-                            : [item.images];
-                    } catch (e) { images = [item.images]; }
-                } else { images = []; }
-                const verifiedStatus = item.profiles ? (item.profiles.verified_status || (item.profiles.verified ? 'verified' : 'none')) : 'none';
-                return {
-                    id: item.id,
-                    title: item.title,
-                    price: item.price,
-                    priceFormatted: '₦' + Number(item.price).toLocaleString(),
-                    category: item.market_categories ? item.market_categories.name : 'General',
-                    subcategory: item.market_subcategories ? item.market_subcategories.name : 'General',
-                    seller: item.profiles ? (item.profiles.display_name || item.profiles.username) : 'Unknown',
-                    sellerImg: item.profiles ? (item.profiles.avatar_url || '') : '',
-                    sellerId: item.seller_id,
-                    sellerVerified: verifiedStatus,
-                    images: images,
-                    location: item.location || 'Nigeria',
-                    featured: item.featured || false,
-                    description: item.description || '',
-                    created_at: item.created_at,
-                    whatsapp: item.whatsapp || '',
-                    profiles: item.profiles || {},
-                    market_categories: item.market_categories || {},
-                    market_subcategories: item.market_subcategories || {},
-                };
-            });
-        } catch (e) {
-            console.error('Error loading market listings:', e);
-            marketListings = [];
-        }
+        if (!window.ListingsAPI) return marketListings;
+        const result = listingId
+            ? { data: [await window.ListingsAPI.getListing(listingId)].filter(item => item?.status === 'active') }
+            : await window.ListingsAPI.getListings({ status: 'active', limit: 100 });
+        const mapped = result.data.map(item => {
+            let images = [];
+            if (Array.isArray(item.images)) {
+                images = item.images.map(img => typeof img === 'object' && img !== null ? (img.url || '') : String(img)).filter(Boolean);
+            } else if (typeof item.images === 'string') {
+                try {
+                    const parsed = JSON.parse(item.images);
+                    images = Array.isArray(parsed)
+                        ? parsed.map(img => typeof img === 'object' && img !== null ? (img.url || '') : String(img)).filter(Boolean)
+                        : [item.images];
+                } catch (e) { images = [item.images]; }
+            } else { images = []; }
+            const verifiedStatus = item.profiles ? (item.profiles.verified_status || (item.profiles.verified ? 'verified' : 'none')) : 'none';
+            return {
+                id: item.id,
+                title: item.title,
+                price: item.price,
+                priceFormatted: '₦' + Number(item.price).toLocaleString(),
+                category: item.market_categories ? item.market_categories.name : 'General',
+                subcategory: item.market_subcategories ? item.market_subcategories.name : 'General',
+                seller: item.profiles ? (item.profiles.display_name || item.profiles.username) : 'Unknown',
+                sellerImg: item.profiles ? (item.profiles.avatar_url || '') : '',
+                sellerId: item.seller_id,
+                sellerVerified: verifiedStatus,
+                images: images,
+                location: item.location || 'Nigeria',
+                featured: item.featured || false,
+                description: item.description || '',
+                created_at: item.created_at,
+                whatsapp: item.whatsapp || '',
+                profiles: item.profiles || {},
+                market_categories: item.market_categories || {},
+                market_subcategories: item.market_subcategories || {},
+            };
+        });
+        if (!listingId) return mapped;
+        // Merge into the cached grid; a listing that is no longer
+        // active (sold/draft) is evicted instead of reopening stale.
+        const merged = marketListings.filter(p => p.id !== listingId || mapped.some(m => m.id === p.id));
+        mapped.forEach(item => {
+            const i = merged.findIndex(p => p.id === item.id);
+            if (i >= 0) merged[i] = item; else merged.push(item);
+        });
+        return merged;
     }
 
     // ─── SKELETONS ───────────────────────────────────────────────────
@@ -256,8 +271,30 @@
         featuredGrid.innerHTML = '';
         newlyGrid.innerHTML = '';
 
+        // Error is distinct from a genuine empty success: with no
+        // retained listings it is a full error/retry state; with
+        // retained listings they stay visible under a banner.
+        const errorState = document.getElementById('marketErrorState');
+        const errorBanner = document.getElementById('marketErrorBanner');
+        if (errorState) {
+            const showError = marketLoadError && marketListings.length === 0;
+            errorState.classList.toggle('hidden', !showError);
+            errorState.classList.toggle('flex', showError);
+        }
+        if (errorBanner) {
+            const showBanner = marketLoadError && marketListings.length > 0;
+            errorBanner.classList.toggle('hidden', !showBanner);
+            errorBanner.classList.toggle('flex', showBanner);
+        }
+
         if (items.length === 0) {
-            emptyState.classList.remove('hidden'); emptyState.classList.add('flex');
+            // "No products here yet" only for a genuine empty
+            // success (or a filter/search with retained listings) —
+            // never while loading or after a failure.
+            const showEmpty = (marketDataLoaded || marketListings.length > 0) &&
+                !(marketLoadError && marketListings.length === 0);
+            emptyState.classList.toggle('hidden', !showEmpty);
+            emptyState.classList.toggle('flex', showEmpty);
             featuredSection.classList.add('hidden'); newlySection.classList.add('hidden');
             return;
         }
@@ -645,6 +682,15 @@
                             <div class="hidden flex items-center gap-2 overflow-x-auto no-scrollbar pt-3 border-t border-gray-100 mt-2" id="subCategoriesBar"></div>
                         </div>
                     </div>
+                    <div id="marketErrorState" class="hidden py-10 px-4 text-center flex-col items-center justify-center">
+                        <h3 class="text-base font-bold text-gray-900">Couldn't load the marketplace</h3>
+                        <p class="text-xs text-gray-500 mt-1 max-w-xs mx-auto">Check your connection and try again.</p>
+                        <button onclick="retryMarketLoad()" class="mt-5 px-4 py-2.5 bg-brand-600 text-white font-bold rounded-xl text-xs hover:bg-brand-700 transition shadow-md shadow-brand-500/20">Retry</button>
+                    </div>
+                    <div id="marketErrorBanner" class="hidden mx-4 sm:mx-6 mb-4 items-center justify-between gap-3" style="padding:12px 14px;border:1px solid var(--brd);border-radius:14px;background:var(--bg3);">
+                        <p class="text-sm" style="color:var(--text);">Couldn't refresh the marketplace. Showing listings already loaded.</p>
+                        <button type="button" onclick="retryMarketLoad()" class="text-sm font-bold" style="color:var(--p,#8b5cf6);flex-shrink:0;">Retry</button>
+                    </div>
                     <div id="emptyState" class="hidden py-16 px-4 text-center flex-col items-center justify-center">
                         <div class="w-20 h-20 bg-brand-50 rounded-3xl flex items-center justify-center text-brand-600 mb-4 shadow-sm border border-brand-100">
                             <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
@@ -685,29 +731,96 @@
     }
 
     // ─── PUBLIC ENTRY POINTS (called from index.html) ─────────────────
-    function renderMarketTab(container) {
-        container.innerHTML = renderMarketView();
-        requestAnimationFrame(async () => {
-            if (!marketDataLoaded) {
-                const fg = document.getElementById('featuredGrid');
-                const ng = document.getElementById('newlyGrid');
-                const mb = document.getElementById('mainCategoriesBar');
-                if (fg) fg.innerHTML = marketSkeletonGrid();
-                if (ng) ng.innerHTML = marketSkeletonGrid();
-                if (mb) mb.innerHTML = categoryBarSkeleton();
-                await Promise.all([loadMarketCategories(), loadMarketListings(), loadSavedListings()]);
-                marketDataLoaded = true;
-            }
-            renderMarketCategoryBars();
-            applyMarketFiltersAndRender();
-            const searchInput = document.getElementById('searchInput');
-            if (searchInput) searchInput.oninput = function () { handleMarketSearch(this.value); };
-        });
+    function marketDomPresent() {
+        return !!document.getElementById('featuredGrid') &&
+            (typeof window.getUiPage !== 'function' || window.getUiPage() === 'market');
     }
 
+    function renderMarketFromMemory() {
+        if (!marketDomPresent()) return;
+        renderMarketCategoryBars();
+        applyMarketFiltersAndRender();
+        const searchInput = document.getElementById('searchInput');
+        if (searchInput) searchInput.oninput = function () { handleMarketSearch(this.value); };
+    }
+
+    // One in-flight load at a time; overlapping refreshes are
+    // generation-guarded so a slower older response can never
+    // overwrite a newer one. Resolves true on success, false on
+    // failure (retained data + error/retry, never latched empty).
+    function loadMarketData() {
+        if (marketLoadPromise) return marketLoadPromise;
+        const generation = ++marketLoadGeneration;
+        marketLoadPromise = (async () => {
+            try {
+                const [categories, listings, saved] = await Promise.all([
+                    loadMarketCategories(), loadMarketListings(), loadSavedListings()
+                ]);
+                if (generation !== marketLoadGeneration) return false;
+                marketCategories = categories;
+                marketListings = listings;
+                savedListingsSet = saved;
+                marketDataLoaded = true;
+                marketLoadError = false;
+                return true;
+            } catch (e) {
+                if (generation !== marketLoadGeneration) return false;
+                console.error('Error loading marketplace:', e);
+                // Unlatch: the next entry/retry refetches. Retained
+                // listings/categories stay exactly as they were.
+                marketDataLoaded = false;
+                marketLoadError = true;
+                return false;
+            } finally {
+                if (marketSkeletonTimer) { clearTimeout(marketSkeletonTimer); marketSkeletonTimer = null; }
+                marketLoadPromise = null;
+                renderMarketFromMemory();
+            }
+        })();
+        return marketLoadPromise;
+    }
+
+    function scheduleMarketSkeleton() {
+        if (marketSkeletonTimer) clearTimeout(marketSkeletonTimer);
+        // Skeleton only when genuinely empty and still awaiting the
+        // first response past the delay — fast loads never flash.
+        marketSkeletonTimer = setTimeout(() => {
+            marketSkeletonTimer = null;
+            if (!marketDomPresent() || marketDataLoaded || marketLoadError) return;
+            if (marketListings.length) return;
+            const fg = document.getElementById('featuredGrid');
+            const ng = document.getElementById('newlyGrid');
+            const mb = document.getElementById('mainCategoriesBar');
+            if (fg) fg.innerHTML = marketSkeletonGrid();
+            if (ng) ng.innerHTML = marketSkeletonGrid();
+            if (mb && !marketCategories.length) mb.innerHTML = categoryBarSkeleton();
+            const emptyState = document.getElementById('emptyState');
+            if (emptyState) { emptyState.classList.add('hidden'); emptyState.classList.remove('flex'); }
+        }, 300);
+    }
+
+    function renderMarketTab(container) {
+        container.innerHTML = renderMarketView();
+        // Retained listings/categories render immediately and
+        // synchronously — no skeleton, no blank frame on return.
+        renderMarketFromMemory();
+        if (!marketDataLoaded) {
+            if (!marketListings.length && !marketLoadError) scheduleMarketSkeleton();
+            return loadMarketData();
+        }
+        return Promise.resolve(true);
+    }
+
+    // Refresh keeps in-memory listings visible (no skeleton over
+    // content) and resolves when the refresh settles so the pull
+    // spinner / toast can bind to the real promise.
     function triggerMarketRefresh() {
         _shuffleMarketOnce = true;
-        marketDataLoaded = false;
+        return loadMarketData();
+    }
+
+    function retryMarketLoad() {
+        return loadMarketData();
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupMarketTouchGestures);
@@ -716,11 +829,17 @@
     // ─── EXPOSE GLOBALLY (same names the inline onclick="" HTML expects) ───
     window.renderMarketTab = renderMarketTab;
     window.triggerMarketRefresh = triggerMarketRefresh;
+    window.retryMarketLoad = retryMarketLoad;
     window.selectMarketCategory = selectMarketCategory;
     window.selectMarketSubcategory = selectMarketSubcategory;
     // Explicit readiness for the retained Profile detail view; no timer or new renderer.
     window.openProfileListing = async function(id) {
-        await loadMarketListings(id);
+        try {
+            marketListings = await loadMarketListings(id);
+        } catch (e) {
+            console.warn('openProfileListing failed:', e);
+            return false;
+        }
         if (!marketListings.some(p => p.id === id)) return false;
         openProductModal(id);
         return true;

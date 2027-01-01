@@ -255,43 +255,88 @@
     }
 
     // ─── FEED LOAD / PAGINATE ────────────────────────────────────────
+    // Content-first (L1): posts already in memory render immediately
+    // and synchronously — no skeleton, no animation-frame flash on
+    // tab switch / refresh / return. A skeleton appears only when
+    // genuinely empty and still awaiting the first response, after a
+    // delay so fast loads never flash grey. Error is distinct from
+    // a genuine empty success, and a failed refresh keeps retained
+    // posts visible under an error/retry banner.
+    let skeletonTimer = null;
+    function feedStatus() {
+        return typeof window.getHomeFeedStatus === 'function' ? window.getHomeFeedStatus() : 'ready';
+    }
+    function errorBannerHTML() {
+        return `<div class="flex items-center justify-between gap-3" style="margin:12px 16px;padding:12px 14px;border:1px solid var(--brd);border-radius:14px;background:var(--bg3);">
+            <p class="text-sm" style="color:var(--text);">Couldn't refresh your feed. Showing posts already loaded.</p>
+            <button type="button" class="text-sm font-bold" style="color:var(--p,#8b5cf6);flex-shrink:0;" onclick="window.retryHomeFeed && window.retryHomeFeed()">Retry</button>
+        </div>`;
+    }
+    function errorStateHTML() {
+        return `<div class="flex flex-col items-center justify-center py-20 text-center" style="padding-left:16px;padding-right:16px;">
+            <p class="text-sm" style="color:var(--muted);">Couldn't load your feed. Check your connection and try again.</p>
+            <button type="button" class="text-sm font-bold" style="margin-top:14px;padding:10px 22px;border-radius:999px;background:var(--p,#8b5cf6);color:#fff;" onclick="window.retryHomeFeed && window.retryHomeFeed()">Retry</button>
+        </div>`;
+    }
     function loadInitialFeed() {
         feedPage = 1;
         isLoadingMore = false;
         if (observer) observer.disconnect();
+        if (skeletonTimer) { clearTimeout(skeletonTimer); skeletonTimer = null; }
         const co = document.getElementById('feed-container');
         if (!co) return;
-        co.innerHTML = renderSkeletons(3);
-        requestAnimationFrame(() => {
-            const ps = getFilteredSortedPosts();
-            co.innerHTML = '';
-            if (ps.length === 0) {
-                co.innerHTML = '<div class="flex flex-col items-center justify-center py-20 text-center"><p class="text-sm" style="color:var(--muted);">No posts yet. Create your first post!</p></div>';
+        const ps = getFilteredSortedPosts();
+        if (ps.length === 0) {
+            const status = feedStatus();
+            const hasAnyPosts = window.getAllPosts().length > 0;
+            if (status === 'error' && !hasAnyPosts) {
+                co.innerHTML = errorStateHTML();
                 return;
             }
-            const fb = ps.slice(0, PAGE_SIZE);
-            co.innerHTML = '';
-            fb.forEach((p, i) => {
-                if (i === 2) {
-                    const slot = document.createElement('div');
-                    slot.id = 'suggested-people-slot';
-                    co.appendChild(slot);
-                }
-                co.appendChild(createPostCard(p, i));
-            });
-            if (fb.length <= 2) {
+            if (status === 'loading' && !hasAnyPosts) {
+                // Genuinely empty, first response pending: blank
+                // briefly, skeleton only past the delay threshold.
+                co.innerHTML = '';
+                skeletonTimer = setTimeout(() => {
+                    skeletonTimer = null;
+                    if (document.getElementById('feed-container') !== co) return;
+                    if (feedStatus() !== 'loading' || window.getAllPosts().length) return;
+                    co.innerHTML = renderSkeletons(3);
+                }, 300);
+                return;
+            }
+            co.innerHTML = '<div class="flex flex-col items-center justify-center py-20 text-center"><p class="text-sm" style="color:var(--muted);">No posts yet. Create your first post!</p></div>';
+            return;
+        }
+        const fb = ps.slice(0, PAGE_SIZE);
+        co.innerHTML = '';
+        if (feedStatus() === 'error') {
+            const banner = document.createElement('div');
+            banner.innerHTML = errorBannerHTML();
+            co.appendChild(banner.firstElementChild);
+        }
+        fb.forEach((p, i) => {
+            if (i === 2) {
                 const slot = document.createElement('div');
                 slot.id = 'suggested-people-slot';
                 co.appendChild(slot);
             }
-            requestAnimationFrame(() => {
-                window.initPlayers(co);
-                setupSentinel();
-                setupInfiniteScroll();
-                setupPostEventDelegation(co);
-                window._currentFeedPosts = ps;
-                window.IndexRender?.rescan();
-            });
+            co.appendChild(createPostCard(p, i));
+        });
+        if (fb.length <= 2) {
+            const slot = document.createElement('div');
+            slot.id = 'suggested-people-slot';
+            co.appendChild(slot);
+        }
+        fillSuggestedPeopleSlot();
+        requestAnimationFrame(() => {
+            if (document.getElementById('feed-container') !== co) return;
+            window.initPlayers(co);
+            setupSentinel();
+            setupInfiniteScroll();
+            setupPostEventDelegation(co);
+            window._currentFeedPosts = ps;
+            window.IndexRender?.rescan();
         });
     }
 
@@ -509,11 +554,46 @@
         window.showToast(window.fuT('Coming soon!'));
     }
 
+    // Slot race fix (audit §3.1): init kicks this off before the
+    // first render creates #suggested-people-slot, so a fast query
+    // used to win and the section was silently lost. Cache the
+    // promise/result; whichever arrives second fills the slot, and
+    // tab-switch re-renders refill from cache without refetching.
+    let suggestedPeoplePromise = null;
+    let suggestedPeopleCache = null;
+    let suggestedPeopleCacheUser = null;
+    function ensureSuggestedPeople() {
+        const cu = window.getCurrentUser();
+        const userId = cu && cu.isLoggedIn ? cu.id : null;
+        if (suggestedPeoplePromise && suggestedPeopleCacheUser !== userId) {
+            suggestedPeoplePromise = null;
+            suggestedPeopleCache = null;
+        }
+        suggestedPeopleCacheUser = userId;
+        if (!suggestedPeoplePromise) {
+            suggestedPeoplePromise = loadSuggestedPeople()
+                .then(people => { suggestedPeopleCache = people; return people; })
+                .catch(() => { suggestedPeopleCache = []; return []; });
+        }
+        return suggestedPeoplePromise;
+    }
+    function fillSuggestedPeopleSlot() {
+        const slot = document.getElementById('suggested-people-slot');
+        if (!slot) return;
+        const fill = people => {
+            // The slot may have been recreated since; fill the live one.
+            const live = document.getElementById('suggested-people-slot');
+            if (!live || !people || !people.length) return;
+            let dismissed = [];
+            try { dismissed = JSON.parse(localStorage.getItem('freeupper_dismissed_suggestions') || '[]'); } catch (_) {}
+            const visible = people.filter(p => !dismissed.includes(p.id));
+            if (visible.length) live.innerHTML = buildSuggestedPeopleHTML(visible);
+        };
+        if (suggestedPeopleCache) fill(suggestedPeopleCache);
+        else if (suggestedPeoplePromise) suggestedPeoplePromise.then(fill);
+    }
     function loadSuggestedPeopleIntoSlot() {
-        loadSuggestedPeople().then(people => {
-            const slot = document.getElementById('suggested-people-slot');
-            if (slot && people.length) slot.innerHTML = buildSuggestedPeopleHTML(people);
-        });
+        ensureSuggestedPeople().then(() => fillSuggestedPeopleSlot());
     }
 
     // ─── TAB ENTRY POINT ─────────────────────────────────────────────
