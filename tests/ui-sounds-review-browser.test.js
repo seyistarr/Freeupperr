@@ -86,7 +86,7 @@ test('Video failure, interruption recovery, offline activation, rapid taps and o
   const video=await readFile('video.html','utf8');
   const handler=video.slice(video.indexOf('        async function toggleLike(idx)'),video.indexOf('        async function toggleSave(idx)'));
   await h.page.evaluate(source=>{
-   window.videoPosts=[{id:'fixture-video',liked:false,likes:0}];window.fmtNum=String;
+   window.videoPosts=[{id:'fixture-video',liked:false,likes:0}];window.fmtNum=String;window.engagementSignedIn=()=>true;
    window.messages=[];window.showToast=message=>messages.push(message);window.writes=0;window.timings=[];
    const original=FUSound.interaction;
    FUSound.interaction=(...args)=>{const start=performance.now();const value=original(...args);timings.push(performance.now()-start);return value;};
@@ -97,10 +97,10 @@ test('Video failure, interruption recovery, offline activation, rapid taps and o
   const button=h.page.locator('#likeBtn-0');
   await button.click();
   const pending=await h.page.evaluate(()=>({liked:videoPosts[0].liked,writes,starts:audioStats.starts,pending:typeof rpcReject==='function'}));
-  assert.deepEqual(pending,{liked:true,writes:1,starts:2,pending:true},'UI and one short sound occur while the server promise remains unresolved');
+  assert.deepEqual(pending,{liked:true,writes:1,starts:3,pending:true},'UI and one short sound occur while the server promise remains unresolved');
   await h.page.evaluate(()=>rpcReject(Error('fixture request failed')));
   await h.page.waitForFunction(()=>videoPosts[0].liked===false && messages.includes('fixture request failed'));
-  assert.equal(await h.page.evaluate(()=>audioStats.starts),2,'failure does not add a success/retry sound');
+  assert.equal(await h.page.evaluate(()=>audioStats.starts),3,'failure does not add a success/retry sound');
   await h.page.evaluate(()=>{
    PostsAPI.toggleLike=async()=>{writes++;if(!navigator.onLine)throw Error('offline');return {liked:videoPosts[0].liked,count:videoPosts[0].liked?1:0};};
   });
@@ -109,15 +109,15 @@ test('Video failure, interruption recovery, offline activation, rapid taps and o
   await button.click();
   await h.page.waitForFunction(()=>fixtureAudio.state==='running',null,{timeout:3000}).catch(async error=>{t.diagnostic(JSON.stringify(await h.page.evaluate(()=>({diagnostics:FUSound.diagnostics(),stats:audioStats,active:FreeUpperScreen.isActive()}))));throw error;});
   const recovered=await h.page.evaluate(()=>audioStats.starts);
-  assert.ok(recovered===2 || recovered===4,'an interrupted context may drop the resume activation, never queue it');
-  if(recovered===2){await button.click();assert.equal(await h.page.evaluate(()=>audioStats.starts),4);}
+  assert.ok(recovered===3 || recovered===6,'an interrupted context may drop the resume activation, never queue it');
+  if(recovered===3){await button.click();await button.click();assert.equal(await h.page.evaluate(()=>audioStats.starts),6,'unlike is silent, next like sounds');}
 
   for(let i=0;i<20;i++)await button.click();
-  assert.equal(await h.page.evaluate(()=>audioStats.starts),44);
+  assert.equal(await h.page.evaluate(()=>audioStats.starts),36,'only the 10 like-on taps sound (3 oscillators each); unlikes are silent');
   await h.context.setOffline(true);
   await button.click();
   await h.page.waitForFunction(()=>messages.includes('offline'));
-  assert.equal(await h.page.evaluate(()=>audioStats.starts),46,'offline request has activation feedback only');
+  assert.equal(await h.page.evaluate(()=>audioStats.starts),36,'offline unlike is silent and adds no sound');
   await h.context.setOffline(false);
   await button.click();
   await h.page.waitForFunction(()=>audioStats.ended===audioStats.starts);
@@ -190,14 +190,14 @@ test('every interaction palette renders short, quiet, non-silent PCM including t
  const browser=await chromium.launch({executablePath:process.env.FREEUPPER_CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const source=await readFile('ui-sounds.js','utf8');
-  for(const type of ['like','repost','share','comment','save','follow','tap']){
+  for(const type of ['like','repost','share','comment','save','follow','tap','quote']){
    const page=await browser.newPage();
    await page.setContent('<button onclick="FUSound.interaction(window.tone)">Render tone</button>');
    await page.evaluate(type=>{
     window.tone=type;
     window.sb={auth:{onAuthStateChange(){},getSession:async()=>({data:{session:{user:{id:'pcm-fixture'}}}})},rpc:async()=>({data:{notification_settings:{sound:false}}})};
     window.AudioContext=class {
-     constructor(){this.offline=new OfflineAudioContext(1,11025,44100);window.renderingContext=this.offline;}
+     constructor(){this.offline=new OfflineAudioContext(1,22050,44100);window.renderingContext=this.offline;}
      get state(){return 'running';}get currentTime(){return this.offline.currentTime;}get destination(){return this.offline.destination;}
      createOscillator(){return this.offline.createOscillator();}createGain(){return this.offline.createGain();}
     };
@@ -207,7 +207,8 @@ test('every interaction palette renders short, quiet, non-silent PCM including t
    await page.getByRole('button',{name:'Render tone'}).click();
    const pcm=await page.evaluate(async()=>{
     const buffer=await renderingContext.startRendering(),data=buffer.getChannelData(0);
-    return {peak:Math.max(...data.map(Math.abs)),latePeak:Math.max(...data.slice(Math.floor(.14*44100)).map(Math.abs))};
+    const late={like:.21,repost:.34,save:.27,quote:.27}[window.tone]||.14;
+    return {peak:Math.max(...data.map(Math.abs)),latePeak:Math.max(...data.slice(Math.floor(late*44100)).map(Math.abs))};
    });
    assert.ok(pcm.peak>.001 && pcm.peak<.05,JSON.stringify({type,...pcm}));
    assert.equal(pcm.latePeak,0,type+' must finish promptly');

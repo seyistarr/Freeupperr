@@ -10,7 +10,7 @@ function expand(value){
  const markup=JSON.parse(shell.slice(start,shell.indexOf('";\ndocument.body.insertAdjacentHTML')+1));
  return value.replace('<script src="video-shell.js?v=floating-pill-nav-v1"></script>',markup)
  .replace('<link rel="stylesheet" href="video-player.css?v=gallery-v1">','<style>'+nativeReadFileSync(new URL('video-player.css',base),'utf8')+'</style>')
- .replace('<script src="video-player.js?v=engagement-sparkle-v1"></script>','<script>'+nativeReadFileSync(new URL('video-player.js',base),'utf8')+'</script>');
+ .replace('<script src="video-player.js?v=engagement-sounds-v1"></script>','<script>'+nativeReadFileSync(new URL('video-player.js',base),'utf8')+'</script>');
 }
 export async function readFile(...args){return expand(await nativeReadFile(...args));}
 export function readFileSync(...args){return expand(nativeReadFileSync(...args));}

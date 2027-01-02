@@ -97,16 +97,14 @@ test('Explore and For You sorts tolerate a post without reactions', () => {
   }
 });
 
-test('release version pins: 2.5.22 / v89 instant-switch, changed assets precached', () => {
+test('release version pins: 2.5.23 / v90 engagement-sounds, changed assets precached', () => {
   const sw = read('service-worker.js');
-  assert.match(sw, /APP_VERSION = '2\.5\.22'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v89-instant-switch-v1'/);
-  for (const asset of ['posts.js', 'explore.js', 'foryou.js']) {
+  assert.match(sw, /APP_VERSION = '2\.5\.23'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v90-engagement-sounds-v1'/);  for (const asset of ['posts.js', 'explore.js', 'foryou.js']) {
     assert.ok(sw.includes(`./${asset}?v=like-count-fix-v1`), asset + ' precache pin');
   }
   const html = read('index.html');
   for (const asset of ['posts.js', 'explore.js', 'foryou.js']) {
     assert.ok(html.includes(`${asset}?v=like-count-fix-v1`), asset + ' script pin');
   }
-  assert.match(read('settings.html'), /fuAppVersionBadge">v2\.5\.22</);
-});
+  assert.match(read('settings.html'), /fuAppVersionBadge">v2\.5\.23</);});

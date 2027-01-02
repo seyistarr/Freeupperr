@@ -243,6 +243,20 @@ let galleryAccountEpoch=0;
             return { id: 'guest', isLoggedIn: false, displayName: 'Guest', avatar: '' };
         }
 
+        // Engagement-sound auth gate: no like/save/repost/quote sound
+        // (and no repost preparation) before authentication. Repost
+        // Bubble Loop is prepared in the trusted tap and played only
+        // after the server confirms the repost is active.
+        function engagementSignedIn() {
+            const user = getCurrentUser();
+            return !!(user && user.isLoggedIn);
+        }
+        function prepareRepostSound(postId) {
+            if (!engagementSignedIn()) return null;
+            try { return window.FUSound?.prepareInteraction?.('repost', postId) || null; }
+            catch (_) { return null; }
+        }
+
         function goToProfile(userId) {
             if (!userId) return;
             window.Router.openProfile(userId);
@@ -1946,8 +1960,8 @@ let galleryAccountEpoch=0;
         }
 
         async function toggleCommentLikeUI(btn, commentId) {
-            window.FUSound?.interaction?.('like');
             const wasLiked = btn.classList.contains('liked');
+            if (!wasLiked && engagementSignedIn()) window.FUSound?.interaction?.('like');
             const countEl = btn.querySelector('.like-count');
             let count = parseInt(countEl.textContent || '0') || 0;
 
@@ -2291,7 +2305,7 @@ let galleryAccountEpoch=0;
         async function toggleLike(idx) {
             const v = videoPosts[idx];
             if (!v) return;
-            window.FUSound?.interaction?.('like');
+            if (!v.liked && engagementSignedIn()) window.FUSound?.interaction?.('like');
             if (v.baseLikes === undefined) v.baseLikes = Math.max(0, v.likes - (v.liked ? 1 : 0));
 
             const wasLiked = v.liked;
@@ -2321,10 +2335,10 @@ let galleryAccountEpoch=0;
         }
 
         async function toggleSave(idx) {
-            window.FUSound?.interaction?.('save');
             const v = videoPosts[idx];
             const user = getCurrentUser();
             if (!user || !user.isLoggedIn) { showToast(window.fuT('Please sign in to save'), 'o'); return; }
+            if (!v.saved) window.FUSound?.interaction?.('save');
 
             const wasSaved = v.saved;
             const prevCount = v.bookmarks;
@@ -2376,9 +2390,9 @@ let galleryAccountEpoch=0;
         }
 
         function toggleFollow(idx) {
-            window.FUSound?.interaction?.('follow');
             const v = videoPosts[idx];
             if (!v.authorId || v.isOwn) return showToast("You can't follow yourself");
+            if (engagementSignedIn()) window.FUSound?.interaction?.('follow');
             toggleFollowUser(v.authorId).then(newState => {
                 v.following = newState;
                 const dot = document.getElementById('followDot-' + idx);
@@ -2388,9 +2402,9 @@ let galleryAccountEpoch=0;
         }
 
         function toggleFollowFromMore(idx) {
-            window.FUSound?.interaction?.('follow');
             const v = videoPosts[idx];
             if (!v.authorId || v.isOwn) return showToast("You can't follow yourself");
+            if (engagementSignedIn()) window.FUSound?.interaction?.('follow');
             toggleFollowUser(v.authorId).then(newState => {
                 v.following = newState;
                 const dot = document.getElementById('followDot-' + idx);
@@ -2403,10 +2417,16 @@ let galleryAccountEpoch=0;
 
         // ─── REPOST OPERATIONS ──────────────────────────────────────
 
-        async function toggleRepost(idx, comment) {
+        async function toggleRepost(idx, comment, options = {}) {
             const v = videoPosts[idx];
             if (!v) return;
-            window.FUSound?.interaction?.('repost');
+            if (!engagementSignedIn()) { showToast(window.fuT('Please sign in to repost'), 'o'); return; }
+            // Bubble Loop is prepared in this trusted tap and played
+            // only after the server confirms the repost is active;
+            // undo/rejection are silent, and the quote flow already
+            // sounded Compose Bubble when its composer opened.
+            const repostSound = (!v.myRepost && !options.silent)
+                ? prepareRepostSound(v.id) : null;
 
             const wasReposted = v.myRepost;
             const prevText = v.myRepostText;
@@ -2420,6 +2440,8 @@ let galleryAccountEpoch=0;
 
             try {
                 const result = await window.PostsAPI.toggleRepostAPI(v.id, comment || '');
+                if (result.reposted) { try { window.FUSound?.confirmInteraction?.(repostSound, v.id); } catch (_) {} }
+                else { try { window.FUSound?.discardInteraction?.(repostSound); } catch (_) {} }
                 v.myRepost = result.reposted;
                 v.myRepostText = result.comment || '';
                 v.myRepostTime = result.time;
@@ -2432,6 +2454,7 @@ let galleryAccountEpoch=0;
                 if (filtered.length === 0) filtered = buildEligibleFeed('foryou');
                 buildFeed(filtered);
             } catch (err) {
+                try { window.FUSound?.discardInteraction?.(repostSound); } catch (_) {}
                 v.myRepost = wasReposted;
                 v.myRepostText = prevText;
                 v.myRepostTime = prevTime;
@@ -2458,7 +2481,7 @@ let galleryAccountEpoch=0;
             const idx = _shareIdx;
             const comment = document.getElementById('quoteComment').value.trim();
             if (!comment) return showToast(window.fuT('Add a thought before posting'));
-            toggleRepost(idx, comment);
+            toggleRepost(idx, comment, { silent: true });
             document.getElementById('quoteComment').value = '';
             closeSheet('quoteSheet');
         }
@@ -2695,6 +2718,8 @@ let galleryAccountEpoch=0;
                     return;
                 case 'quote':
                     closeSheet('shareSheet');
+                    if (!engagementSignedIn()) { showToast(window.fuT('Please sign in to quote'), 'o'); return; }
+                    window.FUSound?.interaction?.('quote');
                     openSheet('quoteSheet');
                     return;
                 case 'download':

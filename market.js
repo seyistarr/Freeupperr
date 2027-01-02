@@ -89,7 +89,6 @@
     }
 
     function toggleFavorite(btn, listingId) {
-        window.FUSound?.interaction?.('save');
         const user = window.getCurrentUser();
         if (!user || !user.isLoggedIn) {
             triggerToast('Please sign in', 'Sign in to save items');
@@ -97,6 +96,7 @@
         }
         const svg = btn.querySelector('.heart-icon');
         const wasSaved = savedListingsSet.has(listingId);
+        if (!wasSaved) window.FUSound?.interaction?.('save');
         if (svg) {
             if (wasSaved) { svg.classList.remove('liked'); svg.setAttribute('fill', 'none'); }
             else { svg.classList.add('liked'); svg.setAttribute('fill', 'currentColor'); }
