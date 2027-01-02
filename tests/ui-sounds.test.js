@@ -286,8 +286,8 @@ test('diagnostics trace callback receipt, actual play invocation and duplicate/f
 test('sound manager loads before auth/Realtime consumers and auth explicitly binds the existing client', () => {
   for (const file of ['index.html', 'chat.html', 'settings.html', 'notification.html']) {
     const html = readFileSync(file, 'utf8');
-    assert.ok(html.indexOf('/ui-sounds.js?v=4') < html.indexOf('src="auth.js'), file);
-    assert.match(html, /<script src="\/ui-sounds.js\?v=4" data-fu-sounds><\/script>/);
+    assert.ok(html.indexOf('/ui-sounds.js?v=5') < html.indexOf('src="auth.js'), file);
+    assert.match(html, /<script src="\/ui-sounds.js\?v=5" data-fu-sounds><\/script>/);
   }
   assert.match(readFileSync('auth.js', 'utf8'), /window\.FreeUpperSounds\.bindClient\(sb\)/);
 });

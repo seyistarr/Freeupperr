@@ -1946,8 +1946,8 @@ let galleryAccountEpoch=0;
         }
 
         async function toggleCommentLikeUI(btn, commentId) {
-            window.FUSound?.interaction?.('like');
             const wasLiked = btn.classList.contains('liked');
+            if (!wasLiked) window.FUSound?.interaction?.('like');
             const countEl = btn.querySelector('.like-count');
             let count = parseInt(countEl.textContent || '0') || 0;
 
@@ -2291,7 +2291,7 @@ let galleryAccountEpoch=0;
         async function toggleLike(idx) {
             const v = videoPosts[idx];
             if (!v) return;
-            window.FUSound?.interaction?.('like');
+            if (!v.liked) window.FUSound?.interaction?.('like');
             if (v.baseLikes === undefined) v.baseLikes = Math.max(0, v.likes - (v.liked ? 1 : 0));
 
             const wasLiked = v.liked;
@@ -2321,10 +2321,10 @@ let galleryAccountEpoch=0;
         }
 
         async function toggleSave(idx) {
-            window.FUSound?.interaction?.('save');
             const v = videoPosts[idx];
             const user = getCurrentUser();
             if (!user || !user.isLoggedIn) { showToast(window.fuT('Please sign in to save'), 'o'); return; }
+            if (!v.saved) window.FUSound?.interaction?.('save');
 
             const wasSaved = v.saved;
             const prevCount = v.bookmarks;
@@ -2403,10 +2403,13 @@ let galleryAccountEpoch=0;
 
         // ─── REPOST OPERATIONS ──────────────────────────────────────
 
-        async function toggleRepost(idx, comment) {
+        async function toggleRepost(idx, comment, options = {}) {
             const v = videoPosts[idx];
             if (!v) return;
-            window.FUSound?.interaction?.('repost');
+            // Repost sounds only when the repost is confirmed on; undo
+            // is silent, and the quote flow already sounded Compose
+            // Bubble when its composer opened.
+            if (!v.myRepost && !options.silent) window.FUSound?.interaction?.('repost');
 
             const wasReposted = v.myRepost;
             const prevText = v.myRepostText;
@@ -2458,7 +2461,7 @@ let galleryAccountEpoch=0;
             const idx = _shareIdx;
             const comment = document.getElementById('quoteComment').value.trim();
             if (!comment) return showToast(window.fuT('Add a thought before posting'));
-            toggleRepost(idx, comment);
+            toggleRepost(idx, comment, { silent: true });
             document.getElementById('quoteComment').value = '';
             closeSheet('quoteSheet');
         }
@@ -2695,6 +2698,7 @@ let galleryAccountEpoch=0;
                     return;
                 case 'quote':
                     closeSheet('shareSheet');
+                    window.FUSound?.interaction?.('quote');
                     openSheet('quoteSheet');
                     return;
                 case 'download':

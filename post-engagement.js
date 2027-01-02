@@ -100,6 +100,14 @@
 
     const fx = { sparkleBurst, animateLike, animateBookmark, bookmarkToast };
 
+    // Engagement sounds (Mia's chosen set, v2.5.23) are owned here so
+    // every Post System surface sounds identical. Only the turning-on
+    // action sounds: unlike / unbookmark / undo-repost / menu-open stay
+    // silent. FUSound dedupes per trusted tap, so a host handler that
+    // also sounds (Home) can never double-play one tap, and the existing
+    // Settings "Interaction sounds" toggle gates everything.
+    const sound = type => { try { window.FUSound?.interaction?.(type); } catch (_) {} };
+
     async function toggleLike(postId) {
         if (!postId || pending.has('like:' + postId)) return;
         if (hooks.toggleLike) return hooks.toggleLike(postId);
@@ -108,6 +116,7 @@
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.reactions?.like ?? before.likes ?? 0;
             const optimisticLiked = !before.likedByMe;
+            if (optimisticLiked) sound('like');
             animateLike(postId, optimisticLiked);
             // Immediate optimistic count/state — no network lag.
             data().patch(postId, { likedByMe: optimisticLiked,
@@ -136,6 +145,7 @@
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.bookmarkCount ?? before.bookmarks ?? 0;
             const optimistic = !before.bookmarkedByMe;
+            if (optimistic) sound('save');
             animateBookmark(postId, optimistic);
             data().patch(postId, { bookmarkedByMe: optimistic,
                 bookmarkCount: Math.max(0, beforeCount + (optimistic ? 1 : -1)) }, 'bookmark-optimistic');
@@ -406,7 +416,7 @@
         overlay.querySelector('#fuRepostCancel').addEventListener('click', close);
         overlay.querySelector('#fuRepostDo').addEventListener('click', () => { const id = _repostPostId; close(); toggleRepost(id); });
         overlay.querySelector('#fuRepostQuote').addEventListener('click', () => {
-            const id = _repostPostId; close();
+            const id = _repostPostId; close(); sound('quote');
             requireAuth(() => { (window.FreeUpperScreen?.navigationWindow || window).location.href =
                 '/create?quote=' + encodeURIComponent(id); });
         });
@@ -429,6 +439,7 @@
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.repostCount ?? before.reposts ?? 0;
             const optimistic = !(before.repostedByMe ?? before.myRepost);
+            if (optimistic) sound('repost');
             data().patch(postId, { repostedByMe: optimistic, myRepost: optimistic,
                 repostCount: Math.max(0, beforeCount + (optimistic ? 1 : -1)),
                 reposts: Math.max(0, beforeCount + (optimistic ? 1 : -1)) }, 'repost-optimistic');

@@ -58,7 +58,7 @@ test('blocked storage leaves the existing interaction preference intact', async 
 
 test('every interaction tone is quiet, immediate and deduplicated by activation, without a global cooldown', async () => {
   const f = await fixture();
-  for (const type of ['like', 'repost', 'share', 'comment', 'save', 'follow', 'tap']) {
+  for (const type of ['like', 'repost', 'quote', 'share', 'comment', 'save', 'follow', 'tap']) {
     const event = tap(), before = f.frequencies.length;
     assert.equal(f.sound.interaction(type, event), true);
     assert.ok(f.frequencies.length > before, type);
@@ -105,7 +105,7 @@ test('existing action handler still performs its work exactly once when sound is
     if (enabled === null) delete f.sandbox.window.FUSound;
     vm.runInContext(body, f.sandbox);
     await f.activate(() => vm.runInContext('toggleLike(0)', f.sandbox));
-    assert.equal(f.frequencies.length, enabled === true ? 2 : 0);
+    assert.equal(f.frequencies.length, enabled === true ? 3 : 0);
     assert.equal(calls, 1);
     assert.equal(post.liked, true);
   }
@@ -118,9 +118,9 @@ test('the captured activation expires after dispatch and never replays on async 
   assert.equal(count, true);
   await f.flush();
   assert.equal(f.sound.interaction('like'), false);
-  assert.equal(f.frequencies.length, 2);
-  f.activate(() => assert.equal(f.sound.interaction('tap'), true), 'keydown');
   assert.equal(f.frequencies.length, 3);
+  f.activate(() => assert.equal(f.sound.interaction('tap'), true), 'keydown');
+  assert.equal(f.frequencies.length, 4);
 });
 
 test('new handler calls stay compatible with a cached v3 manager lacking the interaction method', async () => {
@@ -140,11 +140,11 @@ test('all interaction documents load the manager early and precache their new co
   for (const page of ['index.html', 'search.html', 'video.html', 'profile.html', 'settings.html', 'chat.html', 'notification.html']) {
     const html = readFileSync(page, 'utf8');
     assert.equal((html.match(/data-fu-sounds/g) || []).length, 1, page);
-    const manager = html.indexOf('/ui-sounds.js?v=4');
+    const manager = html.indexOf('/ui-sounds.js?v=5');
     assert.ok(manager >= 0 && manager < html.search(/src="\/?auth\.js/), page);
   }
   const worker = readFileSync('service-worker.js', 'utf8');
-  for (const path of ['ui-sounds.js?v=4', 'auth.js?v=profile-setup-v1', 'settings.js?v=e2ee-default-v13', 'onboarding-setup.js?v=profile-setup-v2', 'market.js?v=home-content-first-v1', ...['bottom-nav.js', 'side-nav.js', 'nav-icons.js'].map(name => name + '?v=floating-pill-nav-v1'), 'search.js?v=post-show-more-v1']) {
+  for (const path of ['ui-sounds.js?v=5', 'auth.js?v=profile-setup-v1', 'settings.js?v=e2ee-default-v13', 'onboarding-setup.js?v=profile-setup-v2', 'market.js?v=engagement-sounds-v1', ...['bottom-nav.js', 'side-nav.js', 'nav-icons.js'].map(name => name + '?v=floating-pill-nav-v1'), 'search.js?v=post-show-more-v1']) {
     assert.ok(worker.includes("'./" + path + "'"), path);
   }
 });

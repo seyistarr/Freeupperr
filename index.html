@@ -3,7 +3,7 @@
 <head>
 <script src="/js/freeupper-routes.js?v=clean-urls-v1"></script>
     <script src="/js/screen-lifecycle.js?v=floating-pill-nav-v1"></script>
-    <script src="/ui-sounds.js?v=4" data-fu-sounds></script>
+    <script src="/ui-sounds.js?v=5" data-fu-sounds></script>
     <meta name="theme-color" id="theme-color-meta" content="#000000">
     <script src="/theme.js?v=2"></script>
     <link rel="stylesheet" href="/theme.css?v=2">
@@ -57,7 +57,7 @@
     <link rel="stylesheet" href="global.css?v=theme-v1" />
     <link rel="stylesheet" href="bottom-nav.css?v=theme-aware-pill-v1" />
     <link rel="stylesheet" href="side-nav.css?v=theme-aware-pill-v1" />
-    <link rel="stylesheet" href="/post-system.css?v=engagement-sparkle-v1">
+    <link rel="stylesheet" href="/post-system.css?v=engagement-sounds-v1">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
@@ -2815,9 +2815,9 @@
 
             document.getElementById('repostSubmitBtn').addEventListener('click', async () => {
                 if (!repostQuoteTargetId) return;
-                window.FUSound?.interaction?.('repost');
                 const quote = document.getElementById('repostQuoteInput').value.trim();
                 const editing = document.getElementById('repostRemoveBtn').style.display === 'block';
+                if (!editing) window.FUSound?.interaction?.('repost');
                 if (!(window.AuthUser && window.AuthUser.requireAuth)) { showToast(window.fuT('Please sign in to repost'),
                     'o'); return; }
                 window.AuthUser.requireAuth(async () => {
@@ -2847,7 +2847,6 @@
 
             document.getElementById('repostRemoveBtn').addEventListener('click', async () => {
                 if (!repostQuoteTargetId) return;
-                window.FUSound?.interaction?.('repost');
                 if (!(window.AuthUser && window.AuthUser.requireAuth)) return;
                 window.AuthUser.requireAuth(async () => {
                     const removeBtn = document.getElementById('repostRemoveBtn');
@@ -2914,7 +2913,7 @@
             document.getElementById('homeRepostDo').addEventListener('click', () => {
                 const id = homeRepostTarget;
                 if (!id || pendingHomeReposts.has(id)) return;
-                window.FUSound?.interaction?.('repost');
+                if (document.getElementById('homeRepostLabel').textContent !== 'Undo repost') window.FUSound?.interaction?.('repost');
                 closeHomeRepostMenu();
                 if (!window.AuthUser?.requireAuth) { showToast(window.fuT('Please sign in to repost'), 'o'); return; }
                 window.AuthUser.requireAuth(async () => {
@@ -2934,6 +2933,7 @@
             document.getElementById('homeRepostQuote').addEventListener('click', () => {
                 const id = homeRepostTarget;
                 if (!id) return;
+                window.FUSound?.interaction?.('quote');
                 closeHomeRepostMenu();
                 if (!window.AuthUser?.requireAuth) { showToast(window.fuT('Please sign in to repost'), 'o'); return; }
                 window.AuthUser.requireAuth(() => { (window.FreeUpperScreen?.navigationWindow || window).location.href = '/create?quote=' + encodeURIComponent(id); });
@@ -2958,9 +2958,8 @@
                 if (!post) return;
 
                 if (pendingLikes.has(postId)) return;
-                window.FUSound?.interaction?.('like');
-
                 const willLike = !post.likedByMe;
+                if (willLike) window.FUSound?.interaction?.('like');
                 // Engaged reporting is centralized in PostsAPI.toggleLike
                 // (after the write succeeds, server-corroborated).
 
@@ -3137,7 +3136,7 @@
                 const post = appData.posts.find(p => p.id === pid);
 
                 if (pendingBookmarks.has(pid)) return;
-                window.FUSound?.interaction?.('save');
+                if (!bookmarksSet.has(pid)) window.FUSound?.interaction?.('save');
 
                 haptic(8);
 
@@ -4282,9 +4281,9 @@
     </script>
 
     <!-- Page modules (depend on functions defined in the main module) -->
-    <script src="market.js?v=home-content-first-v1" defer></script>
+    <script src="market.js?v=engagement-sounds-v1" defer></script>
     <script src="explore.js?v=like-count-fix-v1" defer></script>
-    <script src="/post-system.js?v=engagement-sparkle-v1" defer></script>
+    <script src="/post-system.js?v=engagement-sounds-v1" defer></script>
     <script src="foryou.js?v=like-count-fix-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->

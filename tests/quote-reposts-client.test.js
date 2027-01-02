@@ -50,7 +50,7 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
   const bytes=await readFile(new URL('../'+name,import.meta.url),'utf8');
   const soundNeutral=bytes
    .replace(/^[ \t]*window\.FUSound\?\.interaction\?\.\('[a-z]+'\);\n/gm,'')
-   .replace('    <script src="/ui-sounds.js?v=4" data-fu-sounds></script>\n','')
+   .replace('    <script src="/ui-sounds.js?v=5" data-fu-sounds></script>\n','')
    .replace('global.js?v=smart-updates-v1','global.js?v=clean-urls-v1')
    .replace('auth.js?v=profile-setup-v1','auth.js')
    .replace('auth.js?v=interaction-sounds-v4','auth.js')
@@ -63,7 +63,18 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
    .replace('bottom-nav.css?v=theme-aware-pill-v1','bottom-nav.css?v=clean-urls-v1')
    .replace('js/screen-lifecycle.js?v=floating-pill-nav-v1','js/screen-lifecycle.js?v=sidebar-v1')
    .replace('video-shell.js?v=floating-pill-nav-v1','video-shell.js?v=gallery-v1')
-   .replace('video-player.js?v=engagement-sparkle-v1','video-player.js?v=gallery-v1')
+   .replace('video-player.js?v=engagement-sounds-v1','video-player.js?v=gallery-v1')
+   // v2.5.23 engagement sounds in inlined player: normalize the
+   // turning-on-only conditionals and quote hook back to legacy lines
+   // for the whole-file hash gate (behavior covered by
+   // tests/engagement-sounds.test.js).
+   .replace(/^[ \t]*if \(!wasLiked\) window\.FUSound\?\.interaction\?\.\('like'\);\n/m,'')
+   .replace(/^[ \t]*if \(!v\.liked\) window\.FUSound\?\.interaction\?\.\('like'\);\n/m,'')
+   .replace(/^[ \t]*if \(!v\.saved\) window\.FUSound\?\.interaction\?\.\('save'\);\n/m,'')
+   .replace('async function toggleRepost(idx, comment, options = {}) {','async function toggleRepost(idx, comment) {')
+   .replace(/^[ \t]*\/\/ Repost sounds only[\s\S]*?window\.FUSound\?\.interaction\?\.\('repost'\);\n/m,'')
+   .replace('toggleRepost(idx, comment, { silent: true });','toggleRepost(idx, comment);')
+   .replace("                    window.FUSound?.interaction?.('quote');\n",'')
    // v2.5.21 silent comment success in inlined player: normalize back
    // to the legacy toast line for the whole-file hash gate.
    .replace('// Silent success (v2.5.21): comment in list is feedback.', "showToast(parentId ? 'Reply posted' : 'Comment posted');")

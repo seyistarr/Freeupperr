@@ -308,8 +308,8 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
     readFile('post-viewer.js', 'utf8'), readFile('post-viewer.css', 'utf8'), readFile('post-runtime.js', 'utf8')
   ]);
   assert.doesNotMatch(html, /cdn\.plyr|post-(?:media|card|data|engagement|viewer|runtime)\.(?:js|css)\?v=/, 'single entry, no assembled pieces');
-  assert.match(html, /post-system\.js\?v=engagement-sparkle-v1/);
-  assert.match(html, /post-system\.js\?v=engagement-sparkle-v1/);
+  assert.match(html, /post-system\.js\?v=engagement-sounds-v1/);
+  assert.match(html, /post-system\.js\?v=engagement-sounds-v1/);
   // Trending parity + scroll performance structure.
   assert.match(js, /data-search-card/, 'trending posts mount full cards');
   assert.match(js, /mount\(slot, \{[\s\S]*?mode: 'full'/, 'same full card as Home via mount API');
@@ -319,8 +319,8 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(html, /touch-action:pan-y/, 'scroller touch-action');
   assert.ok(!js.includes("vid.preload = 'none'"), 'inline video not preload-blocked (Home autoplay parity)');
   assert.match(js, /\{ passive: true \}\)/, 'passive scroll listener');
-  assert.match(html, /post-system\.css\?v=engagement-sparkle-v1/);
-  assert.match(html, /post-system\.css\?v=engagement-sparkle-v1/);
+  assert.match(html, /post-system\.css\?v=engagement-sounds-v1/);
+  assert.match(html, /post-system\.css\?v=engagement-sounds-v1/);
   assert.match(html, /posts\.js\?v=notes-gallery-v1" data-fu-quotes/);
   assert.match(html, /protected-media-client\.js\?v=clean-urls-v1/);
   assert.match(html, /search\.js\?v=post-show-more-v1/);
@@ -349,8 +349,8 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(viewerCss, /\.fu-single-post-overlay \{[\s\S]*?display: flex;/, 'text-only modal flex');
   assert.doesNotMatch(js, /\/home\?post=/, 'no Home routing for post taps');
   assert.match(profile, /post-system\.js/, 'Profile Notes mounts Post System directly (independence revision)');
-  assert.match(sw, /APP_VERSION = '2\.5\.21'/);
-  assert.match(sw, /freeupper-pwa-v88-engagement-sparkle-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.23'/);
+  assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);
   assert.match(sw, /search\.js\?v=post-show-more-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.21</);
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.23</);
 });

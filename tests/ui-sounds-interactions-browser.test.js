@@ -65,23 +65,23 @@ test('trusted mouse, touch and keyboard actions sound once, preserve Video likes
     }, handler);
     await page.getByRole('button', { name: 'Like video', exact: true }).click();
     assert.equal(await page.evaluate(() => window.likeWrites), 1);
-    assert.equal(await page.evaluate(() => window.oscillators), 2, 'nested tap does not duplicate Like');
+    assert.equal(await page.evaluate(() => window.oscillators), 3, 'nested tap does not duplicate Bubble Like');
     await page.getByRole('button', { name: 'Like video', exact: true }).press('Enter');
     assert.equal(await page.evaluate(() => window.likeWrites), 2);
-    assert.equal(await page.evaluate(() => window.oscillators), 4, 'keyboard click gets one tone');
+    assert.equal(await page.evaluate(() => window.oscillators), 4, 'keyboard unlike adds no Like tone (nested tap only)');
     await page.getByRole('button', { name: 'Like video', exact: true }).tap();
     assert.equal(await page.evaluate(() => window.likeWrites), 3);
-    assert.equal(await page.evaluate(() => window.oscillators), 6, 'touch compatibility click gets one tone');
+    assert.equal(await page.evaluate(() => window.oscillators), 7, 'touch compatibility click gets one Bubble Like');
     await page.evaluate(() => { document.getElementById('realVideoLike').click(); window.dispatchEvent(new Event('scroll')); });
     assert.equal(await page.evaluate(() => window.likeWrites), 4, 'programmatic behavior is retained');
-    assert.equal(await page.evaluate(() => window.oscillators), 6, 'synthetic and scroll events are silent');
+    assert.equal(await page.evaluate(() => window.oscillators), 7, 'synthetic and scroll events are silent');
     const calls = await page.evaluate(() => window.rpcCalls);
     await toggle.focus(); await toggle.press('Space');
     assert.equal(await toggle.isChecked(), false);
     assert.equal(await page.evaluate(() => window.rpcCalls), calls, 'interaction preference never writes settings RPC');
     await page.getByRole('button', { name: 'Like video', exact: true }).click();
     assert.equal(await page.evaluate(() => window.likeWrites), 5);
-    assert.equal(await page.evaluate(() => window.oscillators), 6, 'muting never stops the action');
+    assert.equal(await page.evaluate(() => window.oscillators), 7, 'muting never stops the action');
     await page.reload();
     assert.equal(await page.evaluate(() => localStorage.getItem('fu-interaction-sound:alice')), 'false');
     assert.deepEqual(errors, []);
@@ -92,7 +92,7 @@ test('trusted mouse, touch and keyboard actions sound once, preserve Video likes
   }
 });
 
-test('the actual PWA worker replaces the old cache and serves v4 sound consumers offline', { timeout: 30000 }, async () => {
+test('the actual PWA worker replaces the old cache and serves v5 sound consumers offline', { timeout: 30000 }, async () => {
   const server = createServer(async (req, res) => {
     try {
       let path = new URL(req.url, 'http://local').pathname;
@@ -120,19 +120,19 @@ test('the actual PWA worker replaces the old cache and serves v4 sound consumers
     await page.reload();
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const keys = await page.evaluate(() => caches.keys());
-    assert.ok(keys.includes('freeupper-pwa-v88-engagement-sparkle-v1'));
+    assert.ok(keys.includes('freeupper-pwa-v90-engagement-sounds-v1'));
     assert.ok(!keys.includes('freeupper-pwa-v29-sidebar'));
     await context.setOffline(true);
     const files = await page.evaluate(async () => {
-      const paths = ['ui-sounds.js?v=4', 'auth.js?v=profile-setup-v1', 'settings.js?v=e2ee-default-v13', 'market.js?v=home-content-first-v1', 'search.js?v=post-show-more-v1'];
+      const paths = ['ui-sounds.js?v=5', 'auth.js?v=profile-setup-v1', 'settings.js?v=e2ee-default-v13', 'market.js?v=engagement-sounds-v1', 'search.js?v=post-show-more-v1'];
       return Promise.all(paths.map(async path => {
         const response = await fetch('/' + path);
         return { path, status: response.status, content: await response.text() };
       }));
     });
     assert.ok(files.every(file => file.status === 200));
-    assert.match(files[0].content, /const VERSION = '4'/);
-    assert.match(files[1].content, /ui-sounds\.js\?v=4/);
+    assert.match(files[0].content, /const VERSION = '5'/);
+    assert.match(files[1].content, /ui-sounds\.js\?v=5/);
     assert.match(files[2].content, /bindInteractionToggle/);
     await context.close();
   } finally {

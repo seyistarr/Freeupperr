@@ -3,7 +3,7 @@
   'use strict';
   if (window.FUSound) return;
 
-  const VERSION = '4';
+  const VERSION = '5';
   const INTERACTION_CACHE = 'fu-interaction-sound:';
   const CACHE = 'fu-sound:';
   const SEEN = 'fu-sound-events:';
@@ -21,12 +21,20 @@
   };
   // Neutral activation cues, distinct from incoming notification melodies.
   // They acknowledge the control, never claim that a network mutation succeeded.
+  // [frequency, offset, duration, waveform, endFrequency, gainScale, attack]
+  // Like/save/repost/quote are Mia's chosen engagement sounds (v2.5.23):
+  // Bubble Like, Folder Tap, Bubble Loop and Compose Bubble — one soft
+  // social-pop family, synthesized here so no audio files load. Harmonics
+  // ride at low gain so the pops stay round, not thin.
   const interactionTones = {
-    like: [[780, 0, .055, 'triangle'], [1120, .012, .055, 'sine']],
-    repost: [[520, 0, .055, 'sine'], [650, .025, .065, 'sine']],
+    like: [[420, 0, .18, 'sine', 860], [840, 0, .14, 'sine', 1720, .12], [1260, 0, .10, 'sine', 2580, .03]],
+    repost: [[430, 0, .17, 'sine', 860], [860, 0, .13, 'sine', 1720, .12],
+             [760, .13, .18, 'sine', 500], [1520, .13, .13, 'sine', 1000, .12]],
+    quote: [[380, 0, .24, 'sine', 820, 1, .03], [760, 0, .20, 'sine', 1640, .12, .03]],
     share: [[480, 0, .09, 'sine', 1000], [1000, .012, .065, 'sine', 650]],
     comment: [[620, 0, .045, 'sine']],
-    save: [[720, 0, .05, 'triangle'], [900, .025, .055, 'sine']],
+    save: [[800, 0, .10, 'sine', 620, .9], [1600, 0, .07, 'sine', 1240, .15],
+           [300, .06, .18, 'sine', 240], [600, .06, .12, 'sine', 480, .25]],
     follow: [[600, 0, .055, 'sine'], [800, .025, .065, 'sine']],
     tap: [[640, 0, .04, 'sine']]
   };
@@ -130,7 +138,7 @@
         interactionEvents.has(event) || !userId || !interactionsEnabled ||
         document.visibilityState !== 'visible' ||
         (window.FreeUpperScreen?.isActive?.() === false && !shellNavigation) ||
-        !['like', 'repost', 'share', 'comment', 'save', 'follow', 'tap'].includes(type)) return false;
+        !['like', 'repost', 'quote', 'share', 'comment', 'save', 'follow', 'tap'].includes(type)) return false;
     interactionEvents.add(event);
     try {
       if (!gestureSeen || context?.state !== 'running') void unlock(event);
@@ -276,14 +284,14 @@
   function synthesize(type, isInteraction = false, isNavigation = false) {
     const ctx = context;
     const sequence = isInteraction ? interactionTones[type] : (tones[type] || tones.notify);
-    for (const [frequency, offset, duration, wave, endFrequency] of sequence) {
+    for (const [frequency, offset, duration, wave, endFrequency, gainScale = 1, attack = .012] of sequence) {
       const oscillator = ctx.createOscillator(), gain = ctx.createGain();
       const time = ctx.currentTime + offset;
       oscillator.type = wave;
       oscillator.frequency.setValueAtTime(frequency, time);
       if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(endFrequency, time + duration);
       gain.gain.setValueAtTime(0, time);
-      gain.gain.linearRampToValueAtTime(isInteraction ? .022 : .035, time + .012);
+      gain.gain.linearRampToValueAtTime((isInteraction ? .022 : .035) * gainScale, time + attack);
       gain.gain.exponentialRampToValueAtTime(.0001, time + duration);
       oscillator.connect(gain);
       gain.connect(ctx.destination);
