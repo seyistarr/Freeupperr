@@ -490,15 +490,22 @@ test('index.html: delayed skeleton only, pull spinner bound to refresh, generati
   assert.match(html, /window\.retryHomeFeed = retryHomeFeed/);
 });
 
-test('release version pins: 2.5.19 / v86 home-content-first, changed assets precached', () => {
+test('release version pins: 2.5.20 / v87 like-count-fix, changed assets precached', () => {
   const sw = read('service-worker.js');
-  assert.match(sw, /APP_VERSION = '2\.5\.19'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v86-home-content-first-v1'/);
-  for (const asset of ['foryou.js', 'explore.js', 'market.js', 'posts.js', 'index-feed.js']) {
+  assert.match(sw, /APP_VERSION = '2\.5\.20'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v87-like-count-fix-v1'/);
+  // v2.5.20 changed posts/explore/foryou; market/index-feed keep their pin.
+  for (const asset of ['foryou.js', 'explore.js', 'posts.js']) {
+    assert.ok(sw.includes(`./${asset}?v=like-count-fix-v1`), asset + ' precache pin');
+  }
+  for (const asset of ['market.js', 'index-feed.js']) {
     assert.ok(sw.includes(`./${asset}?v=home-content-first-v1`), asset + ' precache pin');
   }
   const html = read('index.html');
-  for (const asset of ['foryou.js', 'explore.js', 'market.js', 'posts.js', 'index-feed.js']) {
+  for (const asset of ['foryou.js', 'explore.js', 'posts.js']) {
+    assert.ok(html.includes(`${asset}?v=like-count-fix-v1`), asset + ' script pin');
+  }
+  for (const asset of ['market.js', 'index-feed.js']) {
     assert.ok(html.includes(`${asset}?v=home-content-first-v1`), asset + ' script pin');
   }
 });

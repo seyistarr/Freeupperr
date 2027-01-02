@@ -62,7 +62,7 @@
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
     <script src="auth.js?v=profile-setup-v1" defer></script>
-    <script src="posts.js?v=home-content-first-v1" data-fu-quotes defer></script>
+    <script src="posts.js?v=like-count-fix-v1" data-fu-quotes defer></script>
     <script src="gallery-api.js?v=gallery-v1"></script>
     <script src="protected-media-client.js?v=clean-urls-v1" defer></script>
     <script src="header-badges.js?v=floating-pill-nav-v1" defer></script>
@@ -2987,6 +2987,7 @@
                             const { liked, count } = await window.PostsAPI.toggleLike(postId);
                             post.likedByMe = liked;
                             post.reactions.like = count;
+                            post.likes = count;
                             appData.userReactions[postId + '-like'] = liked;
                             updateReactionsUI(postId);
                             window.IndexInteractions?.notify(postId, liked ? 'like' : 'unlike');
@@ -2997,6 +2998,7 @@
                                     if (refreshed) {
                                         post.likedByMe = refreshed.likedByMe;
                                         post.reactions.like = refreshed.likes;
+                                        post.likes = refreshed.likes;
                                         updateReactionsUI(postId);
                                     }
                                 } catch (_) {}
@@ -3020,7 +3022,7 @@
                 const post = appData.posts.find(p => p.id === postId);
                 if (!post) return;
                 const reacted = !!post.likedByMe;
-                const countText = formatCount(post.reactions?.like || 0);
+                const countText = formatCount(post.reactions?.like ?? post.likes ?? 0);
                 document.querySelectorAll(`[data-post-reactions="${postId}"] .reaction-btn, [data-post-id="${postId}"] .reaction-btn`)
                     .forEach(btn => {
                         btn.classList.toggle('reacted', reacted);
@@ -3451,7 +3453,7 @@
                         const post = allPosts.find(p => p.id === viewerState.currentPostId);
                         if (post) {
                             document.querySelectorAll(`[data-post-reactions="${viewerState.currentPostId}"] .reaction-count`)
-                                .forEach(el => el.textContent = formatCount(post.reactions ? post.reactions?.like || 0 : 0));
+                                .forEach(el => el.textContent = formatCount(post.reactions?.like ?? post.likes ?? 0));
                             document.querySelectorAll(`#single-bookmark-${viewerState.currentPostId} .bookmark-count`)
                                 .forEach(el => el.textContent = formatCount(post.bookmarkCount || 0));
                             document.querySelectorAll(`#single-share-btn .share-count`)
@@ -3776,7 +3778,7 @@
                     .forEach(el => { if (!el.closest('fu-post-card')) apply(el); });
 
                 patchNonCard(`[data-post-id="${row.id}"] .reaction-count, [data-post-reactions="${row.id}"] .reaction-count`,
-                    el => animateCountRoll(el, formatCount(post.reactions?.like || 0)));
+                    el => animateCountRoll(el, formatCount(post.reactions?.like ?? post.likes ?? 0)));
 
                 patchNonCard(`[data-post-id="${row.id}"] .views-count span, [data-post-reactions="${row.id}"] .views-count span`,
                     el => el.textContent = formatCount(post.views || 0));
@@ -4259,9 +4261,13 @@
                 const post=await window.PostsAPI.loadPostById(event.detail.id,{requireLive:true}).catch(()=>null);
                 const index=allPosts.findIndex(p=>p.id===event.detail.id);
                 if(!post){if(index>=0)allPosts.splice(index,1);document.querySelectorAll('[data-post-id="'+CSS.escape(event.detail.id)+'"]').forEach(n=>n.remove());return;}
-                if(index>=0)allPosts[index]=post;
-                if(post.bookmarkedByMe)bookmarksSet.add(post.id);else bookmarksSet.delete(post.id);
-                window.FreeUpperFeed?.patchPost(post.id,post);updateReactionsUI(post.id);updateCommentCount(post.id);
+                // Merge into the existing object, never replace it: captured
+                // references (toggleReaction reconcile) stay live and fields
+                // the reload lacks (recTier etc.) survive. Fresh fields win.
+                const merged=index>=0?Object.assign(allPosts[index],post):post;
+                if(index>=0)appData.posts=allPosts;
+                if(merged.bookmarkedByMe)bookmarksSet.add(merged.id);else bookmarksSet.delete(merged.id);
+                window.FreeUpperFeed?.patchPost(merged.id,merged);updateReactionsUI(merged.id);updateCommentCount(merged.id);
             });
             const initializePage = profileDetailEmbedded ? () => init().catch(error => {
                 console.warn('Profile detail could not load:', error);
@@ -4275,9 +4281,9 @@
 
     <!-- Page modules (depend on functions defined in the main module) -->
     <script src="market.js?v=home-content-first-v1" defer></script>
-    <script src="explore.js?v=home-content-first-v1" defer></script>
+    <script src="explore.js?v=like-count-fix-v1" defer></script>
     <script src="/post-system.js?v=post-show-more-v1" defer></script>
-    <script src="foryou.js?v=home-content-first-v1" defer></script>
+    <script src="foryou.js?v=like-count-fix-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->
     <div class="tags-modal" id="tagsModal">

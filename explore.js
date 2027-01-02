@@ -126,7 +126,7 @@
                 const profile = post.profile || {};
                 return !profile.is_private;
             });
-        p.sort((a, b) => ((b.views || 0) + (b.reactions.like || 0)) - ((a.views || 0) + (a.reactions.like || 0)));
+        p.sort((a, b) => ((b.views || 0) + (b.reactions?.like ?? b.likes ?? 0)) - ((a.views || 0) + (a.reactions?.like ?? a.likes ?? 0)));
         const catFilter = window.getCategoryFilter();
         if (window.FreeUpperAlgorithm && catFilter) {
             p = p.filter(post => window.FreeUpperAlgorithm.getPostTopics(post).includes(catFilter));
