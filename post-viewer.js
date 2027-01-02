@@ -1444,7 +1444,8 @@
             if (!pi) setCommentsVisible(postId, getVisibleComments(postId) + 1);
             await refreshCommentsList(postId, 'lightbox-comments-list');
             updateCommentCount(postId);
-            showToast(pi ? 'Reply posted' : 'Comment posted');
+            // Silent success (v2.5.21): the comment appearing in
+            // the list is the feedback; errors still toast below.
         } catch (err) {
             showToast(err.message || 'Failed to post reply', 'r');
         }
@@ -1943,6 +1944,9 @@
         const optimisticCount = wasLiked ? Math.max(0, currentCount - 1) : currentCount + 1;
 
         btn.classList.toggle('liked', !wasLiked);
+        if (!wasLiked) { btn.classList.remove('fu-comment-like-pop'); void btn.offsetWidth;
+            btn.classList.add('fu-comment-like-pop');
+            setTimeout(() => btn.classList.remove('fu-comment-like-pop'), 500); }
         countEl.dataset.count = optimisticCount;
         countEl.textContent = optimisticCount > 0 ? optimisticCount : '';
         S.locallyLikedComments.set(commentId, { liked: !wasLiked, count: optimisticCount });
@@ -2237,7 +2241,8 @@
             }
             await refreshActiveComments(S.currentPostId);
             updateCommentCount(S.currentPostId);
-            showToast(pi ? 'Reply posted' : 'Comment posted');
+            // Silent success (v2.5.21): the comment appearing in
+            // the list is the feedback; errors still toast below.
         } catch (err) {
             showToast(err.message || 'Failed to post reply', 'r');
         }
@@ -2282,7 +2287,8 @@
             }
             await refreshActiveComments(S.currentPostId);
             updateCommentCount(S.currentPostId);
-            showToast(pi ? 'Reply posted' : 'Comment posted');
+            // Silent success (v2.5.21): the comment appearing in
+            // the list is the feedback; errors still toast below.
         } catch (err) {
             showToast(err.message || 'Failed to post reply', 'r');
         }

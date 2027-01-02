@@ -1422,6 +1422,84 @@ window.FreeUpperPostCard={render:buildPostHTML};
         notify('Please sign in', 'o');
     };
 
+
+    // ─── ENGAGEMENT FX (Mia's chosen animations, v2.5.21) ──────────
+    // Like = "Sparkle Burst" (gold/red four-point sparkles), bookmark
+    // = "Sparkle Save" (gold/purple sparkles) + the exact demo toast
+    // Mia specified. Owned here so every consumer surface (Home,
+    // Search, Notifications, Profile Notes, fullscreen viewer) shows
+    // the identical reaction; Home's injected handlers call fx too.
+    const SPARKLE_PATH = 'M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z';
+    const BOOKMARK_PATH = 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z';
+    const reducedMotion = () => !!(window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    function sparkleBurst(el, colors) {
+        if (!el || reducedMotion()) return;
+        const wrap = el.querySelector('.heart-icon-wrap, .bookmark-icon-wrap') || el;
+        // Rapid taps never stack: clear any in-flight burst first.
+        wrap.querySelectorAll('.fu-sparkle').forEach(n => n.remove());
+        for (let i = 0; i < 12; i++) {
+            const p = document.createElement('span');
+            p.className = 'fu-sparkle';
+            const angle = (Math.PI * 2 * i / 12) - Math.PI / 2;
+            const dist = 30 + Math.random() * 14;
+            const size = 9 + Math.random() * 7;
+            p.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${colors[i % colors.length]}"><path d="${SPARKLE_PATH}"/></svg>`;
+            p.style.setProperty('--fu-sx', Math.cos(angle) * dist + 'px');
+            p.style.setProperty('--fu-sy', Math.sin(angle) * dist + 'px');
+            p.style.setProperty('--fu-sr', (Math.random() * 90 - 45) + 'deg');
+            wrap.appendChild(p);
+            setTimeout(() => p.remove(), 800);
+        }
+    }
+
+    function popIcon(el, cls) {
+        if (!el || reducedMotion()) return;
+        el.classList.remove(cls);
+        void el.offsetWidth;
+        el.classList.add(cls);
+        setTimeout(() => el.classList.remove(cls), 650);
+    }
+
+    // Animate every rendered instance of this post's like button.
+    function animateLike(postId, willLike) {
+        if (!willLike) return; // unlike: gentle outline return, no burst
+        document.querySelectorAll(
+            `[data-post-reactions="${postId}"] .reaction-btn, [data-post-id="${postId}"] .reaction-btn`)
+            .forEach(btn => { popIcon(btn, 'fu-like-pop'); sparkleBurst(btn, ['#f59e0b', '#e0245e']); });
+    }
+
+    function animateBookmark(postId, willSave) {
+        if (!willSave) return; // unbookmark: no sparkles
+        document.querySelectorAll(`[data-bookmark="${postId}"], #single-bookmark-${postId}`)
+            .forEach(el => { popIcon(el, 'fu-bookmark-pop'); sparkleBurst(el, ['#f59e0b', '#7c3aed']); });
+    }
+
+    // The exact bookmark toast from Mia's approved demo — dark pill,
+    // gold filled bookmark icon, slide-up spring, above the pill nav.
+    // One singleton element: repeated saves never stack toasts.
+    function bookmarkToast(saved) {
+        let el = document.getElementById('fu-bookmark-toast');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'fu-bookmark-toast';
+            el.className = 'fu-bookmark-toast';
+            el.setAttribute('role', 'status');
+            el.innerHTML = `<svg width="17" height="17" viewBox="0 0 24 24" fill="#fbbf24" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${BOOKMARK_PATH}"/></svg><span></span>`;
+            document.body.appendChild(el);
+        }
+        el.querySelector('span').textContent =
+            saved ? 'Saved to your bookmarks' : 'Removed from bookmarks';
+        el.classList.remove('show');
+        void el.offsetWidth;
+        el.classList.add('show');
+        clearTimeout(el._fuTimer);
+        el._fuTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    const fx = { sparkleBurst, animateLike, animateBookmark, bookmarkToast };
+
     async function toggleLike(postId) {
         if (!postId || pending.has('like:' + postId)) return;
         if (hooks.toggleLike) return hooks.toggleLike(postId);
@@ -1430,6 +1508,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.reactions?.like ?? before.likes ?? 0;
             const optimisticLiked = !before.likedByMe;
+            animateLike(postId, optimisticLiked);
             // Immediate optimistic count/state — no network lag.
             data().patch(postId, { likedByMe: optimisticLiked,
                 likes: Math.max(0, beforeCount + (optimisticLiked ? 1 : -1)),
@@ -1457,6 +1536,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.bookmarkCount ?? before.bookmarks ?? 0;
             const optimistic = !before.bookmarkedByMe;
+            animateBookmark(postId, optimistic);
             data().patch(postId, { bookmarkedByMe: optimistic,
                 bookmarkCount: Math.max(0, beforeCount + (optimistic ? 1 : -1)) }, 'bookmark-optimistic');
             try {
@@ -1465,6 +1545,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
                 const serverCount = res && typeof res.count === 'number' ? res.count
                     : Math.max(0, beforeCount + (bookmarked === !!before.bookmarkedByMe ? 0 : (bookmarked ? 1 : -1)));
                 data().patch(postId, { bookmarkedByMe: bookmarked, bookmarkCount: serverCount }, 'bookmark');
+                bookmarkToast(bookmarked);
             } catch (err) {
                 data().patch(postId, { bookmarkedByMe: !!before.bookmarkedByMe, bookmarkCount: beforeCount }, 'bookmark-rollback');
                 notify(err && err.message, 'r');
@@ -1955,7 +2036,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
     }
 
     window.FreeUpperPostEngagement = {
-        attach, toggleLike, toggleBookmark, share, repost, follow,
+        attach, toggleLike, toggleBookmark, share, repost, follow, fx,
         quoteOpen, openShareSheet, closeShareSheet,
         commentOpen, mediaOpen, authorOpen, hashtagOpen, linkOpen, contentToggle,
         _setHooks(h) { hooks = h || {}; },
@@ -3410,7 +3491,8 @@ window.FreeUpperPostCard={render:buildPostHTML};
             if (!pi) setCommentsVisible(postId, getVisibleComments(postId) + 1);
             await refreshCommentsList(postId, 'lightbox-comments-list');
             updateCommentCount(postId);
-            showToast(pi ? 'Reply posted' : 'Comment posted');
+            // Silent success (v2.5.21): the comment appearing in
+            // the list is the feedback; errors still toast below.
         } catch (err) {
             showToast(err.message || 'Failed to post reply', 'r');
         }
@@ -3909,6 +3991,9 @@ window.FreeUpperPostCard={render:buildPostHTML};
         const optimisticCount = wasLiked ? Math.max(0, currentCount - 1) : currentCount + 1;
 
         btn.classList.toggle('liked', !wasLiked);
+        if (!wasLiked) { btn.classList.remove('fu-comment-like-pop'); void btn.offsetWidth;
+            btn.classList.add('fu-comment-like-pop');
+            setTimeout(() => btn.classList.remove('fu-comment-like-pop'), 500); }
         countEl.dataset.count = optimisticCount;
         countEl.textContent = optimisticCount > 0 ? optimisticCount : '';
         S.locallyLikedComments.set(commentId, { liked: !wasLiked, count: optimisticCount });
@@ -4203,7 +4288,8 @@ window.FreeUpperPostCard={render:buildPostHTML};
             }
             await refreshActiveComments(S.currentPostId);
             updateCommentCount(S.currentPostId);
-            showToast(pi ? 'Reply posted' : 'Comment posted');
+            // Silent success (v2.5.21): the comment appearing in
+            // the list is the feedback; errors still toast below.
         } catch (err) {
             showToast(err.message || 'Failed to post reply', 'r');
         }
@@ -4248,7 +4334,8 @@ window.FreeUpperPostCard={render:buildPostHTML};
             }
             await refreshActiveComments(S.currentPostId);
             updateCommentCount(S.currentPostId);
-            showToast(pi ? 'Reply posted' : 'Comment posted');
+            // Silent success (v2.5.21): the comment appearing in
+            // the list is the feedback; errors still toast below.
         } catch (err) {
             showToast(err.message || 'Failed to post reply', 'r');
         }

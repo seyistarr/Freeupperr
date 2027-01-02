@@ -579,7 +579,7 @@ test('client wiring: rendered lifecycle, engagement hooks, v6 preserved, cache v
     'like engagement centralized in posts.js, not double-reported');
   assert.match(render, /FreeUpperImpressions\.rendered\(postId/);
   assert.match(render, /FreeUpperImpressions\.seen\(postId/);
-  assert.match(sw, /APP_VERSION = '2\.5\.20'/);
-  assert.match(sw, /freeupper-pwa-v87-like-count-fix-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.21'/);
+  assert.match(sw, /freeupper-pwa-v88-engagement-sparkle-v1/);
   assert.match(sw, /impression-reporter\.js\?v=rec-phase1-v2/);
 });

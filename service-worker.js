@@ -4,16 +4,16 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.20';
-const CACHE_NAME = 'freeupper-pwa-v87-like-count-fix-v1';
+const APP_VERSION = '2.5.21';
+const CACHE_NAME = 'freeupper-pwa-v88-engagement-sparkle-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
   './posts.js?v=like-count-fix-v1',
   './foryou.js?v=like-count-fix-v1',
   './gallery-viewer.html',
-  './post-system.js?v=post-show-more-v1',
-  './post-system.css?v=post-show-more-v1',
+  './post-system.js?v=engagement-sparkle-v1',
+  './post-system.css?v=engagement-sparkle-v1',
   './profile-content.js?v=post-show-more-v1',
   './gallery-api.js?v=gallery-v1',
   './gallery-preview.js?v=gallery-v1',
@@ -21,7 +21,7 @@ const URLS_TO_CACHE = [
   './gallery-session.js?v=gallery-v1',
   './gallery.css?v=notes-scroll-v1',
   './video-player.css?v=gallery-v1',
-  './video-player.js?v=gallery-v1',
+  './video-player.js?v=engagement-sparkle-v1',
   './video-shell.js?v=floating-pill-nav-v1',
 
   './',

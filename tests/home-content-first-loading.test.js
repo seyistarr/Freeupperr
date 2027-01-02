@@ -490,10 +490,10 @@ test('index.html: delayed skeleton only, pull spinner bound to refresh, generati
   assert.match(html, /window\.retryHomeFeed = retryHomeFeed/);
 });
 
-test('release version pins: 2.5.20 / v87 like-count-fix, changed assets precached', () => {
+test('release version pins: 2.5.21 / v88 engagement-sparkle, changed assets precached', () => {
   const sw = read('service-worker.js');
-  assert.match(sw, /APP_VERSION = '2\.5\.20'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v87-like-count-fix-v1'/);
+  assert.match(sw, /APP_VERSION = '2\.5\.21'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v88-engagement-sparkle-v1'/);
   // v2.5.20 changed posts/explore/foryou; market/index-feed keep their pin.
   for (const asset of ['foryou.js', 'explore.js', 'posts.js']) {
     assert.ok(sw.includes(`./${asset}?v=like-count-fix-v1`), asset + ' precache pin');
