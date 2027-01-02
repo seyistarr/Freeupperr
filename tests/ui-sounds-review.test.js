@@ -8,10 +8,13 @@ const tap=()=>({isTrusted:true,eventPhase:2});
 
 test('activation cues are short neutral feedback and notification melodies retain their own gain/duration',async()=>{
  const f=await fixture();
- for(const type of ['like','repost','share','comment','save','follow','tap']) {
+ // Mia's chosen engagement sounds (v2.5.23) are soft bubble pops, slightly
+ // longer than the old cues; other interaction tones keep the .12s limit.
+ const limits={like:.18,repost:.31,save:.24,quote:.24};
+ for(const type of ['like','repost','share','comment','save','follow','tap','quote']) {
   const before=f.durations.length;
   assert.equal(f.sound.interaction(type,tap()),true);
-  assert.ok(f.durations.slice(before).every(end=>end<=.12),type+' must be a short cue, not a success melody');
+  assert.ok(f.durations.slice(before).every(end=>end<=(limits[type]||.12)),type+' must be a short cue, not a success melody');
  }
  assert.ok(f.gains.every(g=>g<=.022));
  const n=await fixture();n.gesture();n.notification('follow');await n.flush();
@@ -42,7 +45,7 @@ test('asynchronous resume never replays an expired activation; next trusted acti
  f.activate(()=>assert.equal(f.sound.interaction('like'),false));
  release();await f.flush();assert.deepEqual(f.frequencies,[]);
  f.activate(()=>assert.equal(f.sound.interaction('like'),true));
- assert.equal(f.frequencies.length,2);assert.equal(f.contexts,1);
+ assert.equal(f.frequencies.length,3,'Bubble Like fundamental + two quiet harmonics');assert.equal(f.contexts,1);
 });
 
 test('closed contexts recover with one replacement context and a fresh trusted activation',async()=>{
@@ -61,7 +64,7 @@ test('denied private-mode storage reads/writes preserve default and current pref
  assert.equal(f.sound.isInteractionsEnabled(),true);
 });
 
-test('Home Repost and Undo confirmation handlers play once and preserve the action and failure path',async()=>{
+test('Home Repost confirmation plays once and Undo is silent, both preserve and preserve the action and failure path',async()=>{
  const html=readFileSync('index.html','utf8');
  for(const failed of [false,true])for(const control of ['homeRepostDo','repostRemoveBtn']) {
   const f=await fixture();let handler,writes=0;
@@ -69,14 +72,21 @@ test('Home Repost and Undo confirmation handlers play once and preserve the acti
   const a=html.indexOf(marker),b=html.indexOf('\n            });',a)+16;
   const snippet=html.slice(a,b);
   f.sandbox.document.getElementById=id=>({addEventListener(_type,callback){handler=callback;},textContent:'Remove',disabled:false});
-  Object.assign(f.sandbox,{homeRepostTarget:'p1',repostQuoteTargetId:'p1',pendingHomeReposts:new Set(),allPosts:[{id:'p1'}],closeHomeRepostMenu(){},closeRepostQuoteModal(){},reloadPosts:async()=>{},renderUI(){},showToast(){}});
+  Object.assign(f.sandbox,{homeRepostTarget:'p1',repostQuoteTargetId:'p1',pendingHomeReposts:new Set(),allPosts:[{id:'p1'}],closeHomeRepostMenu(){},closeRepostQuoteModal(){},reloadPosts:async()=>{},renderUI(){},showToast(){},
+   engagementSignedIn:()=>true,
+   prepareRepostSound:id=>f.sound.prepareInteraction('repost',id),
+   confirmRepostSound:t=>f.sound.confirmInteraction(t),
+   discardRepostSound:t=>f.sound.discardInteraction(t)});
   f.sandbox.window.fuT=s=>s;
   f.sandbox.window.AuthUser={requireAuth:callback=>callback()};
   f.sandbox.window.PostsAPI={async toggleRepostAPI(id){writes++;assert.equal(id,'p1');if(failed)throw Error('offline');return {count:1,reposted:true};}};
   vm.runInContext(snippet,f.sandbox);
   f.activate(()=>handler());await f.flush();
-  assert.equal(writes,1);assert.equal(f.frequencies.length,2);
-  await f.flush();assert.equal(f.frequencies.length,2,'no success or retry sound on server completion');
+  // Bubble Loop (4 oscillators) only after server confirmation;
+  // a rejected repost and Undo/remove are silent.
+  const expected=control==='homeRepostDo'&&!failed?4:0;
+  assert.equal(writes,1);assert.equal(f.frequencies.length,expected,control);
+  await f.flush();assert.equal(f.frequencies.length,expected,'no success or retry sound on server completion');
  }
 });
 
@@ -94,10 +104,10 @@ test('an ignored pending Home Like neither submits twice nor plays extra feedbac
 test('muting each category stops only that category, while account logout cancels all remaining tones',async()=>{
  const f=await fixture();f.activate(()=>f.sound.interaction('like'));f.gesture();
  assert.equal(await f.sound.play('notify'),true);
- f.sound.setInteractionsEnabled(false);assert.equal(f.cancelled,2);
- await f.sound.setEnabled(false);assert.equal(f.cancelled,4);
+ f.sound.setInteractionsEnabled(false);assert.equal(f.cancelled,3,'Bubble Like nodes cancelled');
+ await f.sound.setEnabled(false);assert.equal(f.cancelled,5,'notification nodes cancelled too');
  f.sound.setInteractionsEnabled(true);f.activate(()=>f.sound.interaction('like'));
- await f.logout();assert.equal(f.cancelled,6);
+ await f.logout();assert.equal(f.cancelled,8);
 });
 
 test('first interaction while auth is pending remains silent, never replays after auth, and the next activation works',async()=>{

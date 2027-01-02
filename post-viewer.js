@@ -1936,7 +1936,7 @@
         const commentId = btn.dataset.commentId;
         if (!commentId || btn.dataset.busy === '1') return;
         const wasLiked = btn.classList.contains('liked');
-        if (!wasLiked) window.FUSound?.interaction?.('like');
+        if (!wasLiked && window.AuthUser?.getCurrentUser?.()?.isLoggedIn) window.FUSound?.interaction?.('like');
         btn.dataset.busy = '1';
 
         const countEl = btn.querySelector('.like-count');

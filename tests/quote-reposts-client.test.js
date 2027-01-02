@@ -68,12 +68,23 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
    // turning-on-only conditionals and quote hook back to legacy lines
    // for the whole-file hash gate (behavior covered by
    // tests/engagement-sounds.test.js).
-   .replace(/^[ \t]*if \(!wasLiked\) window\.FUSound\?\.interaction\?\.\('like'\);\n/m,'')
-   .replace(/^[ \t]*if \(!v\.liked\) window\.FUSound\?\.interaction\?\.\('like'\);\n/m,'')
+   // Behavioural fix: auth-gated sounds + repost prepare/confirm
+   // normalize back to the same legacy bytes (behaviour covered by
+   // tests/engagement-sounds-behaviour.test.js).
+   .replace(/^[ \t]*\/\/ Engagement-sound auth gate:[\s\S]*?\n        \}\n\n(?=        function goToProfile)/m,'')
+   .replace(/^[ \t]*if \(!wasLiked && engagementSignedIn\(\)\) window\.FUSound\?\.interaction\?\.\('like'\);\n/m,'')
+   .replace(/^[ \t]*if \(!v\.liked && engagementSignedIn\(\)\) window\.FUSound\?\.interaction\?\.\('like'\);\n/m,'')
    .replace(/^[ \t]*if \(!v\.saved\) window\.FUSound\?\.interaction\?\.\('save'\);\n/m,'')
+   .replace(/(function toggleFollow(?:FromMore)?\(idx\) \{)\n(            const v = videoPosts\[idx\];\n            if \(!v\.authorId \|\| v\.isOwn\) return showToast\("You can't follow yourself"\);)\n            if \(engagementSignedIn\(\)\) window\.FUSound\?\.interaction\?\.\('follow'\);/g,
+     "$1\n$2")
    .replace('async function toggleRepost(idx, comment, options = {}) {','async function toggleRepost(idx, comment) {')
-   .replace(/^[ \t]*\/\/ Repost sounds only[\s\S]*?window\.FUSound\?\.interaction\?\.\('repost'\);\n/m,'')
+   .replace(/^[ \t]*if \(!engagementSignedIn\(\)\) \{ showToast\(window\.fuT\('Please sign in to repost'\), 'o'\); return; \}\n/m,'')
+   .replace(/^[ \t]*\/\/ Bubble Loop is prepared[\s\S]*?\? prepareRepostSound\(v\.id\) : null;\n/m,'')
+   .replace(/^[ \t]*if \(result\.reposted\) \{ try \{ window\.FUSound\?\.confirmInteraction\?\.\(repostSound\); \} catch \(_\) \{\} \}\n/m,'')
+   .replace(/^[ \t]*else \{ try \{ window\.FUSound\?\.discardInteraction\?\.\(repostSound\); \} catch \(_\) \{\} \}\n/m,'')
+   .replace(/^[ \t]*try \{ window\.FUSound\?\.discardInteraction\?\.\(repostSound\); \} catch \(_\) \{\}\n/m,'')
    .replace('toggleRepost(idx, comment, { silent: true });','toggleRepost(idx, comment);')
+   .replace(/^[ \t]*if \(!engagementSignedIn\(\)\) \{ showToast\(window\.fuT\('Please sign in to quote'\), 'o'\); return; \}\n/m,'')
    .replace("                    window.FUSound?.interaction?.('quote');\n",'')
    // v2.5.21 silent comment success in inlined player: normalize back
    // to the legacy toast line for the whole-file hash gate.

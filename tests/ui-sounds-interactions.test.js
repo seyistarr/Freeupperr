@@ -97,7 +97,7 @@ test('existing action handler still performs its work exactly once when sound is
     let calls = 0;
     const post = { id: 'post-1', liked: false, likes: 0 };
     Object.assign(f.sandbox, {
-      videoPosts: [post], requireLoggedIn: () => true,
+      videoPosts: [post], requireLoggedIn: () => true, engagementSignedIn: () => true,
       updateLikeButton() {}, fmtNum: String, haptic() {}, showToast() {},
     });
     f.sandbox.window.PostsAPI = { async toggleLike(id) { assert.equal(id, 'post-1'); calls++; return { liked: true, count: 1 }; } };

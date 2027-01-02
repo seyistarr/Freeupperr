@@ -2968,6 +2968,20 @@
                 return null;
             }
 
+            // Engagement-sound auth gate: no like/save/repost/quote
+            // sound (and no repost preparation) before authentication.
+            // Bubble Loop is prepared in the trusted tap and played
+            // only after the database confirms the repost is active.
+            function engagementSignedIn() {
+                var user = getCurrentUser();
+                return !!(user && user.isLoggedIn);
+            }
+            function prepareRepostSound(postId) {
+                if (!engagementSignedIn()) return null;
+                try { return window.FUSound?.prepareInteraction?.('repost', postId) || null; }
+                catch (_) { return null; }
+            }
+
             // ─── URL READER ────────────────────────────────────────────
             function getTargetUserFromUrl() {
                 var pathname = window.location.pathname || '';
@@ -3143,12 +3157,12 @@
             // FOLLOW / UNFOLLOW
             // ─────────────────────────────────────────────────────────
             async function toggleFollow(targetId) {
-                window.FUSound?.interaction?.('follow');
                 const user = getCurrentUser();
                 if (!user || !user.isLoggedIn) {
                     showToast(window.fuT('Please sign in to follow'), 'o');
                     return false;
                 }
+                window.FUSound?.interaction?.('follow');
                 if (targetId===user.id)throw new Error('Cannot follow yourself');
                 if (!targetId) {
                     showToast(window.fuT('Unable to follow this user'), 'o');
@@ -4363,9 +4377,9 @@
                 entry.modalViews?.forEach(function(view){patch(view.data);});
             }
             async function mutateProfileRelationship(id) {
-                window.FUSound?.interaction?.('follow');
                 var viewer=profileViewerScope(), user=getCurrentUser();
                 if(!user?.isLoggedIn || user.id!==viewer || id===viewer)throw new Error('Invalid follow target');
+                window.FUSound?.interaction?.('follow');
                 var entry=profileCache.put({id:id},false);
                 if(entry.mutation)return entry.mutation;
                 if(typeof entry.profile.is_private!=='boolean'){
@@ -4503,7 +4517,7 @@
             window.toggleReaction = async function(postId) {
                 var post = allPosts.find(function(p) { return p.id === postId; });
                 if (!post) return;
-                if (!post.likedByMe) window.FUSound?.interaction?.('like');
+                if (!post.likedByMe && engagementSignedIn()) window.FUSound?.interaction?.('like');
                 window.AuthUser.requireAuth(async function() {
                     try {
                         var result = await window.PostsAPI.toggleLike(postId);
@@ -4536,15 +4550,28 @@
                 var user = getCurrentUser();
                 if (!user || !user.isLoggedIn) { showToast(window.fuT('Please sign in to repost'), 'o'); return; }
                 var knownRepost = allPosts.find(function(p) { return p.id === postId; });
-                if (knownRepost && !(knownRepost.repostedByMe ?? knownRepost.myRepost)) window.FUSound?.interaction?.('repost');
-                var result = await window.sb.from('reposts').select('id').eq('user_id', user.id).eq('post_id', postId).maybeSingle();
-                if (result.error) throw result.error;
-                if (result.data) {
-                    await window.sb.from('reposts').delete().eq('id', result.data.id);
-                    showToast(window.fuT('Repost removed'), 'o');
-                } else {
-                    await window.sb.from('reposts').insert({ user_id: user.id, post_id: postId });
-                    showToast(window.fuT('Reposted'), 'g');
+                // Prepare in this trusted tap only when turning on;
+                // Bubble Loop plays only after the insert confirms
+                // the repost is active. Undo/rejection stay silent.
+                var repostSound = (knownRepost && !(knownRepost.repostedByMe ?? knownRepost.myRepost))
+                    ? prepareRepostSound(postId) : null;
+                try {
+                    var result = await window.sb.from('reposts').select('id').eq('user_id', user.id).eq('post_id', postId).maybeSingle();
+                    if (result.error) throw result.error;
+                    if (result.data) {
+                        try { window.FUSound?.discardInteraction?.(repostSound); } catch (_) {}
+                        var removed = await window.sb.from('reposts').delete().eq('id', result.data.id);
+                        if (removed && removed.error) throw removed.error;
+                        showToast(window.fuT('Repost removed'), 'o');
+                    } else {
+                        var inserted = await window.sb.from('reposts').insert({ user_id: user.id, post_id: postId });
+                        if (inserted && inserted.error) throw inserted.error;
+                        try { window.FUSound?.confirmInteraction?.(repostSound); } catch (_) {}
+                        showToast(window.fuT('Reposted'), 'g');
+                    }
+                } catch (err) {
+                    try { window.FUSound?.discardInteraction?.(repostSound); } catch (_) {}
+                    throw err;
                 }
                 renderTab(activeTab);
             };

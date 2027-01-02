@@ -44,6 +44,11 @@
   let visibilityRevision = 0;
   let interactionsEnabled = true, activation = null, activationOwner = 0;
   const interactionEvents = new WeakSet(), interactionNodes = new Set(), navigationNodes = new Set();
+  // Prepared (deferred) interaction sounds: see prepareInteraction below.
+  // Closure-held registry keyed by an opaque token object; the record
+  // (type/account/binding/expiry) never leaves this closure, so a token
+  // cannot be forged from a string or replayed after use.
+  const preparedInteractions = new Map();
   let unlockSource = null;
   const seen = new Set();
   const active = new Set();
@@ -122,7 +127,7 @@
     try { localStorage.setItem(INTERACTION_CACHE + userId, JSON.stringify(value)); }
     catch (_) { throw new Error('Could not save interaction sounds on this browser.'); }
     interactionsEnabled = value;
-    if (!value) stop(interactionNodes);
+    if (!value) { stop(interactionNodes); preparedInteractions.clear?.(); }
     changed();
     return value;
   }
@@ -144,6 +149,75 @@
       if (!gestureSeen || context?.state !== 'running') void unlock(event);
       if (context?.state !== 'running') return false;
       synthesize(type, true, shellNavigation);
+      return true;
+    } catch (_) { return false; }
+  }
+  // ─── Prepared interaction sound (repost confirmation) ─────────────
+  // Mia's rule: Bubble Loop plays only after the server confirms the
+  // repost is active, yet audio may only be authorized by the trusted
+  // tap itself. Sequence: trusted tap -> prepareInteraction() checks
+  // EVERY interaction gate at preparation time (trusted in-dispatch
+  // event, signed-in account, Interaction sounds toggle, visibility,
+  // active screen, one-sound-per-tap dedupe) and unlocks audio inside
+  // that tap, returning an opaque single-use token bound to this
+  // account + action binding (post id); server confirms ->
+  // confirmInteraction(token) re-checks toggle/account/visibility/
+  // screen/expiry and plays through the tap-authorized path;
+  // rejection, undo or timeout -> discardInteraction(token), silence.
+  // No token (untrusted code, server events alone) can never play, and
+  // only 'repost' may be prepared: every other engagement sound stays
+  // an immediate trusted-tap interaction(). Tokens expire after 15s.
+  const PREPARED_TTL_MS = 15000;
+  function prepareInteraction(type, binding, event = activation) {
+    if (type !== 'repost' || binding === undefined || binding === null || binding === '' ||
+        !event?.isTrusted || event.eventPhase === 0 ||
+        (event === activation && activationOwner !== epoch) ||
+        interactionEvents.has(event) || !userId || !interactionsEnabled ||
+        document.visibilityState !== 'visible' ||
+        window.FreeUpperScreen?.isActive?.() === false) return null;
+    interactionEvents.add(event);
+    try {
+      if (!gestureSeen || context?.state !== 'running') void unlock(event);
+      if (!audioContext()) return null;
+    } catch (_) { return null; }
+    const token = Object.freeze(Object.create(null));
+    const record = { type, binding: String(binding), userId, epoch,
+      expiresAt: Date.now() + PREPARED_TTL_MS, timer: null };
+    record.timer = setTimeout(() => preparedInteractions.delete(token), PREPARED_TTL_MS);
+    if (record.timer && typeof record.timer.unref === 'function') record.timer.unref();
+    preparedInteractions.set(token, record);
+    return token;
+  }
+  function takePrepared(token) {
+    if (!token || (typeof token !== 'object' && typeof token !== 'function')) return null;
+    const record = preparedInteractions.get(token);
+    if (!record) return null;
+    preparedInteractions.delete(token); // single-use, whatever happens next
+    if (record.timer) clearTimeout(record.timer);
+    return record;
+  }
+  function discardInteraction(token) { return !!takePrepared(token); }
+  function confirmInteraction(token) {
+    const record = takePrepared(token);
+    if (!record || Date.now() > record.expiresAt ||
+        record.epoch !== epoch || record.userId !== userId || !userId ||
+        !interactionsEnabled || document.visibilityState !== 'visible' ||
+        window.FreeUpperScreen?.isActive?.() === false) return false;
+    try {
+      const ctx = audioContext();
+      if (!ctx) return false;
+      if (ctx.state === 'running') { synthesize(record.type, true); return true; }
+      // The tap already authorized/unlocked audio; a context still
+      // settling (iOS) may finish resuming, then every gate is
+      // re-checked before anything sounds.
+      void Promise.resolve(ctx.resume()).then(() => {
+        if (Date.now() > record.expiresAt || record.epoch !== epoch ||
+            record.userId !== userId || !interactionsEnabled ||
+            document.visibilityState !== 'visible' ||
+            window.FreeUpperScreen?.isActive?.() === false ||
+            ctx.state !== 'running') return;
+        synthesize(record.type, true);
+      }).catch(() => {});
       return true;
     } catch (_) { return false; }
   }
@@ -341,6 +415,7 @@
     enabled = id ? read(CACHE + id) !== false : true;
     interactionsEnabled = id ? read(INTERACTION_CACHE + id) !== false : true;
     activation = null;
+    preparedInteractions.clear();
     seen.clear();
     stop();
     changed();
@@ -462,13 +537,14 @@
     } catch (_) { return eventResult(source, 'message-check-failed'); }
   }
 
-  window.FUSound = { play, interaction, isEnabled: () => enabled, setEnabled,
+  window.FUSound = { play, interaction, prepareInteraction, confirmInteraction, discardInteraction,
+    isEnabled: () => enabled, setEnabled,
     isInteractionsEnabled: () => interactionsEnabled, setInteractionsEnabled, diagnostics };
   window.FreeUpperSounds = { notification, message, bindClient, preferenceState, channel };
   window.addEventListener('storage', event => {
     if (userId && (event.key === INTERACTION_CACHE + userId || event.key === null)) {
       interactionsEnabled = read(INTERACTION_CACHE + userId) !== false;
-      if (!interactionsEnabled) stop(interactionNodes);
+      if (!interactionsEnabled) { stop(interactionNodes); preparedInteractions.clear(); }
       changed();
     }
     if (userId && event.key === CACHE + userId && !saving) {
@@ -486,7 +562,7 @@
   // Its defer/body script still creates window.sb before DOMContentLoaded.
   document.addEventListener('DOMContentLoaded', () => bindClient(window.sb), { once: true });
   window.FreeUpperScreen?.register?.({ suspend() {
-    visibilityRevision++; activation = null;
+    visibilityRevision++; activation = null; preparedInteractions.clear();
     // Tab changes stop content feedback, not the visible shell's navigation cue.
     // Document hiding, logout and the mute control still stop every category.
     stop(new Set([...active].filter(node => !navigationNodes.has(node))));

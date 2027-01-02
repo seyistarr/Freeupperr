@@ -2221,6 +2221,29 @@
                 return { id: 'guest', isLoggedIn: false, displayName: 'Guest', avatar: '' };
             }
 
+            // Engagement-sound auth gate: no like/save/repost/quote
+            // sound (and no repost preparation) before authentication.
+            // Bubble Loop is prepared in the trusted confirmation tap
+            // and played only after the server confirms the repost is
+            // active; undo/rejection/menu-open stay silent.
+            function engagementSignedIn() {
+                const user = getCurrentUser();
+                return !!(user && user.isLoggedIn);
+            }
+            function prepareRepostSound(postId) {
+                if (!engagementSignedIn()) return null;
+                try {
+                    return window.FreeUpperPostEngagement?.prepareRepostSound?.(postId) ??
+                        window.FUSound?.prepareInteraction?.('repost', postId) ?? null;
+                } catch (_) { return null; }
+            }
+            function confirmRepostSound(token) {
+                try { window.FUSound?.confirmInteraction?.(token); } catch (_) {}
+            }
+            function discardRepostSound(token) {
+                try { window.FUSound?.discardInteraction?.(token); } catch (_) {}
+            }
+
             function updateNavAvatar() {
                 const u = getCurrentUser();
                 ['navAv', 'sideAv'].forEach(id => { const el = document.getElementById(id); if (el) el.src = u
@@ -2615,13 +2638,13 @@
             }
 
             async function toggleFollowUser(userId) {
-                window.FUSound?.interaction?.('follow');
                 const user = getCurrentUser();
                 if (!user || !user.isLoggedIn) {
                     if (window.AuthUser && window.AuthUser.openModal) window.AuthUser.openModal('signup');
                     else showToast(window.fuT('Please sign in to follow'), 'o');
                     return false;
                 }
+                window.FUSound?.interaction?.('follow');
                 const currently = isFollowedByMe(userId);
                 try {
                     if (currently) {
@@ -2817,9 +2840,14 @@
                 if (!repostQuoteTargetId) return;
                 const quote = document.getElementById('repostQuoteInput').value.trim();
                 const editing = document.getElementById('repostRemoveBtn').style.display === 'block';
-                if (!editing) window.FUSound?.interaction?.('repost');
                 if (!(window.AuthUser && window.AuthUser.requireAuth)) { showToast(window.fuT('Please sign in to repost'),
                     'o'); return; }
+                // Prepare in this trusted tap, only if already signed
+                // in; Bubble Loop plays only after the server confirms
+                // the repost is active. A guest deferred past signup
+                // prepares nothing and stays silent. Editing an
+                // existing repost comment is not a new repost.
+                const repostSound = editing ? null : prepareRepostSound(repostQuoteTargetId);
                 window.AuthUser.requireAuth(async () => {
                     const submitBtn = document.getElementById('repostSubmitBtn');
                     const prevText = submitBtn.textContent;
@@ -2829,6 +2857,8 @@
                         const result = (editing && window.PostsAPI.updateRepostComment) ?
                             await window.PostsAPI.updateRepostComment(repostQuoteTargetId, quote) :
                             await window.PostsAPI.toggleRepostAPI(repostQuoteTargetId, quote);
+                        if (!editing && result && result.reposted) confirmRepostSound(repostSound);
+                        else discardRepostSound(repostSound);
                         const post = allPosts.find(p => p.id === repostQuoteTargetId);
                         if (post && typeof result.count === 'number') post.repostCount = result.count;
                         window.IndexInteractions?.notify(repostQuoteTargetId, 'repost');
@@ -2837,6 +2867,7 @@
                         showToast(window.fuT('✓ Reposted successfully'));
                         closeRepostQuoteModal();
                     } catch (err) {
+                        discardRepostSound(repostSound);
                         showToast(err.message, 'r');
                     } finally {
                         submitBtn.disabled = false;
@@ -2913,34 +2944,43 @@
             document.getElementById('homeRepostDo').addEventListener('click', () => {
                 const id = homeRepostTarget;
                 if (!id || pendingHomeReposts.has(id)) return;
-                if (document.getElementById('homeRepostLabel').textContent !== 'Undo repost') window.FUSound?.interaction?.('repost');
+                const undoing = document.getElementById('homeRepostLabel').textContent === 'Undo repost';
                 closeHomeRepostMenu();
                 if (!window.AuthUser?.requireAuth) { showToast(window.fuT('Please sign in to repost'), 'o'); return; }
+                // Prepare in this trusted confirmation tap, only if
+                // already signed in (never on menu-open, never for
+                // undo, never for a guest); play only on server
+                // confirmation that the repost is active.
+                const repostSound = undoing ? null : prepareRepostSound(id);
                 window.AuthUser.requireAuth(async () => {
                     if (pendingHomeReposts.has(id)) return;
                     pendingHomeReposts.add(id);
                     try {
                         const result = await window.PostsAPI.toggleRepostAPI(id, '');
+                        if (result && result.reposted) confirmRepostSound(repostSound);
+                        else discardRepostSound(repostSound);
                         const post = allPosts.find(p => p.id === id);
                         if (post) { post.myRepost = !!result.reposted; if (typeof result.count === 'number') post.repostCount = result.count; }
                         window.IndexInteractions?.notify(id, result.reposted ? 'repost' : 'unrepost');
                         await reloadPosts(); renderUI();
                         showToast(window.fuT(result.reposted ? 'Reposted' : 'Repost removed'));
-                    } catch (err) { showToast(err.message, 'r'); }
+                    } catch (err) { discardRepostSound(repostSound); showToast(err.message, 'r'); }
                     finally { pendingHomeReposts.delete(id); }
                 });
             });
             document.getElementById('homeRepostQuote').addEventListener('click', () => {
                 const id = homeRepostTarget;
                 if (!id) return;
-                window.FUSound?.interaction?.('quote');
                 closeHomeRepostMenu();
                 if (!window.AuthUser?.requireAuth) { showToast(window.fuT('Please sign in to repost'), 'o'); return; }
+                // Compose Bubble only for an already signed-in tap.
+                if (engagementSignedIn()) window.FUSound?.interaction?.('quote');
                 window.AuthUser.requireAuth(() => { (window.FreeUpperScreen?.navigationWindow || window).location.href = '/create?quote=' + encodeURIComponent(id); });
             });
 
             function triggerRepostFromFeed(btn, postId) {
-                window.FUSound?.interaction?.('tap');
+                // Menu-open is silent: no sound until a signed-in
+                // confirmation tap prepares Bubble Loop (above).
                 if (uiPage === 'home' || (uiPage === 'single-post-explore' && window._fullscreenReturnPage === 'home')) { openHomeRepostMenu(btn, postId); return; }
                 haptic(10);
                 btn.classList.add('spinning');
@@ -2959,7 +2999,10 @@
 
                 if (pendingLikes.has(postId)) return;
                 const willLike = !post.likedByMe;
-                if (willLike) window.FUSound?.interaction?.('like');
+                // Central Post System ownership normally sounds first
+                // (per-tap dedupe makes this host call a no-op then);
+                // either way, never before authentication.
+                if (willLike && engagementSignedIn()) window.FUSound?.interaction?.('like');
                 // Engaged reporting is centralized in PostsAPI.toggleLike
                 // (after the write succeeds, server-corroborated).
 
@@ -2979,12 +3022,18 @@
                         post.reactions = post.reactions || {};
                         post.reactions.like = Math.max(0, prevCount + (willLike ? 1 : -1));
                         post.likes = post.reactions.like;
+                        // Keep the canonical Post System store in sync
+                        // so central sound ownership reads true state.
+                        window.FreeUpperPostData?.patch?.(postId, { likedByMe: willLike,
+                            likes: post.likes, reactions: Object.assign({}, post.reactions) }, 'like-optimistic');
                         updateReactionsUI(postId);
                         try {
                             const { liked, count } = await window.PostsAPI.toggleLike(postId);
                             post.likedByMe = liked;
                             post.reactions.like = count;
                             post.likes = count;
+                            window.FreeUpperPostData?.patch?.(postId, { likedByMe: liked,
+                                likes: count, reactions: Object.assign({}, post.reactions) }, 'like');
                             appData.userReactions[postId + '-like'] = liked;
                             updateReactionsUI(postId);
                             window.IndexInteractions?.notify(postId, liked ? 'like' : 'unlike');
@@ -2996,6 +3045,8 @@
                                         post.likedByMe = refreshed.likedByMe;
                                         post.reactions.like = refreshed.likes;
                                         post.likes = refreshed.likes;
+                                        window.FreeUpperPostData?.patch?.(postId, { likedByMe: post.likedByMe,
+                                            likes: post.likes, reactions: Object.assign({}, post.reactions) }, 'like');
                                         updateReactionsUI(postId);
                                     }
                                 } catch (_) {}
@@ -3003,6 +3054,8 @@
                                 post.likedByMe = prevLiked;
                                 post.reactions.like = prevCount;
                                 post.likes = prevCount;
+                                window.FreeUpperPostData?.patch?.(postId, { likedByMe: prevLiked,
+                                    likes: prevCount, reactions: Object.assign({}, post.reactions) }, 'like-rollback');
                                 updateReactionsUI(postId);
                                 showToast(err.message, 'r');
                             }
@@ -3136,9 +3189,6 @@
                 const post = appData.posts.find(p => p.id === pid);
 
                 if (pendingBookmarks.has(pid)) return;
-                if (!bookmarksSet.has(pid)) window.FUSound?.interaction?.('save');
-
-                haptic(8);
 
                 const user = getCurrentUser();
                 if (!user || !user.isLoggedIn) {
@@ -3146,6 +3196,11 @@
                     else showToast(window.fuT('Please sign in to bookmark'), 'o');
                     return;
                 }
+                // Auth established first; central Post System
+                // ownership normally sounds first and dedupe makes
+                // this host call a no-op for the same tap.
+                if (!bookmarksSet.has(pid)) window.FUSound?.interaction?.('save');
+                haptic(8);
 
                 pendingBookmarks.add(pid);
                 const prevBookmarked = bookmarksSet.has(pid);
@@ -3153,6 +3208,7 @@
                 const applyBookmarkUI = (state, cnt) => {
                     if (state) bookmarksSet.add(pid); else bookmarksSet.delete(pid);
                     if (post) { post.bookmarkCount = cnt; post.bookmarkedByMe = state; }
+                    window.FreeUpperPostData?.patch?.(pid, { bookmarkedByMe: state, bookmarkCount: cnt }, 'bookmark');
                     document.querySelectorAll(`[data-bookmark="${pid}"], #single-bookmark-${pid}`).forEach(el => {
                         el.classList.toggle('bookmarked', state);
                         const iconWrap = el.querySelector('.bookmark-icon-wrap');

@@ -41,27 +41,41 @@ test('incoming notification tones and other interaction tones unchanged', () => 
 
 test('Post System owns all four triggers, turning-on only', () => {
   const eng = read('post-engagement.js');
-  assert.match(eng, /if \(optimisticLiked\) sound\('like'\)/);
-  assert.match(eng, /if \(optimistic\) sound\('save'\)/);
-  assert.match(eng, /if \(optimistic\) sound\('repost'\)/);
-  assert.match(eng, /close\(\); sound\('quote'\)/);
+  // Central ownership before injected hooks, auth-gated.
+  assert.match(eng, /signedIn\(\) && knownLike && knownLike\.likedByMe === false\) sound\('like'\)/);
+  assert.match(eng, /signedIn\(\) && knownBookmark && knownBookmark\.bookmarkedByMe === false\) sound\('save'\)/);
+  assert.ok(eng.indexOf("sound('like')") < eng.indexOf('if (hooks.toggleLike)'), 'like sounds before hook');
+  assert.ok(eng.indexOf("sound('save')") < eng.indexOf('if (hooks.toggleBookmark)'), 'bookmark sounds before hook');
+  // Repost: prepared in the tap, played only on server confirmation.
+  assert.match(eng, /const repostSound = optimistic \? prepareRepostSound\(postId\) : null/);
+  assert.match(eng, /if \(reposted\) confirmRepostSound\(repostSound\)/);
+  assert.match(eng, /discardRepostSound\(repostSound\)/);
+  assert.doesNotMatch(eng, /sound\('repost'\)/);
+  // Quote: Compose Bubble only for an already signed-in tap.
+  assert.match(eng, /if \(signedIn\(\)\) \{ sound\('quote'\); goQuote\(\); \}/);
   // Menu open itself is silent: repost() opens the sheet, no sound there.
   const repostFn = eng.slice(eng.indexOf('function repost(postId, source)'), eng.indexOf('async function toggleRepost'));
   assert.doesNotMatch(repostFn, /sound\(/);
   // Bundle carries the same ownership (generated entry).
   const bundle = read('post-system.js');
-  for (const t of ['like', 'save', 'repost', 'quote']) {
+  for (const t of ['like', 'save', 'quote']) {
     assert.match(bundle, new RegExp(`sound\\('${t}'\\)`), 'bundle ' + t);
   }
-  // Comment like in the viewer sounds only when liking.
-  assert.match(read('post-viewer.js'), /if \(!wasLiked\) window\.FUSound\?\.interaction\?\.\('like'\)/);
+  assert.match(bundle, /prepareRepostSound/, 'bundle repost prepare');
+  assert.doesNotMatch(bundle, /sound\('repost'\)/);
+  // Comment like in the viewer sounds only when liking, signed in.
+  assert.match(read('post-viewer.js'), /if \(!wasLiked && window\.AuthUser\?\.getCurrentUser\?\.\(\)\?\.isLoggedIn\) window\.FUSound\?\.interaction\?\.\('like'\)/);
 });
 
 test('video.html surface triggers all four, turning-on only', () => {
   const player = read('video-player.js');
-  assert.match(player, /if \(!v\.liked\) window\.FUSound\?\.interaction\?\.\('like'\)/);
+  assert.match(player, /if \(!v\.liked && engagementSignedIn\(\)\) window\.FUSound\?\.interaction\?\.\('like'\)/);
   assert.match(player, /if \(!v\.saved\) window\.FUSound\?\.interaction\?\.\('save'\)/);
-  assert.match(player, /if \(!v\.myRepost && !options\.silent\) window\.FUSound\?\.interaction\?\.\('repost'\)/);
+  // Repost prepared in tap, confirmed only after server success.
+  assert.match(player, /const repostSound = \(!v\.myRepost && !options\.silent\)\s*\n\s*\? prepareRepostSound\(v\.id\) : null/);
+  assert.match(player, /if \(result\.reposted\) \{ try \{ window\.FUSound\?\.confirmInteraction/);
+  assert.doesNotMatch(player, /interaction\?\.\('repost'\)/);
+  assert.match(player, /if \(!engagementSignedIn\(\)\) \{ showToast\(window\.fuT\('Please sign in to quote'\)/);
   assert.match(player, /window\.FUSound\?\.interaction\?\.\('quote'\);\s*\n\s*openSheet\('quoteSheet'\)/);
   // Quote submit does not also play the repost sound.
   assert.match(player, /toggleRepost\(idx, comment, \{ silent: true \}\)/);
@@ -71,18 +85,30 @@ test('video.html surface triggers all four, turning-on only', () => {
 
 test('Home and profile legacy handlers sound only when turning on', () => {
   const index = read('index.html');
-  assert.match(index, /if \(willLike\) window\.FUSound\?\.interaction\?\.\('like'\)/);
-  assert.match(index, /if \(!bookmarksSet\.has\(pid\)\) window\.FUSound\?\.interaction\?\.\('save'\)/);
-  assert.match(index, /if \(!editing\) window\.FUSound\?\.interaction\?\.\('repost'\)/);
-  assert.match(index, /'Undo repost'\) window\.FUSound\?\.interaction\?\.\('repost'\)/);
-  assert.match(index, /window\.FUSound\?\.interaction\?\.\('quote'\);\s*\n\s*closeHomeRepostMenu\(\)/);
+  assert.match(index, /if \(willLike && engagementSignedIn\(\)\) window\.FUSound\?\.interaction\?\.\('like'\)/);
+  // Bookmark auth check precedes the save sound.
+  const bookmarkFn = index.slice(index.indexOf('async function toggleBookmarkUI'), index.indexOf('// ─── SHARE MODAL'));
+  assert.ok(bookmarkFn.indexOf('Please sign in to bookmark') < bookmarkFn.indexOf("interaction?.('save')"),
+    'bookmark auth before sound');
+  // Repost paths prepare in the tap and confirm on server success.
+  assert.match(index, /const repostSound = editing \? null : prepareRepostSound\(repostQuoteTargetId\)/);
+  assert.match(index, /const repostSound = undoing \? null : prepareRepostSound\(id\)/);
+  assert.match(index, /if \(result && result\.reposted\) confirmRepostSound\(repostSound\)/);
+  assert.doesNotMatch(index, /interaction\?\.\('repost'\)/);
+  assert.match(index, /if \(engagementSignedIn\(\)\) window\.FUSound\?\.interaction\?\.\('quote'\)/);
+  // Menu-open is silent.
+  const trigger = index.slice(index.indexOf('function triggerRepostFromFeed'), index.indexOf('// ─── REACTIONS'));
+  assert.doesNotMatch(trigger, /FUSound/);
   // Undo-remove path is silent.
   const remove = index.slice(index.indexOf("getElementById('repostRemoveBtn').addEventListener"), index.indexOf('window.closeRepostQuoteModal'));
   assert.doesNotMatch(remove, /FUSound/);
   const profile = read('profile.html');
-  assert.match(profile, /if \(!post\.likedByMe\) window\.FUSound\?\.interaction\?\.\('like'\)/);
+  assert.match(profile, /if \(!post\.likedByMe && engagementSignedIn\(\)\) window\.FUSound\?\.interaction\?\.\('like'\)/);
   assert.match(profile, /if \(knownPost && !knownPost\.bookmarkedByMe\) window\.FUSound\?\.interaction\?\.\('save'\)/);
   assert.match(profile, /knownRepost && !\(knownRepost\.repostedByMe \?\? knownRepost\.myRepost\)/);
+  assert.match(profile, /prepareRepostSound\(postId\)/);
+  assert.match(profile, /confirmInteraction\?\.\(repostSound\)/);
+  assert.doesNotMatch(profile, /interaction\?\.\('repost'\)/);
 });
 
 test('existing Settings Interaction sounds toggle gates the set; no new toggle', () => {

@@ -136,3 +136,28 @@ its protection for player behavior and API/media/view-tracking contracts.
 **Original readiness assessment (superseded by the independent review):** code review and physical iPhone Safari/PWA acceptance can proceed.
 No production database or API change is needed. Merge and deployment remain
 unapproved and were not performed.
+
+## v2.5.23 engagement sounds — behavioural rules (PR #176)
+
+Mia's chosen sounds: Like = Bubble Like, Bookmark = Folder Tap,
+Repost = Bubble Loop, Quote = Compose Bubble, gated by the existing
+Settings "Interaction sounds" toggle only. Like/bookmark/quote sound
+only on the turning-on action and only for an already signed-in tap;
+guests hear nothing. The Post System engagement controller owns
+like/bookmark/quote sounding centrally, before any injected host
+hook, and per-tap dedupe prevents double playback.
+
+Repost is the one deferred sound: Bubble Loop plays only after the
+server confirms the repost is active. The trusted confirmation tap
+calls `FUSound.prepareInteraction('repost', postId)`, which checks
+every gate at preparation time (trusted in-dispatch event, signed-in
+account, toggle, visibility, active screen, one-sound-per-tap) and
+unlocks audio inside that tap, returning an opaque, single-use,
+15-second token bound to that account and post. Server confirmation
+calls `confirmInteraction(token)`, which re-checks toggle, account,
+visibility, screen and expiry before playing; rejection, undo,
+menu-open, expiry, replay and forged tokens are silent
+(`discardInteraction(token)` on failure paths). Only `repost` may be
+prepared; no token means untrusted code or server events alone can
+never play it. Behaviour is proven in
+`tests/engagement-sounds-behaviour.test.js`.
