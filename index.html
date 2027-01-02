@@ -57,7 +57,7 @@
     <link rel="stylesheet" href="global.css?v=theme-v1" />
     <link rel="stylesheet" href="bottom-nav.css?v=theme-aware-pill-v1" />
     <link rel="stylesheet" href="side-nav.css?v=theme-aware-pill-v1" />
-    <link rel="stylesheet" href="/post-system.css?v=post-show-more-v1">
+    <link rel="stylesheet" href="/post-system.css?v=engagement-sparkle-v1">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
     <script src="/js/freeupper-time.js"></script>
     <script src="global.js?v=smart-updates-v1" defer></script>
@@ -2964,12 +2964,10 @@
                 // Engaged reporting is centralized in PostsAPI.toggleLike
                 // (after the write succeeds, server-corroborated).
 
-                document.querySelectorAll(`[data-post-id="${postId}"] .reaction-btn, [data-post-reactions="${postId}"] .reaction-btn`)
-                    .forEach(btn => {
-                        btn.classList.add('bounce-heart');
-                        setTimeout(() => btn.classList.remove('bounce-heart'), 500);
-                        if (willLike) spawnHeartParticles(btn);
-                    });
+                // Sparkle Burst (v2.5.21) via shared Post System fx;
+                // unlike gets no burst. Home handler ownership is a
+                // known follow-up — animation itself is shared.
+                window.FreeUpperPostEngagement?.fx?.animateLike(postId, willLike);
                 haptic(10);
 
                 if (window.AuthUser && window.AuthUser.requireAuth) {
@@ -3141,7 +3139,6 @@
                 if (pendingBookmarks.has(pid)) return;
                 window.FUSound?.interaction?.('save');
 
-                document.querySelectorAll(`[data-bookmark="${pid}"]`).forEach(el => spawnRipple(el, null));
                 haptic(8);
 
                 const user = getCurrentUser();
@@ -3167,6 +3164,8 @@
                 };
                 // Optimistic immediate icon/count; reconcile/rollback below.
                 applyBookmarkUI(!prevBookmarked, Math.max(0, prevBookmarkCount + (!prevBookmarked ? 1 : -1)));
+                // Sparkle Save (v2.5.21): sparkles on save only.
+                window.FreeUpperPostEngagement?.fx?.animateBookmark(pid, !prevBookmarked);
                 let nb, count;
                 try {
                     const result = await window.PostsAPI.toggleBookmark(pid);
@@ -3206,11 +3205,14 @@
                     if (iconWrap) iconWrap.innerHTML = bookmarkIcon(nb);
                     const cnt = el.querySelector('.bookmark-count');
                     if (cnt) animateCountRoll(cnt, countText);
-                    el.classList.add('bookmark-breathe');
-                    setTimeout(() => el.classList.remove('bookmark-breathe'), 250);
                 });
                 window.IndexInteractions?.notify(pid, nb ? 'bookmark' : 'unbookmark');
-                showToast(nb ? 'Saved' : 'Removed from saved');
+                // Exact demo toast Mia specified (dark pill, gold icon).
+                if (window.FreeUpperPostEngagement?.fx?.bookmarkToast) {
+                    window.FreeUpperPostEngagement.fx.bookmarkToast(nb);
+                } else {
+                    showToast(nb ? 'Saved to your bookmarks' : 'Removed from bookmarks');
+                }
                 pendingBookmarks.delete(pid);
             }
 
@@ -4282,7 +4284,7 @@
     <!-- Page modules (depend on functions defined in the main module) -->
     <script src="market.js?v=home-content-first-v1" defer></script>
     <script src="explore.js?v=like-count-fix-v1" defer></script>
-    <script src="/post-system.js?v=post-show-more-v1" defer></script>
+    <script src="/post-system.js?v=engagement-sparkle-v1" defer></script>
     <script src="foryou.js?v=like-count-fix-v1" defer></script>
 
     <!-- TAGS MODAL (reused for reposters) -->

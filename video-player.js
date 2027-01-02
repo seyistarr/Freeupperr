@@ -2270,7 +2270,7 @@ let galleryAccountEpoch=0;
                 input.placeholder = 'Add a comment…';
                 clearCommentMedia();
                 refreshCommentsList(currentPostId);
-                showToast(parentId ? 'Reply posted' : 'Comment posted');
+                // Silent success (v2.5.21): comment in list is feedback.
 
                 const v = videoPosts.find(p => p.id === currentPostId);
                 if (v) {

@@ -120,7 +120,7 @@ test('the actual PWA worker replaces the old cache and serves v4 sound consumers
     await page.reload();
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const keys = await page.evaluate(() => caches.keys());
-    assert.ok(keys.includes('freeupper-pwa-v87-like-count-fix-v1'));
+    assert.ok(keys.includes('freeupper-pwa-v88-engagement-sparkle-v1'));
     assert.ok(!keys.includes('freeupper-pwa-v29-sidebar'));
     await context.setOffline(true);
     const files = await page.evaluate(async () => {

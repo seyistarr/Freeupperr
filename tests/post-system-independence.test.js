@@ -309,8 +309,8 @@ test('ownership gates: direct Notes, per-surface scroll, single close, disposal'
   assert.doesNotMatch(profileContent, /notesFrame|ProfileNotesRenderer|profileNotes=1|fu-notes-/);
   assert.doesNotMatch(index, /ProfileNotesRenderer|profileNotes|fu-notes-/);
   assert.match(profileContent, /FreeUpperPostSystem\.mount\(root, \{[\s\S]{0,160}context: "notes"/);
-  assert.match(profileHtml, /post-system\.js\?v=post-show-more-v1/);
-  assert.match(profileHtml, /post-system\.css\?v=post-show-more-v1/);
+  assert.match(profileHtml, /post-system\.js\?v=engagement-sparkle-v1/);
+  assert.match(profileHtml, /post-system\.css\?v=engagement-sparkle-v1/);
   // Per-surface scroll ownership: mount never writes shared config.
   assert.doesNotMatch(runtime, /config\.scrollContainer = options/);
   assert.doesNotMatch(runtime, /setScrollRoot\(config/);
@@ -334,6 +334,6 @@ test('ownership gates: direct Notes, per-surface scroll, single close, disposal'
   assert.match(docs, /External adapters/);
   // Release pins.
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.20'/);
-  assert.match(sw, /freeupper-pwa-v87-like-count-fix-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.21'/);
+  assert.match(sw, /freeupper-pwa-v88-engagement-sparkle-v1/);
 });

@@ -207,8 +207,8 @@ test('ownership gates: no Home quote/share duplicates remain', async () => {
   assert.match(files['post-engagement.js'], /fu:quote-open/);
   assert.match(files['post-card.js'], /data-fu-quote-id/);
   for (const f of ['search.html', 'profile.html', 'notification.html', 'index.html']) {
-    assert.match(files[f], /post-system\.js\?v=post-show-more-v1/, f + ' single entry pin');
-    assert.match(files[f], /post-system\.css\?v=post-show-more-v1/, f + ' single entry css pin');
+    assert.match(files[f], /post-system\.js\?v=engagement-sparkle-v1/, f + ' single entry pin');
+    assert.match(files[f], /post-system\.css\?v=engagement-sparkle-v1/, f + ' single entry css pin');
     assert.doesNotMatch(files[f], /cdn\.plyr|post-(?:media|card|data|engagement|viewer|runtime)\.(?:js|css)\?v=/, f + ' must not assemble Post System pieces');
   }
 });
