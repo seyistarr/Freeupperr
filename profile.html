@@ -28,6 +28,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/remixicon@4.2.0/fonts/remixicon.css" />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/post-system.css?v=engagement-sounds-v1">
+    <link rel="stylesheet" href="/profile-header.css?v=profile-header-birthday-v1">
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" async onerror="window.jsQR=null"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 
@@ -2106,73 +2107,10 @@
         <div class="main bottom-nav-scroll" id="mainScroll">
             <div class="profile-col" id="profileCol">
 
-                <!-- Header -->
-                <div class="profile-header">
-                    <div class="header-left">
-                        <button class="header-back" onclick="history.back()" aria-label="Back" data-i18n="Back" data-i18n-attr="aria-label"><svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg></button>
-                        <a class="header-brand" href="/home"><img src="/freeupper.png" alt=""><span>FreeUpper</span></a>
-                    </div>
-                    <div class="header-actions">
-                        <button class="header-btn" id="shareProfileBtn" title="Share Profile">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                        </button>
-                        
-                        <button class="header-btn fw-owner-only" onclick="(window.FreeUpperScreen?.navigationWindow || window).location.href='/settings'" title="Settings" data-i18n="Settings" data-i18n-attr="title">
-                            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Cover Photo -->
-                <div class="profile-cover" id="profileCoverWrap" onclick="handleCoverTap()">
-                    <img class="cover-img" id="profileCover" src="" alt="" style="display:none" onerror="this.style.display='none'">
-                    <div class="cover-edit-btn fw-owner-only" id="coverEditBtn" title="Change cover photo" onclick="event.stopPropagation(); triggerCoverFilePicker();">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                    </div>
-                </div>
+                <!-- Profile header: React island (src/profile-header).
+                     Exact existing FreeUpper design; birthday layer only. -->
+                <div id="profileHeaderRoot"></div>
                 <input type="file" id="coverFileInp" accept="image/*" style="display:none" onchange="handleCoverUpload(event)">
-
-                <!-- Hero -->
-                <div class="profile-hero">
-                    <div class="avatar-wrap" id="avatarWrap" onclick="handleAvatarTap()">
-                        <div class="avatar-ring"></div>
-                        <div class="avatar-ring-gap"></div>
-                        <img class="avatar-img" id="profileAvatar" src="" alt="" onerror="this.style.background='linear-gradient(135deg,#1a1035,#3b1a6b)';this.removeAttribute('src');">
-                        <div class="online-dot" id="onlineDot" style="display:none"></div>
-                    </div>
-
-                    <div class="display-name-row">
-                        <span class="display-name" id="displayName"></span>
-                        <span class="verified-badge hidden" id="verifiedBadge">
-                            <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-                        </span>
-                        <button class="edit-pen fw-owner-only" onclick="openEditModal()" title="Edit profile" data-i18n="Edit profile" data-i18n-attr="title">
-                            <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
-                        </button>
-                    </div>
-                    <div class="hero-handle" id="headerUsername"></div>
-                    <p class="hero-bio" id="heroBio"></p>
-                    <div class="role-tags" id="roleTags"></div>
-                </div>
-
-                <!-- Stats -->
-                <div class="stats-row">
-                    <div class="stat" id="statPostsBox" onclick="openPostsModal()">
-                        <div class="stat-n" id="statPosts">0</div>
-                        <div class="stat-l" data-i18n="Posts">Posts</div>
-                    </div>
-                    <div class="stat" id="statFollowersBox">
-                        <div class="stat-n" id="statFollowers">—</div>
-                        <div class="stat-l" data-i18n="Followers">Followers</div>
-                    </div>
-                    <div class="stat" id="statFollowingBox">
-                        <div class="stat-n" id="statFollowing">—</div>
-                        <div class="stat-l" data-i18n="Following">Following</div>
-                    </div>
-                </div>
-
-                <div class="action-row" id="actionRow"></div>
-                
 
                 <!-- Tabs -->
                 <div class="profile-tabs" id="tabsBar">
@@ -2602,6 +2540,7 @@
     <script src="/nav-icons.js?v=floating-pill-nav-v1" defer></script>
     <script src="/bottom-nav.js?v=instant-switch-v1" defer></script>
     <script src="/side-nav.js?v=instant-switch-v1" defer></script>
+    <script src="/profile-header.js?v=profile-header-birthday-v1"></script>
 
     <script>
         (function() {
@@ -2817,6 +2756,78 @@
 
             var _profileAccessPending=true;
             var _profileViewer = profileViewerScope(), _profileScopeVersion = 0, _profileRefreshQueued = false;
+
+            // ─── REACT PROFILE HEADER BRIDGE ─────────────────────────
+            // React owns the header DOM above the tabs; this code keeps
+            // owning data/privacy/relationship logic and pushes state.
+            function headerUpdate(patch) {
+                if (window.FreeUpperProfileHeader) window.FreeUpperProfileHeader.update(patch);
+            }
+            function headerReset(patch) {
+                if (window.FreeUpperProfileHeader) window.FreeUpperProfileHeader.reset(patch);
+            }
+            function headerState() {
+                return window.FreeUpperProfileHeader ? window.FreeUpperProfileHeader.getState() : {};
+            }
+            function headerStats(patch) {
+                headerUpdate({ stats: Object.assign({}, headerState().stats, patch) });
+            }
+            function headerStatsLocked(patch) {
+                headerUpdate({ statsLocked: Object.assign({}, headerState().statsLocked, patch) });
+            }
+            function headerStatsEnabled(patch) {
+                headerUpdate({ statsEnabled: Object.assign({}, headerState().statsEnabled, patch) });
+            }
+            var _actionRelationshipKey = null, _actionRelationshipTarget = null;
+
+            // Birthday: boolean only from the server (never DOB, age, or the
+            // owner's timezone). The owner's timezone decides the window, so
+            // no viewer timezone is sent and every viewer sees the same
+            // celebration. Fail-closed on any error, including before the
+            // migration is applied.
+            var _birthdayForId = null, _birthdayValue = false, _birthdayKey = '';
+            var _timezoneCaptureKey = '';
+            function clearProfileBirthday() {
+                _birthdayForId = null; _birthdayValue = false; _birthdayKey = '';
+            }
+            function captureOwnTimezone(id) {
+                if (!id || !window.sb || id !== profileViewerScope() ||
+                    id !== profileLocalViewerScope()) return;
+                var tz = '';
+                try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+                if (!tz) return;
+                var key = id + ':' + tz;
+                if (key === _timezoneCaptureKey) return;
+                _timezoneCaptureKey = key;
+                // Owner-only, fire-and-forget: capture failure must never
+                // break signup, login, or the profile. The value is stored
+                // privately server-side and is never shown to viewers.
+                try {
+                    var request = window.sb.rpc('set_my_timezone', { p_timezone: tz });
+                    if (request && typeof request.catch === 'function') request.catch(function() {});
+                } catch (e) {}
+            }
+            function refreshProfileBirthday(id) {
+                if (!id || !window.sb) return;
+                // Re-check at most every 15 minutes within one profile scope
+                // so a retained header can pick up the owner's midnight.
+                var key = _profileScopeVersion + ':' + id + ':' + Math.floor(Date.now() / 900000);
+                if (key === _birthdayKey) return;
+                _birthdayKey = key;
+                var scope = _profileScopeVersion;
+                window.sb.rpc('get_profile_birthday_today', { p_profile_id: id })
+                    .then(function(result) {
+                        if (scope !== _profileScopeVersion || id !== targetUserId) return;
+                        _birthdayForId = id;
+                        _birthdayValue = !result.error && result.data === true;
+                        headerUpdate({ birthday: _birthdayValue });
+                    })
+                    .catch(function() {
+                        if (scope !== _profileScopeVersion || id !== targetUserId) return;
+                        _birthdayForId = id; _birthdayValue = false;
+                        headerUpdate({ birthday: false });
+                    });
+            }
             function profileViewerUpdated() {
                 var next=profileViewerScope();
                 var local=profileLocalViewerScope();
@@ -2827,7 +2838,8 @@
                 }
                 _profileViewer=next;++_profileScopeVersion;profileDetailNavigation.resetViewer();
                 profileCache.scope(next);_profileRestore=null;followModalData=null;targetUser=null;targetUserId=null;
-                document.getElementById('profileAvatar').src=getAvatar(null);
+                clearProfileBirthday(); _actionRelationshipKey=null; _actionRelationshipTarget=null;
+                headerReset({ avatarSrc: getAvatar(null) });
                 allPosts=[];_profileUserPosts=[];_collectionPostCache.clear();_collectionPostRequests.clear();
                 _profilePrimaryLoaded=false;_ownerAuthorizedAt=0;_ownerTotal=null;
                 likedPostIds=[];bookmarkedPostIds=[];repostedPostIds=[];marketItemsCache=[];
@@ -2839,7 +2851,7 @@
                 if(typeof _fwPageState!=='undefined')_fwPageState.forEach(function(page){page.query='';page.loaded=false;});
 
                 viewerIsBlockedByPrivacy=true;_secondaryDataLoaded=false;
-                document.querySelectorAll('#statPosts,#statFollowers,#statFollowing').forEach(function(el){el.textContent='—';});
+                headerStats({ posts: '—', followers: '—', following: '—' });
                 document.querySelectorAll('.panel').forEach(function(el){el.innerHTML='';delete el.dataset.profileRendered;el.dataset.collectionRequest=String(Number(el.dataset.collectionRequest || 0)+1);});
                 _profileRefreshQueued=true;
                 if(!window.__freeupperProfileLoading && profileLocalViewerScope()===next){_profileRefreshQueued=false;renderProfile();}
@@ -3007,31 +3019,13 @@
 
             // ─── SKELETON ─────────────────────────────────────────────
             function showProfileSkeleton() {
-                var avatarWrap = document.getElementById('avatarWrap');
-                if (avatarWrap) avatarWrap.classList.add('skl-avatar');
-                ['displayName', 'headerUsername'].forEach(function(id) {
-                    var el = document.getElementById(id);
-                    if (el) { el.classList.add('skl-line', 'skl-name'); el.textContent = ''; }
-                });
-                var bioEl = document.getElementById('heroBio');
-                if (bioEl) { bioEl.classList.add('skl-line', 'skl-bio'); bioEl.innerHTML = ''; }
-                ['statPosts', 'statFollowers', 'statFollowing'].forEach(function(id) {
-                    var el = document.getElementById(id);
-                    if (el) { el.classList.add('skl-line', 'skl-stat'); el.textContent = ''; }
-                });
-                var actionRow = document.getElementById('actionRow');
-                if (actionRow) actionRow.innerHTML = '<div class="skl-block skl-btn"></div><div class="skl-block skl-btn"></div>';
+                headerUpdate({ skeleton: true, action: { kind: 'skeleton' } });
                 var postsPanel = document.getElementById('panel-posts');
                 if (postsPanel && !postsPanel.innerHTML.trim()) postsPanel.innerHTML = buildGridSkeleton();
             }
 
             function hideProfileSkeleton() {
-                var avatarWrap = document.getElementById('avatarWrap');
-                if (avatarWrap) avatarWrap.classList.remove('skl-avatar');
-                ['displayName', 'headerUsername', 'heroBio', 'statPosts', 'statFollowers', 'statFollowing'].forEach(function(id) {
-                    var el = document.getElementById(id);
-                    if (el) el.classList.remove('skl-line', 'skl-name', 'skl-bio', 'skl-stat');
-                });
+                headerUpdate({ skeleton: false });
             }
 
             function buildGridSkeleton() {
@@ -3093,8 +3087,10 @@
                 var posts=profileCache.resource(targetUserId,'postCount')?.value;
                 if(posts==null && entry?.view)posts=entry.view.posts.length;
                 if(!counts && entry?.view)counts=entry.view.counts;
-                [['statPosts',posts],['statFollowers',counts?.followers],['statFollowing',counts?.following]].forEach(function(pair){
-                    document.getElementById(pair[0]).textContent=typeof pair[1]==='number'?fmtNum(pair[1]):'—';
+                headerStats({
+                    posts: typeof posts==='number'?fmtNum(posts):'—',
+                    followers: typeof counts?.followers==='number'?fmtNum(counts.followers):'—',
+                    following: typeof counts?.following==='number'?fmtNum(counts.following):'—'
                 });
             }
 
@@ -3592,17 +3588,16 @@
                 document.querySelectorAll('#tabsBar .tab').forEach(function(el){el.classList.toggle('active',el.dataset.tab===activeTab);el.style.display='';});
                 document.getElementById('tabsBar').style.display='';
                 document.getElementById('tabsBar').classList.remove('frozen-tabs');
-                document.getElementById('statPostsBox').onclick=openPostsModal;
-                ['statPostsBox','statFollowersBox','statFollowingBox'].forEach(function(id){document.getElementById(id).classList.remove('locked');});
+                clearProfileBirthday();
+                headerStatsLocked({ posts: false, followers: false, following: false });
+                headerStatsEnabled({ posts: true });
                 setProfileScroll(0);
-                delete document.getElementById('actionRow').dataset.relationshipKey;
-                delete document.getElementById('actionRow').dataset.relationshipTarget;
+                _actionRelationshipKey = null;
+                _actionRelationshipTarget = null;
                 _profileLoadedOnce=!!targetUser;
                 if (targetUser) renderProfileIdentity(targetUser);
                 else {
-                    document.getElementById('profileAvatar').src=getAvatar(null);
-                    document.getElementById('profileCover').removeAttribute('src');
-                    document.getElementById('profileCover').style.display='none';
+                    headerReset({ avatarSrc: getAvatar(null), coverSrc: '', profileId: targetUserId, isOwner: isOwner });
                     showProfileSkeleton();
                 }
                 // The viewer's own fresh view needs no permission round trip. All other
@@ -3613,9 +3608,7 @@
                     _profileUserPosts=view.posts;allPosts=view.posts.slice();likedPostIds=view.likes;
                     bookmarkedPostIds=view.bookmarks;repostedPostIds=view.reposts;marketItemsCache=view.market;
                     _profileCounts=profileCache.resource(targetUserId,'counts')?.value || view.counts;viewerIsBlockedByPrivacy=view.blocked;_secondaryDataLoaded=true;
-                    document.getElementById('statFollowersBox').onclick=function(){openFollowModal('followers');};
-                    document.getElementById('statFollowingBox').onclick=function(){openFollowModal('following');};
-                    document.getElementById('statPostsBox').onclick=openPostsModal;
+                    headerStatsEnabled({ posts: true, followers: true, following: true });
                     renderProfileIdentity(targetUser);
                     renderKnownStatistics();
                     restoreProfilePanels();
@@ -3715,6 +3708,7 @@
                     profileCache.put(profile,true).active=true;
                     targetUser = profile;
                     targetUserId = profile.id;
+                    refreshProfileBirthday(targetUserId);
 
                     isOwner = !!(user && user.isLoggedIn && user.id === targetUserId);
                     _secondaryDataLoaded = false;
@@ -3769,7 +3763,7 @@
                     console.error('[Profile] Failed to render profile:', err);
                     _profileLoadedOnce = true;
                     hideProfileSkeleton();
-                    document.getElementById('actionRow').innerHTML='';
+                    clearProfileBirthday(); headerUpdate({ action: { kind: 'none' }, birthday: false });
                     document.getElementById('panel-'+activeTab).innerHTML='<div class="empty-state"><h3>Profile unavailable</h3><p>'+escapeHtml(err && err.message || 'Failed to load profile')+'</p></div>';
                     showToast(err && err.message ? err.message : 'Failed to load profile', 'r');
                 } finally {
@@ -3785,58 +3779,41 @@
                 _profileLoadedOnce = true;
 
                 var avatarSrc = getAvatar({avatar_url: profile.avatar_url});
-                document.getElementById('profileAvatar').src = avatarSrc;
                 document.getElementById('editAv').src = avatarSrc;
                 document.getElementById('qrAvatar').src = avatarSrc;
                 updateNavAvatar();
 
-                var coverEl = document.getElementById('profileCover');
-                if (coverEl) {
-                    if (profile.cover_url) {
-                        coverEl.src = profile.cover_url;
-                        coverEl.style.display = 'block';
-                    } else {
-                        coverEl.removeAttribute('src');
-                        coverEl.style.display = 'none';
-                    }
-                }
-
-                document.getElementById('displayName').textContent = profile.display_name || profile.display_username || profile.username || '';
-                document.getElementById('headerUsername').textContent = '@' + (profile.display_username || profile.username || 'user');
+                var tags = profile.tags || [];
+                headerUpdate({
+                    profileId: profile.id || targetUserId,
+                    isOwner: isOwner,
+                    skeleton: false,
+                    avatarSrc: avatarSrc,
+                    coverSrc: profile.cover_url || '',
+                    displayName: profile.display_name || profile.display_username || profile.username || '',
+                    handle: '@' + (profile.display_username || profile.username || 'user'),
+                    bioHtml: profile.bio===undefined?'':(linkifyBio(profile.bio) || (isOwner ? 'No bio yet. Tap edit to add one.' : 'No bio yet.')),
+                    tagsHtml: tags.map(function(t) {
+                        return '<span class="role-tag">' + tagIconSvg(t) + escapeHtml(t) + '</span>';
+                    }).join(''),
+                    verified: !!(profile.verified || ['verified','official','staff','business'].includes(profile.verified_status)),
+                    online: !!profile.activity_status,
+                    birthday: _birthdayForId === (profile.id || targetUserId) ? _birthdayValue : false
+                });
+                refreshProfileBirthday(profile.id || targetUserId);
+                captureOwnTimezone(profile.id || targetUserId);
                 document.getElementById('qrName').textContent = profile.display_name || 'Guest';
                 document.getElementById('qrHandle').textContent = '@' + (profile.display_username || profile.username || 'user');
-
-                var bioEl = document.getElementById('heroBio');
-                bioEl.innerHTML=profile.bio===undefined?'':(linkifyBio(profile.bio) || (isOwner ? 'No bio yet. Tap edit to add one.' : 'No bio yet.'));
-
-                var tags = profile.tags || [];
-                document.getElementById('roleTags').innerHTML = tags.map(function(t) {
-                    return '<span class="role-tag">' + tagIconSvg(t) + escapeHtml(t) + '</span>';
-                }).join('');
-
-                var badge = document.getElementById('verifiedBadge');
-                if (profile.verified || ['verified','official','staff','business'].includes(profile.verified_status)) badge.classList.remove('hidden');
-                else badge.classList.add('hidden');
-
-                document.getElementById('onlineDot').style.display = profile.activity_status ? 'block' : 'none';
                 document.getElementById('blockUsernameTarget').textContent = profile.display_username || profile.username || 'user';
 
                 document.body.classList.toggle('is-owner', isOwner);
                 document.querySelectorAll('.fw-owner-only').forEach(function(el) {
-                    el.style.display = isOwner ? '' : 'none';
+                    if (!el.closest('#profileHeaderRoot')) el.style.display = isOwner ? '' : 'none';
                 });
 
                 var followModal = document.getElementById('followModal');
                 if (isOwner) followModal.classList.add('is-owner');
                 else followModal.classList.remove('is-owner');
-
-                var shareBtn = document.getElementById('shareProfileBtn');
-                if (shareBtn) {
-                    shareBtn.onclick = function() {
-                        if (isOwner) openShareModal();
-                        else openShareOtherModal();
-                    };
-                }
 
                 renderActionRow();
                 renderKnownStatistics();
@@ -3902,8 +3879,10 @@
                     _profileCounts = counts;
                     if(postsLoaded)profileCache.setResource(targetId,'postCount',isOwnerLocal?_ownerTotal:userPosts.length);
                     renderKnownStatistics();
-                    document.getElementById('statFollowers').textContent = (typeof counts.followers==='number'?fmtNum(counts.followers):'—');
-                    document.getElementById('statFollowing').textContent = (typeof counts.following==='number'?fmtNum(counts.following):'—');
+                    headerStats({
+                        followers: typeof counts.followers==='number'?fmtNum(counts.followers):'—',
+                        following: typeof counts.following==='number'?fmtNum(counts.following):'—'
+                    });
                     document.getElementById('fsTabFCount').textContent = (typeof counts.followers==='number'?fmtNum(counts.followers):'—');
                     document.getElementById('fsTabFgCount').textContent = (typeof counts.following==='number'?fmtNum(counts.following):'—');
                     document.getElementById('fsTabFrCount').textContent = '';
@@ -3949,23 +3928,20 @@
                 var defaultAvatar = 'data:image/svg+xml,' + encodeURIComponent(
                     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="#E5E7EB"/><circle cx="50" cy="38" r="16" fill="#9CA3AF"/><ellipse cx="50" cy="75" rx="30" ry="22" fill="#9CA3AF"/></svg>'
                 );
-                document.getElementById('profileAvatar').src = defaultAvatar;
-                document.getElementById('displayName').textContent = window.fuT('FreeUpper User');
-                document.getElementById('headerUsername').textContent = window.fuT('@user');
-                document.getElementById('heroBio').textContent = window.fuT('This profile is unavailable.');
-                document.getElementById('roleTags').innerHTML = '';
-                document.getElementById('verifiedBadge').classList.add('hidden');
-                document.getElementById('onlineDot').style.display = 'none';
-
-                if (!_secondaryDataLoaded) {
-                    document.getElementById('statPosts').textContent = window.fuT('—');
-                    document.getElementById('statFollowers').textContent = window.fuT('—');
-                    document.getElementById('statFollowing').textContent = window.fuT('—');
-                }
-                ['statPostsBox', 'statFollowersBox', 'statFollowingBox'].forEach(function(id) {
-                    var el = document.getElementById(id);
-                    if (el) { el.onclick = null; el.classList.add('locked'); }
+                clearProfileBirthday();
+                headerUpdate({
+                    profileId: profile && profile.id ? profile.id : targetUserId,
+                    avatarSrc: defaultAvatar,
+                    displayName: window.fuT('FreeUpper User'),
+                    handle: window.fuT('@user'),
+                    bioHtml: escapeHtml(window.fuT('This profile is unavailable.')),
+                    tagsHtml: '',
+                    verified: false,
+                    online: false,
+                    birthday: false
                 });
+                headerStatsLocked({ posts: true, followers: true, following: true });
+                headerStatsEnabled({ posts: false, followers: false, following: false });
 
                 document.getElementById('tabsBar').classList.add('frozen-tabs');
 
@@ -3974,12 +3950,9 @@
                     : { title: "Account blocked", desc: "You've blocked this account. Unblock them to view their content again." };
 
                 if (reason === 'blocked-by-me') {
-                    document.getElementById('actionRow').innerHTML =
-                        '<button class="act-btn" id="unblockProfileBtn" style="background:var(--inp);border:1.5px solid var(--brd2);color:var(--text);" data-i18n=&#85;&#110;&#98;&#108;&#111;&#99;&#107;>Unblock</button>';
-                    var ub = document.getElementById('unblockProfileBtn');
-                    if (ub) ub.onclick = function() { unblockUserFromProfile(); };
+                    headerUpdate({ action: { kind: 'unblock', label: 'Unblock', disabled: false } });
                 } else {
-                    document.getElementById('actionRow').innerHTML = '';
+                    headerUpdate({ action: { kind: 'none' } });
                 }
 
                 var illustration =
@@ -3995,8 +3968,7 @@
             }
 
             async function unblockUserFromProfile() {
-                var btn = document.getElementById('unblockProfileBtn');
-                if (btn) { btn.disabled = true; btn.textContent = window.fuT('Unblocking…'); }
+                headerUpdate({ action: { kind: 'unblock', label: 'Unblocking…', disabled: true } });
                 try {
                     await window.SettingsAPI.unblockUser(targetUserId);
                     showToast(window.fuT('User unblocked'), 'g');
@@ -4004,9 +3976,10 @@
                     renderProfile();
                 } catch (err) {
                     showToast(err.message, 'r');
-                    if (btn) { btn.disabled = false; btn.textContent = window.fuT('Unblock'); }
+                    headerUpdate({ action: { kind: 'unblock', label: 'Unblock', disabled: false } });
                 }
             }
+            window.unblockUserFromProfile = unblockUserFromProfile;
 
             // ─── PRIVACY + TABS ────────────────────────────────────────
             function applyPrivacyAndTabs(profile, counts, userPosts, likedIds, bookmarkedIds, repostedIds, marketItems, viewerFollowsOwner) {
@@ -4021,15 +3994,11 @@
                         var el = document.getElementById(id);
                         if (el) el.innerHTML = privateIllustration;
                     });
-                    document.getElementById('statFollowersBox').classList.add('locked');
-                    document.getElementById('statFollowingBox').classList.add('locked');
-                    document.getElementById('statFollowersBox').onclick = null;
-                    document.getElementById('statFollowingBox').onclick = null;
+                    headerStatsLocked({ followers: true, following: true });
+                    headerStatsEnabled({ followers: false, following: false });
                 } else {
-                    document.getElementById('statFollowersBox').classList.remove('locked');
-                    document.getElementById('statFollowingBox').classList.remove('locked');
-                    document.getElementById('statFollowersBox').onclick = function() { openFollowModal('followers'); };
-                    document.getElementById('statFollowingBox').onclick = function() { openFollowModal('following'); };
+                    headerStatsLocked({ followers: false, following: false });
+                    headerStatsEnabled({ followers: true, following: true });
                     if(!isOwner || activeTab!=='posts' || !_profilePrimaryLoaded)renderTab(activeTab, { userPosts: userPosts, likedIds: likedIds, bookmarkedIds: bookmarkedIds, repostedIds: repostedIds, marketItems: marketItems });
                 }
 
@@ -4301,68 +4270,67 @@
             }
 
             // ─── ACTION ROW ────────────────────────────────────────────
-            function paintRelationshipActions(row,user,rel) {
+            function paintRelationshipActions(user,rel) {
                 var key=targetUserId+':'+JSON.stringify(rel)+':'+_profileAccessPending+':'+!!targetUser?.is_private;
-                if(row.dataset.relationshipKey===key)return;
-                row.dataset.relationshipKey=key;
+                if(_actionRelationshipKey===key)return;
+                _actionRelationshipKey=key;
+                var disabled = _profileAccessPending || !!rel.mutating;
                 // A private-account owner can approve a request directly from the requester's profile.
                 if (rel.incomingPending && user.id !== targetUserId) {
-                    row.innerHTML = '<button class="act-btn act-follow" id="approveIncomingFollow">Accept Request</button>' +
-                        '<button class="act-btn act-msg" id="declineIncomingFollow">Decline</button>';
-                    ['approveIncomingFollow','declineIncomingFollow'].forEach(function(id) {
-                        document.getElementById(id).addEventListener('click',async function() {
-                            var accept = id === 'approveIncomingFollow';
-                            var buttons = row.querySelectorAll('button');
-                            buttons.forEach(function(button){button.disabled=true;});
-                            try {
-                                var outcome=await window.sb.rpc('resolve_private_follow_request',{
-                                    p_follower_id:targetUserId,p_approve:accept
-                                });
-                                if(outcome.error) throw outcome.error;
-                                profileCache.invalidate(targetUserId,'relationship');
-                                await renderActionRow();
-                                await loadAndRenderSecondaryData();
-                            } catch(error) {
-                                console.error('Unable to resolve follow request',error);
-                                showToast('Unable to update request. Please try again.','r');
-                                buttons.forEach(function(button){button.disabled=false;});
-                            }
-                        });
-                    });
-                    row.querySelectorAll('button').forEach(function(button){button.disabled=_profileAccessPending || !!rel.mutating;});
+                    headerUpdate({ action: { kind: 'incoming-request', disabled: disabled } });
                     return;
                 }
                 var label = rel.pending ? 'Requested' : ((rel.outgoingActive ?? rel.iFollowThem) && rel.theyFollowMe ? 'Friends' : (rel.outgoingActive ?? rel.iFollowThem) ? 'Following' : rel.theyFollowMe ? 'Follow Back' : (targetUser && targetUser.is_private ? 'Request to Follow' : 'Follow'));
                 var cls = (rel.outgoingActive ?? rel.iFollowThem) && rel.theyFollowMe ? 'act-follow friends' : (rel.outgoingActive ?? rel.iFollowThem) ? 'act-follow fstate' : 'act-follow';
-                row.innerHTML =
-                    '<button class="act-btn ' + cls + '" id="followBtn" data-following="' + ((rel.outgoingActive ?? rel.iFollowThem) || rel.pending) + '">' + label + '</button>' +
-                    '<button class="act-btn act-msg" onclick="(window.FreeUpperScreen?.navigationWindow || window).location.href=\'/messages?uid=' + targetUserId + '\'" data-i18n=&#77;&#101;&#115;&#115;&#97;&#103;&#101;>Message</button>';
-                document.getElementById('followBtn').addEventListener('click', handleFollow);
-                row.querySelectorAll('button').forEach(function(button){button.disabled=_profileAccessPending || !!rel.mutating;});
+                headerUpdate({ action: {
+                    kind: 'relationship',
+                    label: label,
+                    followClass: cls,
+                    following: !!((rel.outgoingActive ?? rel.iFollowThem) || rel.pending),
+                    disabled: disabled,
+                    messageDisabled: disabled
+                } });
             }
+            window.resolveIncomingFollowRequest = async function(accept) {
+                headerUpdate({ action: { kind: 'incoming-request', disabled: true } });
+                try {
+                    var outcome=await window.sb.rpc('resolve_private_follow_request',{
+                        p_follower_id:targetUserId,p_approve:accept
+                    });
+                    if(outcome.error) throw outcome.error;
+                    profileCache.invalidate(targetUserId,'relationship');
+                    _actionRelationshipKey=null;
+                    await renderActionRow();
+                    await loadAndRenderSecondaryData();
+                } catch(error) {
+                    console.error('Unable to resolve follow request',error);
+                    showToast('Unable to update request. Please try again.','r');
+                    headerUpdate({ action: { kind: 'incoming-request', disabled: false } });
+                }
+            };
             async function renderActionRow() {
-                var row=document.getElementById('actionRow'),user=getCurrentUser();
-                if(isOwner){row.innerHTML='';delete row.dataset.relationshipKey;return;}
+                var user=getCurrentUser();
+                if(isOwner){headerUpdate({ action: { kind: 'none' } });_actionRelationshipKey=null;return;}
                 if(!user?.isLoggedIn){
-                    row.innerHTML='<button class="act-btn act-follow" onclick="showToast(\'Please sign in to follow\',\'o\')">Follow</button><button class="act-btn act-msg" onclick="showToast(\'Please sign in to message\',\'o\')">Message</button>';
+                    headerUpdate({ action: { kind: 'guest' } });
                     return;
                 }
                 var scopeVersion=_profileScopeVersion,id=targetUserId;
                 var known=profileCache.resource(id,'relationship')?.value;
-                if(known)paintRelationshipActions(row,user,known);
-                else if(row.dataset.relationshipTarget!==id || row.dataset.relationshipKey){
-                    row.innerHTML='<div class="skl-block skl-btn"></div><button class="act-btn act-msg" '+(_profileAccessPending?'disabled':'')+' onclick="(window.FreeUpperScreen?.navigationWindow || window).location.href=\'/messages?uid='+encodeURIComponent(id)+'\'">Message</button>';
-                    delete row.dataset.relationshipKey;
+                if(known)paintRelationshipActions(user,known);
+                else if(_actionRelationshipTarget!==id || _actionRelationshipKey){
+                    headerUpdate({ action: { kind: 'relationship', followSkeleton: true, messageDisabled: _profileAccessPending } });
+                    _actionRelationshipKey=null;
                 }
-                row.dataset.relationshipTarget=id;
+                _actionRelationshipTarget=id;
                 if(known?.mutating)return;
                 try {
                     var rel=await getRelationship(user.id,id);
                     if(scopeVersion!==_profileScopeVersion || !rel)return;
-                    paintRelationshipActions(row,user,rel);
+                    paintRelationshipActions(user,rel);
                 }catch(error){
                     if(scopeVersion!==_profileScopeVersion)return;
-                    if(!known)row.innerHTML='<button class="act-btn" disabled>Relationship unavailable</button>';
+                    if(!known)headerUpdate({ action: { kind: 'unavailable' } });
                 }
             }
             function patchOwnRelationshipLists(viewer,id,profile,rel) {
@@ -4894,7 +4862,7 @@
                         if (typeof initAvatarGrid === 'function') initAvatarGrid();
                     }
                 } else {
-                    openAvatarViewer(document.getElementById('profileAvatar').src);
+                    openAvatarViewer(headerState().avatarSrc || getAvatar(null));
                 }
             };
 
@@ -4935,9 +4903,7 @@
                     showToast(window.fuT('Uploading cover photo…'), 'p');
                     var url = await window.AuthUser.uploadCoverPhoto(file);
                     if(scopeVersion!==_profileScopeVersion)return;
-                    var coverEl = document.getElementById('profileCover');
-                    if (coverEl && url) { coverEl.src = url;
-                        coverEl.style.display = 'block'; }
+                    if (url) headerUpdate({ coverSrc: url });
                     showToast(window.fuT('Cover photo updated'), 'g');
                 } catch (err) { showToast(err.message || 'Failed to upload cover photo', 'r'); }
                 cropOriginalFile = null;
@@ -5043,9 +5009,7 @@
                         showToast(window.fuT('Uploading cover photo…'), 'p');
                         var url = await window.AuthUser.uploadCoverPhoto(file);
                         if(scopeVersion!==_profileScopeVersion)return;
-                        var coverEl = document.getElementById('profileCover');
-                        if (coverEl && url) { coverEl.src = url;
-                            coverEl.style.display = 'block'; }
+                        if (url) headerUpdate({ coverSrc: url });
                         showToast(window.fuT('Cover photo updated'), 'g');
                     } catch (err) { showToast(err.message || 'Failed to upload cover photo', 'r'); } finally { cropOriginalFile = null; }
                 }, 'image/jpeg', 0.92);
@@ -5057,9 +5021,8 @@
 
             // ─── COVER TAP ──────────────────────────────────────────────
             window.handleCoverTap = function() {
-                var coverEl = document.getElementById('profileCover');
-                var hasCover = coverEl && coverEl.style.display !== 'none' && coverEl.getAttribute('src');
-                if (hasCover) { openCoverViewer(coverEl.src); return; }
+                var coverSrc = headerState().coverSrc;
+                if (coverSrc) { openCoverViewer(coverSrc); return; }
                 if (isOwner) {
                     var inp = document.getElementById('coverFileInp');
                     if (inp) inp.click();
@@ -5140,7 +5103,8 @@
             window.pickAv = function(el, idx, src) {
                 selAvIdx = idx;
                 initAvatarGrid();
-                ['profileAvatar', 'editAv', 'navAv', 'sideAv', 'qrAvatar'].forEach(function(id) {
+                headerUpdate({ avatarSrc: src });
+                ['editAv', 'navAv', 'sideAv', 'qrAvatar'].forEach(function(id) {
                     var e = document.getElementById(id);
                     if (e) e.src = src;
                 });
@@ -5655,8 +5619,7 @@
                             followModalData = null;
                             var counts = await fetchFollowCounts(targetUserId);
                             if(scopeVersion!==_profileScopeVersion)return;
-                            document.getElementById('statFollowers').textContent = (typeof counts.followers==='number'?fmtNum(counts.followers):'—');
-                            document.getElementById('statFollowing').textContent = (typeof counts.following==='number'?fmtNum(counts.following):'—');
+                            headerStats({ followers: typeof counts.followers==='number'?fmtNum(counts.followers):'—', following: typeof counts.following==='number'?fmtNum(counts.following):'—' });
                             openFollowModal(_fwCurTab);
                         } else if (action === 'unfollow') {
                             await mutateProfileRelationship(user.id);
@@ -5668,8 +5631,7 @@
                             followModalData = null;
                             var counts2 = await fetchFollowCounts(targetUserId);
                             if(scopeVersion!==_profileScopeVersion)return;
-                            document.getElementById('statFollowers').textContent = fmtNum(counts2.followers);
-                            document.getElementById('statFollowing').textContent = fmtNum(counts2.following);
+                            headerStats({ followers: fmtNum(counts2.followers), following: fmtNum(counts2.following) });
                             openFollowModal(_fwCurTab);
                         } else if (action === 'unfriend') {
                             await mutateProfileRelationship(user.id);
@@ -5678,8 +5640,7 @@
                             followModalData = null;
                             var counts3 = await fetchFollowCounts(targetUserId);
                             if(scopeVersion!==_profileScopeVersion)return;
-                            document.getElementById('statFollowers').textContent = fmtNum(counts3.followers);
-                            document.getElementById('statFollowing').textContent = fmtNum(counts3.following);
+                            headerStats({ followers: fmtNum(counts3.followers), following: fmtNum(counts3.following) });
                             openFollowModal(_fwCurTab);
                         } else if (action === 'remove') {
                             var me = getCurrentUser();
@@ -6107,16 +6068,14 @@
                     document.querySelectorAll('.panel').forEach(function(panel){panel.classList.toggle('active',panel.id==='panel-posts');});
                     document.body.classList.remove('is-owner');document.body.style.overflow='';
                     document.querySelectorAll('.mfs.open,.mco.open').forEach(function(el){el.classList.remove('open');});
-                    document.querySelectorAll('.fw-owner-only').forEach(function(el){el.style.display='none';});
+                    document.querySelectorAll('.fw-owner-only').forEach(function(el){if(!el.closest('#profileHeaderRoot'))el.style.display='none';});
                     document.querySelectorAll('#editModal input,#editModal textarea').forEach(function(input){input.value='';});
                     ['qrName','qrHandle','eDOBDisplay','eGenderDisplay','eCountryDisplay'].forEach(function(id){var el=document.getElementById(id);if(el)el.textContent='';});
                     ['editAv','qrAvatar'].forEach(function(id){var el=document.getElementById(id);if(el)el.src=getAvatar(null);});
                     allPosts=[];_profileUserPosts=[];_collectionPostCache.clear();_collectionPostRequests.clear();
                     document.querySelectorAll('.panel').forEach(function(panel){panel.replaceChildren();delete panel.dataset.profileRendered;});
-                    document.getElementById('profileAvatar').src=getAvatar(null);
-                    document.getElementById('profileCover').removeAttribute('src');document.getElementById('profileCover').style.display='none';
-                    ['displayName','headerUsername','heroBio','statPosts','statFollowers','statFollowing'].forEach(function(id){document.getElementById(id).textContent='';});
-                    document.getElementById('actionRow').replaceChildren();
+                    clearProfileBirthday(); _actionRelationshipKey=null; _actionRelationshipTarget=null;
+                    headerReset({ avatarSrc: getAvatar(null), stats: { posts: '', followers: '', following: '' } });
                 },
                 prepareVisible:function(session,options){
                     options=options || {};var wasVisible=_profileMountedVisible;_profileMountedVisible=true;

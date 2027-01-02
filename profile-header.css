@@ -1,0 +1,164 @@
+/* FreeUpper profile header — birthday layer only (v2.5.24).
+   The header's own design/CSS stays in profile.html and global.css;
+   React reuses those exact classes. Everything here is the birthday
+   celebration added on top: coral cap, ring light, confetti rain, pill. */
+
+#profileHeaderRoot { position: relative; }
+
+/* Glass "Birthday today" pill on the cover, below the share/settings row
+   and clear of the owner cover-edit button at the bottom-right. */
+.fu-bday-pill {
+  position: absolute;
+  right: 14px;
+  top: calc(env(safe-area-inset-top, 0px) + 54px);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #fff;
+  background: rgba(255, 255, 255, .18);
+  border: 1px solid rgba(255, 255, 255, .42);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  animation: fuBdayPillIn .5s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.fu-bday-pill svg { width: 13px; height: 13px; flex-shrink: 0; }
+@keyframes fuBdayPillIn {
+  from { transform: translateY(-6px) scale(.92); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+/* Light travelling through the existing purple avatar ring. */
+.fu-bday-ring-light {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  z-index: 1;
+  pointer-events: none;
+  background: conic-gradient(from 0deg,
+    transparent 0deg, transparent 250deg,
+    rgba(196, 181, 253, .55) 300deg,
+    rgba(255, 255, 255, .98) 330deg,
+    transparent 360deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+  animation: fuBdayRingSpin 3.4s linear infinite;
+}
+@keyframes fuBdayRingSpin { to { transform: rotate(360deg); } }
+
+/* Coral celebration cap, tilted on the avatar. */
+.fu-bday-cap {
+  position: absolute;
+  top: -42px;
+  left: 48px;
+  width: 62px;
+  height: 76px;
+  z-index: 3;
+  pointer-events: none;
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 11px 17px rgba(23, 19, 33, .35));
+  animation: fuBdayCapBob 2.4s ease-in-out infinite alternate;
+}
+@keyframes fuBdayCapBob {
+  from { transform: rotate(11deg) translateY(1px); }
+  to { transform: rotate(18deg) translateY(-5px); }
+}
+.fu-bday-cap-cone {
+  position: absolute;
+  left: 4px;
+  top: 10px;
+  width: 54px;
+  height: 62px;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: repeating-linear-gradient(48deg, #dc2626 0 12px, #fb7185 12px 24px, #ffe4e6 24px 36px);
+}
+.fu-bday-cap-cone::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, rgba(255, 255, 255, .5), transparent 42%, rgba(23, 19, 33, .2) 90%);
+}
+.fu-bday-cap-dot {
+  position: absolute;
+  border-radius: 50%;
+  z-index: 2;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
+}
+.fu-bday-cap-pom {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  margin-left: -11px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #fff, #fecdd3 58%, #fb7185);
+  border: 2px solid var(--bg);
+  z-index: 3;
+  box-shadow: 0 4px 12px rgba(23, 19, 33, .28);
+}
+.fu-bday-cap-pom::before,
+.fu-bday-cap-pom::after {
+  content: '';
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #fff, #fecdd3);
+  top: 7px;
+}
+.fu-bday-cap-pom::before { left: -8px; }
+.fu-bday-cap-pom::after { right: -8px; }
+.fu-bday-cap-brim {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  bottom: 0;
+  height: 15px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b91c1c, #f43f5e, #b91c1c);
+  border: 2px solid var(--bg);
+  z-index: 3;
+}
+
+/* Falling confetti rain over the header. */
+.fu-bday-confetti {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 35;
+}
+.fu-bday-piece {
+  position: absolute;
+  top: -18px;
+  opacity: 0;
+  animation-name: fuBdayFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+.fu-bday-rect { border-radius: 2px; }
+.fu-bday-circle { border-radius: 50%; }
+.fu-bday-petal { border-radius: 80% 4px 80% 4px; }
+@keyframes fuBdayFall {
+  0% { transform: translate3d(0, -18px, 0) rotate(0deg); opacity: 0; }
+  8% { opacity: .95; }
+  82% { opacity: .85; }
+  100% { transform: translate3d(var(--fu-sway, 0px), 560px, 0) rotate(640deg); opacity: 0; }
+}
+.fu-bday-paused .fu-bday-piece { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fu-bday-cap,
+  .fu-bday-ring-light,
+  .fu-bday-pill { animation: none; }
+  .fu-bday-confetti { display: none; }
+}

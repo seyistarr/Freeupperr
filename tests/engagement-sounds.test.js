@@ -116,13 +116,13 @@ test('existing Settings Interaction sounds toggle gates the set; no new toggle',
   const settings = read('settings.html');
   assert.equal((settings.match(/id="interactionSoundsToggle"/g) || []).length, 1);
   assert.match(settings, /ui-sounds\.js\?v=5/);
-  assert.match(settings, /v2\.5\.23/);
+  assert.match(settings, /v2\.5\.24/);
 });
 
-test('version/cache/asset pins bumped together to v2.5.23', () => {
+test('version/cache/asset pins bumped together to v2.5.24 (sounds asset pins retained)', () => {
   const sw = read('service-worker.js');
-  assert.match(sw, /APP_VERSION = '2\.5\.23'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v90-engagement-sounds-v1'/);
+  assert.match(sw, /APP_VERSION = '2\.5\.24'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v91-profile-header-birthday-v1'/);
   for (const asset of ['post-system.js?v=engagement-sounds-v1', 'post-system.css?v=engagement-sounds-v1',
     'video-player.js?v=engagement-sounds-v1', 'market.js?v=engagement-sounds-v1', 'ui-sounds.js?v=5']) {
     assert.ok(sw.includes('./' + asset), asset + ' precached');
