@@ -4,8 +4,8 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.21';
-const CACHE_NAME = 'freeupper-pwa-v88-engagement-sparkle-v1';
+const APP_VERSION = '2.5.22';
+const CACHE_NAME = 'freeupper-pwa-v89-instant-switch-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -78,11 +78,11 @@ const URLS_TO_CACHE = [
   './header-badges.js?v=floating-pill-nav-v1',
   './protected-media-client.js?v=clean-urls-v1',
   './side-nav.css?v=theme-aware-pill-v1',
-  './side-nav.js?v=floating-pill-nav-v1',
+  './side-nav.js?v=instant-switch-v1',
 
-  './profile-shell.js?v=floating-pill-nav-v1',
-  './js/screen-lifecycle.js?v=floating-pill-nav-v1',
-  './bottom-nav.js?v=floating-pill-nav-v1',
+  './profile-shell.js?v=instant-switch-v1',
+  './js/screen-lifecycle.js?v=instant-switch-v1',
+  './bottom-nav.js?v=instant-switch-v1',
   './global.css',
   './global.js?v=smart-updates-v1',
   './impression-reporter.js?v=rec-phase1-v2',

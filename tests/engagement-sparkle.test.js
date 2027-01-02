@@ -1,4 +1,4 @@
-// v2.5.21 engagement FX — Mia's chosen animations:
+// v2.5.22 engagement FX — Mia's chosen animations:
 // like = Sparkle Burst, bookmark = Sparkle Save + exact demo toast,
 // comment success = silent. Errors still toast.
 import test from 'node:test';
@@ -152,15 +152,15 @@ test('old generic Saved toast replaced; Home + default paths use shared fx', () 
   assert.match(eng, /bookmarkToast\(bookmarked\)/);
 });
 
-test('version/cache/asset pins bumped together to v2.5.21', () => {
+test('version/cache/asset pins bumped together to v2.5.22', () => {
   const sw = read('service-worker.js');
-  assert.match(sw, /APP_VERSION = '2\.5\.21'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v88-engagement-sparkle-v1'/);
+  assert.match(sw, /APP_VERSION = '2\.5\.22'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v89-instant-switch-v1'/);
   assert.match(sw, /post-system\.js\?v=engagement-sparkle-v1/);
   assert.match(sw, /post-system\.css\?v=engagement-sparkle-v1/);
   for (const f of ['index.html', 'search.html', 'notification.html', 'profile.html']) {
     assert.match(read(f), /post-system\.js\?v=engagement-sparkle-v1/, f);
     assert.match(read(f), /post-system\.css\?v=engagement-sparkle-v1/, f);
   }
-  assert.match(read('settings.html'), /v2\.5\.21/);
+  assert.match(read('settings.html'), /v2\.5\.22/);
 });

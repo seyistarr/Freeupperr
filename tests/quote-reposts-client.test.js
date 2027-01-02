@@ -57,11 +57,15 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
    .replace('    <script src="nav-icons.js?v=floating-pill-nav-v1"></script>\n','')
    .replace('side-nav.js?v=floating-pill-nav-v1','side-nav.js?v=sidebar-v1')
    .replace('bottom-nav.js?v=floating-pill-nav-v1','bottom-nav.js?v=sidebar-v1')
+   // v2.5.22 Phase 1a instant-switch nav asset pins: normalize back.
+   .replace('side-nav.js?v=instant-switch-v1','side-nav.js?v=sidebar-v1')
+   .replace('bottom-nav.js?v=instant-switch-v1','bottom-nav.js?v=sidebar-v1')
    .replace('side-nav.css?v=floating-pill-nav-v1','side-nav.css?v=sidebar-v1')
    .replace('bottom-nav.css?v=floating-pill-nav-v1','bottom-nav.css?v=clean-urls-v1')
    .replace('side-nav.css?v=theme-aware-pill-v1','side-nav.css?v=sidebar-v1')
    .replace('bottom-nav.css?v=theme-aware-pill-v1','bottom-nav.css?v=clean-urls-v1')
    .replace('js/screen-lifecycle.js?v=floating-pill-nav-v1','js/screen-lifecycle.js?v=sidebar-v1')
+   .replace('js/screen-lifecycle.js?v=instant-switch-v1','js/screen-lifecycle.js?v=sidebar-v1')
    .replace('video-shell.js?v=floating-pill-nav-v1','video-shell.js?v=gallery-v1')
    .replace('video-player.js?v=engagement-sparkle-v1','video-player.js?v=gallery-v1')
    // v2.5.21 silent comment success in inlined player: normalize back

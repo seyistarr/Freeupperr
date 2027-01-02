@@ -21,7 +21,7 @@
   const MAX_FRAMES = 4; // all five tab documents live until the authenticated session ends
   let active = host, desired = host, session = null, bound = null, authKnown = false;
   let resetting=false;
-  let pendingKind = null, idle = null, expiry = null, generation = 0, prefetchedOwn = false;
+  let pendingKind = null, idle = null, searchIdle = null, expiry = null, generation = 0, prefetchedOwn = false, prewarmedSearch = false;
   let status = null;
   const user = () => window.AuthUser?.getCurrentUser?.();
   const valid = () => !resetting && !!session && session.viewer === user()?.id && !!user()?.isLoggedIn && session.expiresAt > Date.now();
@@ -34,6 +34,48 @@
   stateFor(host).state = 'Active';stateFor(host).visits=1;
   function announce(kind) {
     document.querySelectorAll('bottom-nav, side-nav').forEach(nav => nav.setActive?.(kind));
+  }
+  // Phase 1a tap-to-content measurement. A fast pill is not instant
+  // navigation: record pointerdown -> pill paint (nav components) ->
+  // cold-shell paint -> tab-active -> first meaningful content, per tap.
+  // In-memory only, tab kind + warm/cold + ms; no personal data, no beacon.
+  const navMetrics = [];
+  function recordMetric(kind, phase, extra = {}) {
+    const entry = stateFor(kind);
+    const tapAt = entry.tapAt || entry.requestedAt || performance.now();
+    const metric = { kind, phase, mode: entry.wasWarm ? 'warm' : 'cold', ms: Math.max(0, performance.now() - tapAt), ...extra };
+    navMetrics.push(metric); if (navMetrics.length > 50) navMetrics.shift();
+    try { performance.mark('fu-nav-' + phase + '-' + kind); } catch (_) {}
+    window.dispatchEvent(new CustomEvent('fu-nav-metric', { detail: metric }));
+    return metric;
+  }
+  const CONTENT_SELECTORS = {
+    home: '.post-card, [data-post-id], .feed-post',
+    search: '#resultsContainer > *, .search-result, .trending-item',
+    create: '#postContent',
+    video: '.v-card, video',
+    profile: '.profile-header, #profileHeader, main > *'
+  };
+  function measureContent(kind) {
+    const entry = stateFor(kind);
+    if (entry.contentMeasuredFor === entry.tapAt) return;
+    const win = winFor(kind); if (!win) return;
+    const selector = CONTENT_SELECTORS[kind]; if (!selector) return;
+    const check = () => {
+      try { return !!win.document.querySelector(selector); } catch (_) { return false; }
+    };
+    const done = () => {
+      if (entry.contentMeasuredFor === entry.tapAt) return;
+      entry.contentMeasuredFor = entry.tapAt;
+      recordMetric(kind, 'content-ready');
+    };
+    if (check()) { requestAnimationFrame(done); return; }
+    let observer = null;
+    try {
+      observer = new MutationObserver(() => { if (check()) { observer.disconnect(); done(); } });
+      observer.observe(win.document.documentElement, { childList: true, subtree: true });
+    } catch (_) { return; }
+    setTimeout(() => observer?.disconnect(), 10000);
   }
   function message(text, failed = false) {
     if (!status) {
@@ -119,13 +161,75 @@
   // They are never populated with invented feed/profile data.
   let coldShell=null;
   function hideColdShell() { if(coldShell)coldShell.hidden=true; }
+  // Destination-shaped cold skeleton (Phase 1a). Shown only while a tab
+  // document is genuinely cold — warm switches never see it, and usable
+  // retained content is never replaced by a skeleton. Decorative blocks
+  // are aria-hidden; the status line and Search/Create inputs stay real
+  // and keep handing their state to the loaded page.
+  function skeletonBlocks(kind) {
+    const wrap=document.createElement('div');wrap.className='fu-skeleton';wrap.setAttribute('aria-hidden','true');
+    const block=(cls)=>{const el=document.createElement('div');el.className='fu-skel '+cls;wrap.append(el);return el;};
+    if(kind==='video'){
+      block('fu-skel-video');
+      const rail=block('fu-skel-rail');for(let i=0;i<4;i++){const dot=document.createElement('div');dot.className='fu-skel fu-skel-dot';rail.append(dot);}
+    } else if(kind==='profile'){
+      const head=block('fu-skel-profile-head');
+      const avatar=document.createElement('div');avatar.className='fu-skel fu-skel-avatar';head.append(avatar);
+      const lines=document.createElement('div');lines.className='fu-skel-lines';
+      for(const w of ['55%','35%']){const line=document.createElement('div');line.className='fu-skel fu-skel-line';line.style.width=w;lines.append(line);}
+      head.append(lines);
+      const grid=block('fu-skel-grid');for(let i=0;i<6;i++){const cell=document.createElement('div');cell.className='fu-skel fu-skel-cell';grid.append(cell);}
+    } else if(kind==='search'){
+      for(let i=0;i<5;i++){
+        const row=block('fu-skel-row');
+        const avatar=document.createElement('div');avatar.className='fu-skel fu-skel-avatar fu-skel-avatar-sm';row.append(avatar);
+        const lines=document.createElement('div');lines.className='fu-skel-lines';
+        for(const w of ['60%','40%']){const line=document.createElement('div');line.className='fu-skel fu-skel-line';line.style.width=w;lines.append(line);}
+        row.append(lines);
+      }
+    } else if(kind==='create'){
+      block('fu-skel-composer');block('fu-skel-line');block('fu-skel-line fu-skel-line-short');
+    } else {
+      for(let i=0;i<3;i++){block('fu-skel-card');}
+    }
+    return wrap;
+  }
+  function ensureSkeletonStyles() {
+    if(document.getElementById('fu-cold-shell-styles'))return;
+    const style=document.createElement('style');style.id='fu-cold-shell-styles';
+    style.textContent=`
+      .fu-skeleton{display:flex;flex-direction:column;gap:16px;margin-top:20px}
+      .fu-skel{background:var(--surface-2,var(--card,#e8e8ee));border-radius:14px;animation:fu-skel-pulse 1.4s ease-in-out infinite}
+      @keyframes fu-skel-pulse{0%,100%{opacity:.55}50%{opacity:1}}
+      @media (prefers-reduced-motion:reduce){.fu-skel{animation:none}}
+      .fu-skel-card{height:220px}.fu-skel-composer{height:150px}
+      .fu-skel-line{height:14px;border-radius:7px}.fu-skel-line-short{width:45%}
+      .fu-skel-row{display:flex;gap:12px;align-items:center;background:none;animation:none}
+      .fu-skel-avatar{width:72px;height:72px;border-radius:50%;flex:none}
+      .fu-skel-avatar-sm{width:46px;height:46px}
+      .fu-skel-lines{flex:1;display:flex;flex-direction:column;gap:8px}
+      .fu-skel-profile-head{display:flex;gap:16px;align-items:center;background:none;animation:none}
+      .fu-skel-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:none;animation:none}
+      .fu-skel-cell{aspect-ratio:1;border-radius:6px}
+      .fu-skel-video{height:min(62vh,560px);border-radius:18px;background:#1a1a22}
+      .fu-skel-rail{position:absolute;right:22px;bottom:120px;display:flex;flex-direction:column;gap:16px;background:none;animation:none}
+      .fu-skel-dot{width:46px;height:46px;border-radius:50%;background:#26262f}
+    `;
+    document.head.append(style);
+  }
   function showColdShell(kind) {
+    ensureSkeletonStyles();
     if (!coldShell) {
       coldShell=document.createElement('section');coldShell.dataset.fuMounted='shell';
       coldShell.style.cssText='position:fixed;inset:0;z-index:19001;background:var(--bg,#fff);color:var(--text,#111);padding:24px 20px calc(var(--bottom-nav-clearance,84px) + 24px);overflow:auto';
       document.body.append(coldShell);
     }
     const entry=stateFor(kind);
+    // Video is always dark, including its cold skeleton, in both themes.
+    const dark=kind==='video';
+    coldShell.style.background=dark?'#000':'var(--bg,#fff)';
+    coldShell.style.color=dark?'#fff':'var(--text,#111)';
+    coldShell.dataset.fuColdKind=kind;
     coldShell.replaceChildren();coldShell.hidden=false;
     const title=document.createElement('h1');title.textContent=kind==='video'?'Video':kind[0].toUpperCase()+kind.slice(1);coldShell.append(title);
     const hint=document.createElement('p');hint.setAttribute('role','status');hint.textContent='Loading content…';coldShell.append(hint);
@@ -143,6 +247,8 @@
         hint.textContent='Loading publishing tools. Your draft stays here while they load.';
       } else hint.textContent='Type a search. Results load when the search service is ready.';
     }
+    coldShell.append(skeletonBlocks(kind));
+    requestAnimationFrame(()=>recordMetric(kind,'cold-shell'));
   }
   function transferColdState(kind,win) {
     const entry=stateFor(kind),doc=win.document;
@@ -160,7 +266,7 @@
     const entry=stateFor(kind); if(entry.loaded)return; entry.loaded=true; clearTimeout(entry.timeout);
     const frame=frames.get(kind); if (frame) { frame.dataset.loaded='true'; syncTheme(frame); }
     transferColdState(kind,win);
-    if (desired===kind) activate(kind); else { pause(win); entry.state='Suspended'; }
+    if (desired===kind) { activate(kind); measureContent(kind); } else { pause(win); entry.state='Suspended'; }
   }
   function makeFrame(kind) {
     if (frames.has(kind)) return frames.get(kind);
@@ -193,6 +299,11 @@
     return frame;
   }
   function fail(kind) {
+    // A failed background pre-warm must not leave a broken hidden frame
+    // that blocks the real tap later; evict it and allow recreation.
+    if (kind==='search' && desired!==kind && frames.has(kind)) {
+      clearTimeout(stateFor(kind).timeout); evict(kind); prewarmedSearch=false; return;
+    }
     if (desired!==kind || !valid()) return;
     const entry=stateFor(kind);clearTimeout(entry.timeout);
     if(coldShell && !coldShell.hidden){
@@ -229,7 +340,9 @@
     if(!loading)try { win.FreeUpperScreen?.resume(); } catch (_) {}
     announce(kind); message('');
     document.documentElement.toggleAttribute('data-nav-keyboard',!loading && !!win?.document?.documentElement.hasAttribute('data-nav-keyboard'));
-    window.dispatchEvent(new CustomEvent(handoff?'fu-tab-content-ready':'fu-tab-active',{detail:{kind,state:entry.state,mode:entry.wasWarm?'warm':'cold',ms:performance.now()-(entry.requestedAt || performance.now())}}));
+    const activeMetric=recordMetric(kind,'tab-active');
+    window.dispatchEvent(new CustomEvent(handoff?'fu-tab-content-ready':'fu-tab-active',{detail:{kind,state:entry.state,mode:entry.wasWarm?'warm':'cold',ms:performance.now()-(entry.requestedAt || performance.now()),tapToActiveMs:activeMetric.ms}}));
+    if(!loading)measureContent(kind);
   }
   // WebKit limits History API writes to 100 / 10 seconds. Normal taps keep
   // their entries; sustained bursts coalesce to the latest tab at most every
@@ -271,6 +384,9 @@
     }
     desired=kind; stateFor(kind).own=push;
     stateFor(kind).requestedAt=performance.now();stateFor(kind).wasWarm=kind===host || !!stateFor(kind).loaded;
+    const tap=window.__fuNavTap;
+    stateFor(kind).tapAt=(tap && tap.key===kind && performance.now()-tap.at<5000)?tap.at:stateFor(kind).requestedAt;
+    stateFor(kind).contentMeasuredFor=null;
     announce(kind); // the persistent bar responds in the tap task
     if(push)recordTabHistory(kind);
     const frame=kind===host?null:makeFrame(kind);
@@ -282,8 +398,8 @@
     if(resetting)return;
     if(resetRoot && window.FreeUpperScreen)resetting=true;
     cancelTabHistory();
-    ++generation; pendingKind=null; prefetchedOwn=false;
-    clearTimeout(idle); idle=null; clearTimeout(expiry); expiry=null;
+    ++generation; pendingKind=null; prefetchedOwn=false; prewarmedSearch=false;
+    clearTimeout(idle); idle=null; if(searchIdle!==null && typeof cancelIdleCallback==='function')cancelIdleCallback(searchIdle); clearTimeout(searchIdle); searchIdle=null; clearTimeout(expiry); expiry=null;
     for (const [kind,frame] of frames) { clearTimeout(stateFor(kind).timeout); pause(frame.contentWindow); try{frame.contentWindow.FreeUpperScreen?.dispose();}catch(_){} frame.remove(); }
     frames.clear(); snapshots.clear(); screens.clear(); coldShell?.replaceChildren();coldShell?.remove();coldShell=null;
     if (host==='profile') window.ProfileMounted?.suspend();
@@ -311,6 +427,39 @@
       if (host==='profile') window.ProfileMounted?.prefetchOwn(); else makeFrame('profile');
     },250);
   }
+  // Phase 1a: idle pre-warm of Search only (Video/Create are Phase 1b,
+  // not approved). Respects offline, Save-Data and slow connections;
+  // never for guests (valid() requires an authenticated session), never
+  // while hidden or typing, and clear() destroys the frame on logout /
+  // account switch like every retained tab.
+  function searchPrewarmAllowed() {
+    if (!valid() || host==='search' || frames.has('search') || prewarmedSearch) return false;
+    if (navigator.onLine===false) return false;
+    const connection=navigator.connection;
+    if (connection?.saveData) return false;
+    if (connection?.effectiveType && /^(slow-2g|2g)$/.test(connection.effectiveType)) return false;
+    if (document.visibilityState==='hidden') return false;
+    return true;
+  }
+  function scheduleSearchPrewarm(attempt=0) {
+    if (searchIdle!==null || prewarmedSearch || host==='search') return;
+    if (host==='home' && !window.__fuInitialHydrated) return;
+    const version=generation;
+    const run=() => {
+      searchIdle=null;
+      if (version!==generation || !valid()) return;
+      const typing=document.activeElement?.matches?.('input, textarea, [contenteditable="true"]');
+      if (typing || document.visibilityState==='hidden') {
+        if (attempt<4) scheduleSearchPrewarm(attempt+1);
+        return;
+      }
+      if (!searchPrewarmAllowed()) return;
+      prewarmedSearch=true;
+      makeFrame('search');
+    };
+    if (typeof requestIdleCallback==='function') searchIdle=requestIdleCallback(run,{timeout:2500});
+    else searchIdle=setTimeout(run,1200);
+  }
   function expireLease() {
     if(!sessionValid()){clear(true);return;}
     expiry=setTimeout(expireLease,Math.min(2147483647,Math.max(1,Math.ceil(session.expiresAt-Date.now()))));
@@ -330,7 +479,7 @@
     expiry=setTimeout(expireLease,Math.min(2147483647,Math.max(1,Math.ceil(session.expiresAt-Date.now()))));
     rootVisible(active===host);
     if (host==='profile' && !window.__freeupperProfileLoading && !window.ProfileMounted?.status().loaded) window.ProfileMounted?.prepareVisible(session,{own:false});
-    schedulePrefetch();
+    schedulePrefetch(); scheduleSearchPrewarm();
     if (pendingKind) { const next=pendingKind; pendingKind=null; request(next); }
   }
   async function bind() {
@@ -357,6 +506,7 @@
     },
     getSession:() => valid()?{...session}:null,
     getActive:() => active,
+    metrics:() => navMetrics.map(m=>({...m})),
     status:() => ({active,desired,documents:frames.size+1,limit:MAX_FRAMES+1,snapshots:snapshots.size,screens:Object.fromEntries([...screens].map(([k,v])=>[k,v.state]))})
   };
   window.addEventListener('popstate',e => {
@@ -376,8 +526,8 @@
   document.addEventListener('themeChanged',() => { for (const frame of frames.values()) syncTheme(frame); });
   const resize=()=>{for(const frame of frames.values())syncLayout(frame);};
   window.addEventListener('resize',resize);window.visualViewport?.addEventListener('resize',resize);
-  window.addEventListener('fu-app-hydrated',schedulePrefetch);
-  window.addEventListener('fu-profile-view-ready',schedulePrefetch);
+  window.addEventListener('fu-app-hydrated',()=>{schedulePrefetch();scheduleSearchPrewarm();});
+  window.addEventListener('fu-profile-view-ready',()=>{schedulePrefetch();scheduleSearchPrewarm();});
   document.addEventListener('profileUpdated',bind); document.addEventListener('userRefreshed',bind);
   // Owned guest renderers refresh the local profile mirror too. With no
   // authenticated lease/screens, that is not an account boundary to reset.
@@ -386,7 +536,8 @@
   // an account boundary via accept(); a mirror mismatch alone must never
   // reset/reload the launch document. Rebind to recheck the real session.
   window.addEventListener('storage',e => { if (e.key==='freeupper_user_profile' || /auth-token/.test(e.key||'')) bind(); });
-  document.addEventListener('visibilitychange',() => { if (!valid() && session) bind(); });
+  document.addEventListener('visibilitychange',() => { if (!valid() && session) bind(); else if (document.visibilityState==='visible') scheduleSearchPrewarm(); });
+  window.addEventListener('online',scheduleSearchPrewarm);
   window.AuthUser?.onChange?.(() => bind());
   if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',bind,{once:true}); else bind();
 })();
