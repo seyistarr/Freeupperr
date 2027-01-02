@@ -53,24 +53,46 @@ test('verified badge is FreeUpper seal badge, exact class and SVG', () => {
   assert.doesNotMatch(headerSrc, /border-radius:\s*50%.*verified|mini-badge/);
 });
 
-test('birthday client: boolean RPC only, fail-closed, scope-guarded', () => {
-  assert.match(html, /rpc\('get_profile_birthday_today'/);
+test('birthday client: owner timezone, boolean RPC only, fail-closed', () => {
+  // No viewer timezone is sent: the owner's timezone decides server-side.
+  assert.match(html, /rpc\('get_profile_birthday_today', \{ p_profile_id: id \}\)/);
+  assert.doesNotMatch(html, /get_profile_birthday_today', \{[^}]*p_timezone/);
   assert.match(html, /result\.data === true/);
   assert.match(html, /scope !== _profileScopeVersion \|\| id !== targetUserId/);
   assert.match(html, /clearProfileBirthday\(\)/);
+  // Owner-only timezone capture from the owner's own device, fire-and-forget.
+  assert.match(html, /rpc\('set_my_timezone', \{ p_timezone: tz \}\)/);
+  assert.match(html, /Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/);
+  assert.match(html, /id !== profileViewerScope\(\)/);
+  assert.match(html, /id !== profileLocalViewerScope\(\)/);
+  assert.match(html, /request\.catch\(function\(\) \{\}\)/);
   // DOB is never selected by the profile page.
   assert.doesNotMatch(html, /select\([^)]*\bdob\b/);
   assert.doesNotMatch(html, /date_of_birth/);
 });
 
-test('migration: boolean only, definer, search_path, anon+authenticated', () => {
+test('migration: owner timezone primary, signup country, UTC last resort', () => {
+  assert.match(migration, /add column if not exists timezone text/i);
+  assert.match(migration, /revoke all on table public\.profile_setup from public, anon, authenticated/i);
+  assert.match(migration, /create or replace function public\.set_my_timezone\(p_timezone text\)/i);
+  assert.match(migration, /v_user uuid := auth\.uid\(\)/i);
+  assert.match(migration, /pg_catalog\.pg_timezone_names/i);
+  assert.match(migration, /revoke all on function public\.set_my_timezone\(text\)\s+from public, anon, authenticated/i);
+  assert.match(migration, /grant execute on function public\.set_my_timezone\(text\)\s+to authenticated/i);
+  assert.match(migration, /birthday_timezone_for_country/i);
+  assert.match(migration, /when 'NG' then 'Africa\/Lagos'/i);
+  assert.match(migration, /coalesce\(s\.detected_country_code, s\.home_country_code\)/i);
+  assert.doesNotMatch(migration, /profile_country_code/i);
+  assert.match(migration, /v_tz := 'UTC'/i);
   assert.match(migration, /returns boolean/i);
   assert.match(migration, /security definer/i);
   assert.match(migration, /set search_path = ''/i);
   assert.match(migration, /coalesce\(s\.date_of_birth, p\.dob::date\)/i);
-  assert.match(migration, /revoke all on function public\.get_profile_birthday_today\(uuid, text\)\s+from public, anon, authenticated/i);
-  assert.match(migration, /grant execute on function public\.get_profile_birthday_today\(uuid, text\)\s+to anon, authenticated/i);
-  assert.doesNotMatch(migration, /grant select[^;]*dob/i);
+  assert.match(migration, /drop function if exists public\.get_profile_birthday_today\(uuid, text\)/i);
+  assert.match(migration, /create or replace function public\.get_profile_birthday_today\(\s+p_profile_id uuid\s+\)/i);
+  assert.match(migration, /revoke all on function public\.get_profile_birthday_today\(uuid\)\s+from public, anon, authenticated/i);
+  assert.match(migration, /grant execute on function public\.get_profile_birthday_today\(uuid\)\s+to anon, authenticated/i);
+  assert.doesNotMatch(migration, /grant select[^;]*(dob|timezone)/i);
   assert.match(migration, /February 29 birthdays are celebrated on March 1/);
 });
 
@@ -96,42 +118,129 @@ test('birthday CSS: coral cap, ring light, confetti, reduced motion', () => {
   assert.match(confettiSrc, /IntersectionObserver/);
 });
 
-test('RPC behaviour in PGlite: today, coalesce, suspended, invalid tz, grants', async () => {
+test('RPC behaviour in PGlite: owner timezone, fallbacks, DST, privacy', async () => {
   const db = new PGlite();
+  // DOB with the same month/day as today in a zone (Feb 29 safe).
+  const dobTodayIn = (zone) => `(SELECT CASE WHEN extract(month from d) = 2 AND extract(day from d) = 29
+      THEN DATE '1992-02-29'
+      ELSE make_date(1990, extract(month from d)::int, extract(day from d)::int) END
+    FROM (SELECT (now() AT TIME ZONE '${zone}')::date AS d) s)`;
+  const id = (n) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated;
+    CREATE SCHEMA auth;
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
+      $$ SELECT nullif(current_setting('app.user_id', true), '')::uuid $$;
+    GRANT EXECUTE ON FUNCTION auth.uid() TO public;
     CREATE TABLE public.profiles(id uuid PRIMARY KEY, dob date, suspended boolean DEFAULT false);
-    CREATE TABLE public.profile_setup(user_id uuid PRIMARY KEY, date_of_birth date);
+    CREATE TABLE public.profile_setup(
+      user_id uuid PRIMARY KEY,
+      setup_required boolean NOT NULL DEFAULT true,
+      setup_status text NOT NULL DEFAULT 'pending',
+      date_of_birth date,
+      detected_country_code text, detected_region text,
+      home_country_code text, home_region text,
+      updated_at timestamptz NOT NULL DEFAULT now());
+  `);
+  // 1 stored tz (Kiritimati, UTC+14) wins over signup country (US/Hawaii,
+  // UTC-10): those local dates always differ, and DOB is Kiritimati today.
+  // 2 signup-country fallback NG -> Africa/Lagos.
+  // 3 invalid stored tz falls through to signup country NG.
+  // 4 unknown country -> UTC last resort.
+  // 5 invalid stored tz + unknown country -> UTC.
+  // 6 suspended, 7 missing DOB, 8 profiles.dob fallback (setup DOB null),
+  // 9 setup DOB wins over profiles.dob, 10/11 timezone capture users.
+  await db.exec(`
     INSERT INTO public.profiles(id, dob, suspended) VALUES
-      ('00000000-0000-4000-8000-000000000001', NULL, false),
-      ('00000000-0000-4000-8000-000000000002', '1990-06-15', false),
-      ('00000000-0000-4000-8000-000000000003', NULL, true),
-      ('00000000-0000-4000-8000-000000000004', NULL, false);
-    INSERT INTO public.profile_setup(user_id, date_of_birth) VALUES
-      ('00000000-0000-4000-8000-000000000001', (now() AT TIME ZONE 'Africa/Lagos')::date - interval '30 years'),
-      ('00000000-0000-4000-8000-000000000003', (now() AT TIME ZONE 'Africa/Lagos')::date - interval '30 years');
+      ('${id(1)}', NULL, false), ('${id(2)}', NULL, false),
+      ('${id(3)}', NULL, false), ('${id(4)}', NULL, false),
+      ('${id(5)}', NULL, false), ('${id(6)}', NULL, true),
+      ('${id(7)}', NULL, false),
+      ('${id(8)}', ${dobTodayIn('Africa/Lagos')}, false),
+      ('${id(9)}', DATE '1990-06-15', false),
+      ('${id(10)}', NULL, false), ('${id(11)}', NULL, false);
+    INSERT INTO public.profile_setup(user_id, date_of_birth, detected_country_code, detected_region, home_country_code, home_region) VALUES
+      ('${id(1)}', ${dobTodayIn('Pacific/Kiritimati')}, 'US', 'Hawaii', 'US', 'Hawaii'),
+      ('${id(2)}', ${dobTodayIn('Africa/Lagos')}, 'NG', 'Lagos', NULL, NULL),
+      ('${id(3)}', ${dobTodayIn('Africa/Lagos')}, 'NG', NULL, NULL, NULL),
+      ('${id(4)}', ${dobTodayIn('UTC')}, 'ZZ', NULL, NULL, NULL),
+      ('${id(5)}', ${dobTodayIn('UTC')}, NULL, NULL, NULL, NULL),
+      ('${id(6)}', ${dobTodayIn('Africa/Lagos')}, 'NG', NULL, NULL, NULL),
+      ('${id(7)}', NULL, 'NG', NULL, NULL, NULL),
+      ('${id(8)}', NULL, NULL, NULL, NULL, NULL),
+      ('${id(9)}', ${dobTodayIn('Africa/Lagos')}, 'NG', NULL, NULL, NULL),
+      ('${id(11)}', NULL, NULL, NULL, NULL, NULL);
   `);
   await db.exec(migration);
+  await db.exec(`
+    UPDATE public.profile_setup SET timezone = 'Pacific/Kiritimati' WHERE user_id = '${id(1)}';
+    UPDATE public.profile_setup SET timezone = 'Not/AZone' WHERE user_id IN ('${id(3)}', '${id(5)}');
+    UPDATE public.profile_setup SET timezone = 'Africa/Lagos' WHERE user_id = '${id(8)}';
+  `);
   const q = async (sql) => (await db.query(sql)).rows[0].v;
-  // Birthday today via profile_setup coalesce.
-  assert.equal(await q(`SELECT public.get_profile_birthday_today('00000000-0000-4000-8000-000000000001','Africa/Lagos') AS v`), true);
-  // Not birthday (June 15 unless today is June 15 in Lagos — guard).
-  const june15 = await q(`SELECT (extract(month from (now() AT TIME ZONE 'Africa/Lagos'))=6 AND extract(day from (now() AT TIME ZONE 'Africa/Lagos'))=15) AS v`);
-  assert.equal(await q(`SELECT public.get_profile_birthday_today('00000000-0000-4000-8000-000000000002','Africa/Lagos') AS v`), june15);
-  // Suspended and missing DOB and unknown profile fail closed.
-  assert.equal(await q(`SELECT public.get_profile_birthday_today('00000000-0000-4000-8000-000000000003','Africa/Lagos') AS v`), false);
-  assert.equal(await q(`SELECT public.get_profile_birthday_today('00000000-0000-4000-8000-000000000004','Africa/Lagos') AS v`), false);
-  assert.equal(await q(`SELECT public.get_profile_birthday_today('00000000-0000-4000-8000-000000000099','Africa/Lagos') AS v`), false);
-  // Invalid timezone fails closed, never errors.
-  assert.equal(await q(`SELECT public.get_profile_birthday_today('00000000-0000-4000-8000-000000000001','Not/AZone') AS v`), false);
-  assert.equal(await q(`SELECT public.get_profile_birthday_today(NULL,'Africa/Lagos') AS v`), false);
-  // anon + authenticated can execute; result type is boolean only.
+  const birthday = (n) => q(`SELECT public.get_profile_birthday_today('${id(n)}') AS v`);
+  assert.equal(await birthday(1), true, 'stored owner timezone wins over signup country');
+  assert.equal(await birthday(2), true, 'signup-country fallback');
+  assert.equal(await birthday(3), true, 'invalid stored timezone falls through to signup country');
+  assert.equal(await birthday(4), true, 'unknown country uses UTC');
+  assert.equal(await birthday(5), true, 'invalid stored timezone + no country uses UTC');
+  assert.equal(await birthday(6), false, 'suspended fails closed');
+  assert.equal(await birthday(7), false, 'missing DOB fails closed');
+  assert.equal(await birthday(8), true, 'profiles.dob fallback');
+  assert.equal(await birthday(9), true, 'profile_setup DOB coalesce wins');
+  assert.equal(await q(`SELECT public.get_profile_birthday_today('${id(99)}') AS v`), false);
+  assert.equal(await q(`SELECT public.get_profile_birthday_today(NULL) AS v`), false);
+  // Boolean only, and no viewer-timezone parameter exists to differ by viewer.
+  assert.equal(await q(`SELECT pg_typeof(public.get_profile_birthday_today('${id(1)}'))::text AS v`), 'boolean');
+  assert.equal(await q(`SELECT pg_get_function_identity_arguments(
+      'public.get_profile_birthday_today(uuid)'::regprocedure) AS v`), 'p_profile_id uuid');
+  // DST + Feb 29 window logic at fixed instants (America/New_York).
+  const at = (dob, tz, instant) =>
+    q(`SELECT public.birthday_is_today(DATE '${dob}', '${tz}', '${instant}'::timestamptz) AS v`);
+  assert.equal(await at('1990-03-14', 'America/New_York', '2027-03-14T04:30:00Z'), false);
+  assert.equal(await at('1990-03-14', 'America/New_York', '2027-03-14T05:30:00Z'), true);
+  assert.equal(await at('1990-03-14', 'America/New_York', '2027-03-15T04:30:00Z'), false, 'EDT offset after spring forward');
+  assert.equal(await at('1990-11-07', 'America/New_York', '2027-11-07T04:30:00Z'), true);
+  assert.equal(await at('1990-11-07', 'America/New_York', '2027-11-08T04:30:00Z'), true, '25-hour fall-back day');
+  assert.equal(await at('1990-11-07', 'America/New_York', '2027-11-08T05:30:00Z'), false);
+  assert.equal(await at('1992-02-29', 'Africa/Lagos', '2027-02-28T12:00:00Z'), false);
+  assert.equal(await at('1992-02-29', 'Africa/Lagos', '2027-03-01T12:00:00Z'), true, 'Feb 29 -> Mar 1 non-leap');
+  assert.equal(await at('1992-02-29', 'Africa/Lagos', '2028-02-29T12:00:00Z'), true, 'Feb 29 in leap year');
+  assert.equal(await at('1992-02-29', 'Africa/Lagos', '2028-03-01T12:00:00Z'), false);
+  // anon + authenticated viewers get the same boolean; neither can read
+  // the private setup row (DOB/timezone) or run owner capture as anon.
   for (const role of ['anon', 'authenticated']) {
     await db.exec(`SET ROLE ${role}`);
     try {
-      assert.equal(await q(`SELECT public.get_profile_birthday_today('00000000-0000-4000-8000-000000000001','Africa/Lagos') AS v`), true);
+      assert.equal(await birthday(1), true, `${role} viewer sees owner window`);
+      await assert.rejects(db.query(`SELECT timezone FROM public.profile_setup LIMIT 1`));
+      await assert.rejects(db.query(`SELECT date_of_birth FROM public.profile_setup LIMIT 1`));
     } finally { await db.exec('RESET ROLE'); }
   }
+  await db.exec('SET ROLE anon');
+  try {
+    await assert.rejects(db.query(`SELECT public.set_my_timezone('Africa/Lagos') AS v`));
+  } finally { await db.exec('RESET ROLE'); }
+  // Owner capture: creates a legacy-exempt row without forcing setup,
+  // validates the zone, and preserves a pending setup state.
+  await db.exec(`SET ROLE authenticated; SELECT set_config('app.user_id', '${id(10)}', false)`);
+  try {
+    assert.equal(await q(`SELECT public.set_my_timezone('Africa/Lagos') AS v`), true);
+    assert.equal(await q(`SELECT public.set_my_timezone('Not/AZone') AS v`), false);
+  } finally { await db.exec(`RESET ROLE; SELECT set_config('app.user_id', '', false)`); }
+  assert.equal(await q(`SELECT timezone || ':' || setup_status || ':' || setup_required::text AS v
+    FROM public.profile_setup WHERE user_id = '${id(10)}'`), 'Africa/Lagos:legacy_exempt:false');
+  await db.exec(`SET ROLE authenticated; SELECT set_config('app.user_id', '${id(11)}', false)`);
+  try {
+    assert.equal(await q(`SELECT public.set_my_timezone('Europe/London') AS v`), true);
+  } finally { await db.exec(`RESET ROLE; SELECT set_config('app.user_id', '', false)`); }
+  assert.equal(await q(`SELECT timezone || ':' || setup_status AS v
+    FROM public.profile_setup WHERE user_id = '${id(11)}'`), 'Europe/London:pending');
+  // No authenticated user -> capture fails closed, never raises.
+  await db.exec('SET ROLE authenticated');
+  try {
+    assert.equal(await q(`SELECT public.set_my_timezone('Africa/Lagos') AS v`), false);
+  } finally { await db.exec('RESET ROLE'); }
 });
 
 test('React header renders parity + birthday only when boolean true', { timeout: 60000 }, async () => {

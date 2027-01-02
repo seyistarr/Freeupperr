@@ -2780,22 +2780,42 @@
             }
             var _actionRelationshipKey = null, _actionRelationshipTarget = null;
 
-            // Birthday: boolean only from the server (never DOB). Shown to
-            // the owner and to other users viewing the profile. Fail-closed
-            // on any error, including before the migration is applied.
+            // Birthday: boolean only from the server (never DOB, age, or the
+            // owner's timezone). The owner's timezone decides the window, so
+            // no viewer timezone is sent and every viewer sees the same
+            // celebration. Fail-closed on any error, including before the
+            // migration is applied.
             var _birthdayForId = null, _birthdayValue = false, _birthdayKey = '';
+            var _timezoneCaptureKey = '';
             function clearProfileBirthday() {
                 _birthdayForId = null; _birthdayValue = false; _birthdayKey = '';
             }
+            function captureOwnTimezone(id) {
+                if (!id || !window.sb || id !== profileViewerScope() ||
+                    id !== profileLocalViewerScope()) return;
+                var tz = '';
+                try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+                if (!tz) return;
+                var key = id + ':' + tz;
+                if (key === _timezoneCaptureKey) return;
+                _timezoneCaptureKey = key;
+                // Owner-only, fire-and-forget: capture failure must never
+                // break signup, login, or the profile. The value is stored
+                // privately server-side and is never shown to viewers.
+                try {
+                    var request = window.sb.rpc('set_my_timezone', { p_timezone: tz });
+                    if (request && typeof request.catch === 'function') request.catch(function() {});
+                } catch (e) {}
+            }
             function refreshProfileBirthday(id) {
                 if (!id || !window.sb) return;
-                var tz = 'Etc/UTC';
-                try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (e) {}
-                var key = _profileScopeVersion + ':' + id + ':' + new Date().toDateString();
+                // Re-check at most every 15 minutes within one profile scope
+                // so a retained header can pick up the owner's midnight.
+                var key = _profileScopeVersion + ':' + id + ':' + Math.floor(Date.now() / 900000);
                 if (key === _birthdayKey) return;
                 _birthdayKey = key;
                 var scope = _profileScopeVersion;
-                window.sb.rpc('get_profile_birthday_today', { p_profile_id: id, p_timezone: tz })
+                window.sb.rpc('get_profile_birthday_today', { p_profile_id: id })
                     .then(function(result) {
                         if (scope !== _profileScopeVersion || id !== targetUserId) return;
                         _birthdayForId = id;
@@ -3767,6 +3787,7 @@
                     birthday: _birthdayForId === (profile.id || targetUserId) ? _birthdayValue : false
                 });
                 refreshProfileBirthday(profile.id || targetUserId);
+                captureOwnTimezone(profile.id || targetUserId);
                 document.getElementById('qrName').textContent = profile.display_name || 'Guest';
                 document.getElementById('qrHandle').textContent = '@' + (profile.display_username || profile.username || 'user');
                 document.getElementById('blockUsernameTarget').textContent = profile.display_username || profile.username || 'user';
