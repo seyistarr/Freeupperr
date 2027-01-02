@@ -154,9 +154,13 @@ every gate at preparation time (trusted in-dispatch event, signed-in
 account, toggle, visibility, active screen, one-sound-per-tap) and
 unlocks audio inside that tap, returning an opaque, single-use,
 15-second token bound to that account and post. Server confirmation
-calls `confirmInteraction(token)`, which re-checks toggle, account,
-visibility, screen and expiry before playing; rejection, undo,
-menu-open, expiry, replay and forged tokens are silent
+calls `confirmInteraction(token, postId)`, which first validates
+that the expected post/action binding matches the binding prepared
+in the tap — a mismatch, or a missing/empty expected binding, is
+silent and still consumes the single-use token — then re-checks
+toggle, account, visibility, screen and expiry before playing;
+rejection, undo, menu-open, expiry, replay, forged tokens and
+binding mismatches are silent
 (`discardInteraction(token)` on failure paths). Only `repost` may be
 prepared; no token means untrusted code or server events alone can
 never play it. Behaviour is proven in

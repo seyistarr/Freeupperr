@@ -2440,7 +2440,7 @@ let galleryAccountEpoch=0;
 
             try {
                 const result = await window.PostsAPI.toggleRepostAPI(v.id, comment || '');
-                if (result.reposted) { try { window.FUSound?.confirmInteraction?.(repostSound); } catch (_) {} }
+                if (result.reposted) { try { window.FUSound?.confirmInteraction?.(repostSound, v.id); } catch (_) {} }
                 else { try { window.FUSound?.discardInteraction?.(repostSound); } catch (_) {} }
                 v.myRepost = result.reposted;
                 v.myRepostText = result.comment || '';

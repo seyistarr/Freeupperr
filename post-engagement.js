@@ -122,8 +122,8 @@
         try { return window.FUSound?.prepareInteraction?.('repost', postId) || null; }
         catch (_) { return null; }
     };
-    const confirmRepostSound = token => {
-        try { window.FUSound?.confirmInteraction?.(token); } catch (_) {}
+    const confirmRepostSound = (token, postId) => {
+        try { window.FUSound?.confirmInteraction?.(token, postId); } catch (_) {}
     };
     const discardRepostSound = token => {
         try { window.FUSound?.discardInteraction?.(token); } catch (_) {}
@@ -491,7 +491,7 @@
                 }
                 patch.myRepost = reposted;
                 data().patch(postId, patch, 'repost');
-                if (reposted) confirmRepostSound(repostSound);
+                if (reposted) confirmRepostSound(repostSound, postId);
                 else discardRepostSound(repostSound);
             } catch (err) {
                 discardRepostSound(repostSound);

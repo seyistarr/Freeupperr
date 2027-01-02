@@ -48,7 +48,7 @@ test('Post System owns all four triggers, turning-on only', () => {
   assert.ok(eng.indexOf("sound('save')") < eng.indexOf('if (hooks.toggleBookmark)'), 'bookmark sounds before hook');
   // Repost: prepared in the tap, played only on server confirmation.
   assert.match(eng, /const repostSound = optimistic \? prepareRepostSound\(postId\) : null/);
-  assert.match(eng, /if \(reposted\) confirmRepostSound\(repostSound\)/);
+  assert.match(eng, /if \(reposted\) confirmRepostSound\(repostSound, postId\)/);
   assert.match(eng, /discardRepostSound\(repostSound\)/);
   assert.doesNotMatch(eng, /sound\('repost'\)/);
   // Quote: Compose Bubble only for an already signed-in tap.
@@ -73,7 +73,7 @@ test('video.html surface triggers all four, turning-on only', () => {
   assert.match(player, /if \(!v\.saved\) window\.FUSound\?\.interaction\?\.\('save'\)/);
   // Repost prepared in tap, confirmed only after server success.
   assert.match(player, /const repostSound = \(!v\.myRepost && !options\.silent\)\s*\n\s*\? prepareRepostSound\(v\.id\) : null/);
-  assert.match(player, /if \(result\.reposted\) \{ try \{ window\.FUSound\?\.confirmInteraction/);
+  assert.match(player, /if \(result\.reposted\) \{ try \{ window\.FUSound\?\.confirmInteraction\?\.\(repostSound, v\.id\)/);
   assert.doesNotMatch(player, /interaction\?\.\('repost'\)/);
   assert.match(player, /if \(!engagementSignedIn\(\)\) \{ showToast\(window\.fuT\('Please sign in to quote'\)/);
   assert.match(player, /window\.FUSound\?\.interaction\?\.\('quote'\);\s*\n\s*openSheet\('quoteSheet'\)/);
@@ -91,9 +91,10 @@ test('Home and profile legacy handlers sound only when turning on', () => {
   assert.ok(bookmarkFn.indexOf('Please sign in to bookmark') < bookmarkFn.indexOf("interaction?.('save')"),
     'bookmark auth before sound');
   // Repost paths prepare in the tap and confirm on server success.
-  assert.match(index, /const repostSound = editing \? null : prepareRepostSound\(repostQuoteTargetId\)/);
+  assert.match(index, /const repostSound = editing \? null : prepareRepostSound\(targetId\)/);
   assert.match(index, /const repostSound = undoing \? null : prepareRepostSound\(id\)/);
-  assert.match(index, /if \(result && result\.reposted\) confirmRepostSound\(repostSound\)/);
+  assert.match(index, /if \(result && result\.reposted\) confirmRepostSound\(repostSound, id\)/);
+  assert.match(index, /confirmRepostSound\(repostSound, targetId\)/);
   assert.doesNotMatch(index, /interaction\?\.\('repost'\)/);
   assert.match(index, /if \(engagementSignedIn\(\)\) window\.FUSound\?\.interaction\?\.\('quote'\)/);
   // Menu-open is silent.
@@ -107,7 +108,7 @@ test('Home and profile legacy handlers sound only when turning on', () => {
   assert.match(profile, /if \(knownPost && !knownPost\.bookmarkedByMe\) window\.FUSound\?\.interaction\?\.\('save'\)/);
   assert.match(profile, /knownRepost && !\(knownRepost\.repostedByMe \?\? knownRepost\.myRepost\)/);
   assert.match(profile, /prepareRepostSound\(postId\)/);
-  assert.match(profile, /confirmInteraction\?\.\(repostSound\)/);
+  assert.match(profile, /confirmInteraction\?\.\(repostSound, postId\)/);
   assert.doesNotMatch(profile, /interaction\?\.\('repost'\)/);
 });
 

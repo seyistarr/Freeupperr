@@ -80,7 +80,7 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
    .replace('async function toggleRepost(idx, comment, options = {}) {','async function toggleRepost(idx, comment) {')
    .replace(/^[ \t]*if \(!engagementSignedIn\(\)\) \{ showToast\(window\.fuT\('Please sign in to repost'\), 'o'\); return; \}\n/m,'')
    .replace(/^[ \t]*\/\/ Bubble Loop is prepared[\s\S]*?\? prepareRepostSound\(v\.id\) : null;\n/m,'')
-   .replace(/^[ \t]*if \(result\.reposted\) \{ try \{ window\.FUSound\?\.confirmInteraction\?\.\(repostSound\); \} catch \(_\) \{\} \}\n/m,'')
+   .replace(/^[ \t]*if \(result\.reposted\) \{ try \{ window\.FUSound\?\.confirmInteraction\?\.\(repostSound, v\.id\); \} catch \(_\) \{\} \}\n/m,'')
    .replace(/^[ \t]*else \{ try \{ window\.FUSound\?\.discardInteraction\?\.\(repostSound\); \} catch \(_\) \{\} \}\n/m,'')
    .replace(/^[ \t]*try \{ window\.FUSound\?\.discardInteraction\?\.\(repostSound\); \} catch \(_\) \{\}\n/m,'')
    .replace('toggleRepost(idx, comment, { silent: true });','toggleRepost(idx, comment);')

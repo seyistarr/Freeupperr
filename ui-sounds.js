@@ -161,7 +161,10 @@
   // active screen, one-sound-per-tap dedupe) and unlocks audio inside
   // that tap, returning an opaque single-use token bound to this
   // account + action binding (post id); server confirms ->
-  // confirmInteraction(token) re-checks toggle/account/visibility/
+  // confirmInteraction(token, expectedBinding) validates that the
+  // expected post/action binding matches the one prepared (a
+  // mismatch, or a missing/empty expected binding, is silent and
+  // still consumes the token), re-checks toggle/account/visibility/
   // screen/expiry and plays through the tap-authorized path;
   // rejection, undo or timeout -> discardInteraction(token), silence.
   // No token (untrusted code, server events alone) can never play, and
@@ -197,9 +200,12 @@
     return record;
   }
   function discardInteraction(token) { return !!takePrepared(token); }
-  function confirmInteraction(token) {
-    const record = takePrepared(token);
-    if (!record || Date.now() > record.expiresAt ||
+  function confirmInteraction(token, expectedBinding) {
+    const record = takePrepared(token); // consumed even on mismatch
+    if (!record || record.type !== 'repost' ||
+        expectedBinding === undefined || expectedBinding === null ||
+        expectedBinding === '' || String(expectedBinding) !== record.binding ||
+        Date.now() > record.expiresAt ||
         record.epoch !== epoch || record.userId !== userId || !userId ||
         !interactionsEnabled || document.visibilityState !== 'visible' ||
         window.FreeUpperScreen?.isActive?.() === false) return false;

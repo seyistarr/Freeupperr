@@ -75,7 +75,7 @@ test('Home Repost confirmation plays once and Undo is silent, both preserve and 
   Object.assign(f.sandbox,{homeRepostTarget:'p1',repostQuoteTargetId:'p1',pendingHomeReposts:new Set(),allPosts:[{id:'p1'}],closeHomeRepostMenu(){},closeRepostQuoteModal(){},reloadPosts:async()=>{},renderUI(){},showToast(){},
    engagementSignedIn:()=>true,
    prepareRepostSound:id=>f.sound.prepareInteraction('repost',id),
-   confirmRepostSound:t=>f.sound.confirmInteraction(t),
+   confirmRepostSound:(t,id)=>f.sound.confirmInteraction(t,id),
    discardRepostSound:t=>f.sound.discardInteraction(t)});
   f.sandbox.window.fuT=s=>s;
   f.sandbox.window.AuthUser={requireAuth:callback=>callback()};

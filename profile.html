@@ -4566,7 +4566,7 @@
                     } else {
                         var inserted = await window.sb.from('reposts').insert({ user_id: user.id, post_id: postId });
                         if (inserted && inserted.error) throw inserted.error;
-                        try { window.FUSound?.confirmInteraction?.(repostSound); } catch (_) {}
+                        try { window.FUSound?.confirmInteraction?.(repostSound, postId); } catch (_) {}
                         showToast(window.fuT('Reposted'), 'g');
                     }
                 } catch (err) {

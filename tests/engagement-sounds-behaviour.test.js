@@ -23,6 +23,19 @@ const slice = (src, from, to) => {
   return src.slice(a, b);
 };
 
+// Records every confirmInteraction(token, binding) the real page
+// handlers make, delegating to the real engine so playback (or
+// silence) is genuine, not stubbed.
+const spyConfirm = f => {
+  const calls = [];
+  const original = f.sandbox.window.FUSound.confirmInteraction;
+  f.sandbox.window.FUSound.confirmInteraction = (token, binding) => {
+    calls.push(binding);
+    return original(token, binding);
+  };
+  return calls;
+};
+
 // ─── Sound engine: prepare / confirm / discard ─────────────────────
 
 test('prepared repost plays Bubble Loop exactly once, only on confirm', async () => {
@@ -31,16 +44,16 @@ test('prepared repost plays Bubble Loop exactly once, only on confirm', async ()
   f.activate(() => { token = f.sound.prepareInteraction('repost', 'p1'); });
   assert.ok(token, 'token issued inside trusted tap');
   assert.deepEqual(f.frequencies, [], 'preparation itself is silent');
-  assert.equal(f.sound.confirmInteraction(token), true);
+  assert.equal(f.sound.confirmInteraction(token, 'p1'), true);
   assert.deepEqual(f.frequencies, [430, 860, 760, 1520], 'one Bubble Loop');
-  assert.equal(f.sound.confirmInteraction(token), false, 'replay refused');
+  assert.equal(f.sound.confirmInteraction(token, 'p1'), false, 'replay refused');
   assert.equal(f.frequencies.length, 4);
 });
 
 test('forged, missing, wrong-type and unbound tokens never play', async () => {
   const f = await fixture();
   for (const forged of [null, undefined, 'repost', {}, Object.freeze({}), 42]) {
-    assert.equal(f.sound.confirmInteraction(forged), false);
+    assert.equal(f.sound.confirmInteraction(forged, 'p1'), false);
     assert.equal(f.sound.discardInteraction(forged), false);
   }
   f.activate(() => {
@@ -49,6 +62,30 @@ test('forged, missing, wrong-type and unbound tokens never play', async () => {
     assert.equal(f.sound.prepareInteraction('repost', ''), null);
   });
   assert.deepEqual(f.frequencies, []);
+});
+
+test('confirmation validates the prepared post binding; mismatch is silent and consumes', async () => {
+  const f = await fixture();
+  // Prepared for post A, confirmed for post B: silent, and the
+  // token is consumed so confirming A afterwards also fails.
+  const tokenA = f.activate(() => f.sound.prepareInteraction('repost', 'postA'));
+  assert.ok(tokenA);
+  assert.equal(f.sound.confirmInteraction(tokenA, 'postB'), false, 'binding mismatch refused');
+  assert.deepEqual(f.frequencies, [], 'mismatch is silent');
+  assert.equal(f.sound.confirmInteraction(tokenA, 'postA'), false, 'mismatch consumed the token');
+  assert.deepEqual(f.frequencies, []);
+  // Missing/empty expected binding never plays and also consumes.
+  for (const missing of [undefined, null, '']) {
+    const token = f.activate(() => f.sound.prepareInteraction('repost', 'postA'));
+    assert.ok(token);
+    assert.equal(f.sound.confirmInteraction(token, missing), false, 'missing binding refused');
+    assert.equal(f.sound.confirmInteraction(token, 'postA'), false, 'consumed');
+  }
+  assert.deepEqual(f.frequencies, [], 'no Bubble Loop without the exact binding');
+  // Matching binding plays exactly once.
+  const token = f.activate(() => f.sound.prepareInteraction('repost', 'postA'));
+  assert.equal(f.sound.confirmInteraction(token, 'postA'), true);
+  assert.deepEqual(f.frequencies, [430, 860, 760, 1520], 'one Bubble Loop for the bound post');
 });
 
 test('preparation enforces every gate at tap time', async () => {
@@ -76,30 +113,30 @@ test('toggle off, account switch, expiry and discard before confirmation are sil
     const f = await fixture();
     const token = f.activate(() => f.sound.prepareInteraction('repost', 'p1'));
     f.sound.setInteractionsEnabled(false);
-    assert.equal(f.sound.confirmInteraction(token), false);
+    assert.equal(f.sound.confirmInteraction(token, 'p1'), false);
     f.sound.setInteractionsEnabled(true);
-    assert.equal(f.sound.confirmInteraction(token), false, 'consumed, not revived');
+    assert.equal(f.sound.confirmInteraction(token, 'p1'), false, 'consumed, not revived');
     assert.deepEqual(f.frequencies, []);
   }
   { // account switch before confirmation
     const f = await fixture();
     const token = f.activate(() => f.sound.prepareInteraction('repost', 'p1'));
     await f.login('bob');
-    assert.equal(f.sound.confirmInteraction(token), false);
+    assert.equal(f.sound.confirmInteraction(token, 'p1'), false);
     assert.deepEqual(f.frequencies, []);
   }
   { // expired token (15s TTL; fixture advance is +2s per call)
     const f = await fixture();
     const token = f.activate(() => f.sound.prepareInteraction('repost', 'p1'));
     for (let i = 0; i < 8; i++) f.advance();
-    assert.equal(f.sound.confirmInteraction(token), false);
+    assert.equal(f.sound.confirmInteraction(token, 'p1'), false);
     assert.deepEqual(f.frequencies, []);
   }
   { // discard (rejection / undo path)
     const f = await fixture();
     const token = f.activate(() => f.sound.prepareInteraction('repost', 'p1'));
     assert.equal(f.sound.discardInteraction(token), true);
-    assert.equal(f.sound.confirmInteraction(token), false);
+    assert.equal(f.sound.confirmInteraction(token, 'p1'), false);
     assert.deepEqual(f.frequencies, []);
   }
 });
@@ -115,7 +152,7 @@ test('one tap prepares at most once and cannot also play an immediate sound', as
   assert.ok(first);
   assert.equal(second, null, 'duplicate host+controller prepare deduped');
   assert.equal(immediate, false);
-  assert.equal(f.sound.confirmInteraction(first), true);
+  assert.equal(f.sound.confirmInteraction(first, 'p1'), true);
   assert.equal(f.frequencies.length, 4, 'exactly one Bubble Loop for the tap');
 });
 
@@ -394,12 +431,14 @@ test('Home repost menu: confirmed plays once, rejected/undo/guest silent, quote 
   {
     const gate = deferred();
     const { f, handlers } = await homeFixture({ api: { toggleRepostAPI: () => gate.promise } });
+    const confirmBindings = spyConfirm(f);
     f.activate(() => handlers.homeRepostDo());
     await f.flush();
     assert.deepEqual(f.frequencies, [], 'silent before confirmation');
     gate.resolve({ reposted: true, count: 1 });
     await f.flush();
     assert.deepEqual(f.frequencies, [430, 860, 760, 1520]);
+    assert.deepEqual(confirmBindings, ['p1'], 'Home confirms with the prepared post binding');
   }
   for (const [opts, label] of [
     [{ api: { toggleRepostAPI: async () => { throw Error('offline'); } } }, 'rejected'],
@@ -464,6 +503,80 @@ test('Home guests: like/bookmark silent; signed-in bookmark sounds once', async 
   assert.equal(f.frequencies.length, 7, 'bookmark once more');
 });
 
+test('Home Explore repost submit: runtime handler confirms with tap-time binding', async () => {
+  // Exercises the real repostSubmitBtn handler from index.html
+  // (not source-pattern assertions): confirmed plays once with the
+  // correct binding even if the modal target changes mid-flight;
+  // rejected and guest stay silent.
+  async function run({ uid = 'alice', api }) {
+    const f = await fixture({ uid });
+    const html = read('index.html');
+    Object.assign(f.sandbox, {
+      repostQuoteTargetId: 'p1', allPosts: [{ id: 'p1', repostCount: 0 }],
+      closeRepostQuoteModal() {}, reloadPosts: async () => {},
+      renderUI() {}, showToast() {},
+      getCurrentUser: () => uid ? { id: uid, isLoggedIn: true } : { id: 'guest', isLoggedIn: false },
+    });
+    f.sandbox.window.fuT = s => s;
+    f.sandbox.window.AuthUser = {
+      getCurrentUser: f.sandbox.getCurrentUser,
+      requireAuth: fn => { if (uid) fn(); }, openModal() {},
+    };
+    f.sandbox.window.PostsAPI = api;
+    f.sandbox.window.IndexInteractions = { notify() {} };
+    vm.runInContext(slice(html, '            function engagementSignedIn()', '            function updateNavAvatar'), f.sandbox);
+    const elements = {
+      repostQuoteInput: { value: '', addEventListener() {} },
+      repostRemoveBtn: { style: { display: 'none' }, addEventListener() {} },
+      repostSubmitBtn: { textContent: 'Repost', disabled: false,
+        addEventListener(_type, fn) { this._handler = fn; } },
+    };
+    f.sandbox.document.getElementById = id => elements[id];
+    vm.runInContext(slice(html, "            document.getElementById('repostSubmitBtn').addEventListener",
+      "            document.getElementById('repostRemoveBtn').addEventListener"), f.sandbox);
+    return { f, submit: elements.repostSubmitBtn._handler };
+  }
+  { // confirmed; modal target switches to another post while awaiting
+    const gate = deferred();
+    const apiCalls = [];
+    const { f, submit } = await run({ api: {
+      toggleRepostAPI: id => { apiCalls.push(id); return gate.promise; },
+    } });
+    const confirmBindings = spyConfirm(f);
+    f.activate(() => submit());
+    await f.flush();
+    assert.deepEqual(f.frequencies, [], 'silent before server confirmation');
+    f.sandbox.repostQuoteTargetId = 'p2'; // target changed mid-flight
+    gate.resolve({ reposted: true, count: 1 });
+    await f.flush();
+    assert.deepEqual(apiCalls, ['p1'], 'API called for the tap-time post');
+    assert.deepEqual(confirmBindings, ['p1'], 'confirmed with the tap-time binding, not p2');
+    assert.deepEqual(f.frequencies, [430, 860, 760, 1520], 'one Bubble Loop');
+  }
+  { // rejected
+    const { f, submit } = await run({ api: {
+      toggleRepostAPI: async () => { throw Error('offline'); },
+    } });
+    const confirmBindings = spyConfirm(f);
+    f.activate(() => submit());
+    await f.flush();
+    assert.deepEqual(confirmBindings, [], 'rejection never confirms');
+    assert.deepEqual(f.frequencies, [], 'rejection silent');
+  }
+  { // guest: no preparation, no confirmation, no sound
+    let apiCalls = 0;
+    const { f, submit } = await run({ uid: null, api: {
+      toggleRepostAPI: async () => { apiCalls++; return { reposted: true, count: 1 }; },
+    } });
+    const confirmBindings = spyConfirm(f);
+    f.activate(() => submit());
+    await f.flush();
+    assert.equal(apiCalls, 0, 'guest action does not proceed');
+    assert.deepEqual(confirmBindings, []);
+    assert.deepEqual(f.frequencies, [], 'guest silent');
+  }
+});
+
 // ─── Profile surface ───────────────────────────────────────────────
 
 async function profileFixture({ uid = 'alice', post, select, insert, remove } = {}) {
@@ -499,12 +612,14 @@ test('Profile repost: confirmed plays once, rejected/undo/guest silent', async (
       select: { data: null, error: null },
       insert: () => gate.promise,
     });
+    const confirmBindings = spyConfirm(f);
     f.activate(() => { f.sandbox.window.toggleRepost('p1'); });
     await f.flush();
     assert.deepEqual(f.frequencies, [], 'silent before insert confirms');
     gate.resolve({ error: null });
     await f.flush();
     assert.deepEqual(f.frequencies, [430, 860, 760, 1520]);
+    assert.deepEqual(confirmBindings, ['p1'], 'Profile confirms with the prepared post binding');
   }
   const rejected = await profileFixture({
     post: { id: 'p1', repostedByMe: false },

@@ -2237,8 +2237,8 @@
                         window.FUSound?.prepareInteraction?.('repost', postId) ?? null;
                 } catch (_) { return null; }
             }
-            function confirmRepostSound(token) {
-                try { window.FUSound?.confirmInteraction?.(token); } catch (_) {}
+            function confirmRepostSound(token, postId) {
+                try { window.FUSound?.confirmInteraction?.(token, postId); } catch (_) {}
             }
             function discardRepostSound(token) {
                 try { window.FUSound?.discardInteraction?.(token); } catch (_) {}
@@ -2838,6 +2838,10 @@
 
             document.getElementById('repostSubmitBtn').addEventListener('click', async () => {
                 if (!repostQuoteTargetId) return;
+                // Capture the target at tap time so preparation, the
+                // API call and confirmation all bind the same post,
+                // even if the modal target changes while awaiting.
+                const targetId = repostQuoteTargetId;
                 const quote = document.getElementById('repostQuoteInput').value.trim();
                 const editing = document.getElementById('repostRemoveBtn').style.display === 'block';
                 if (!(window.AuthUser && window.AuthUser.requireAuth)) { showToast(window.fuT('Please sign in to repost'),
@@ -2847,7 +2851,7 @@
                 // the repost is active. A guest deferred past signup
                 // prepares nothing and stays silent. Editing an
                 // existing repost comment is not a new repost.
-                const repostSound = editing ? null : prepareRepostSound(repostQuoteTargetId);
+                const repostSound = editing ? null : prepareRepostSound(targetId);
                 window.AuthUser.requireAuth(async () => {
                     const submitBtn = document.getElementById('repostSubmitBtn');
                     const prevText = submitBtn.textContent;
@@ -2855,13 +2859,13 @@
                     submitBtn.textContent = window.fuT('Reposting...');
                     try {
                         const result = (editing && window.PostsAPI.updateRepostComment) ?
-                            await window.PostsAPI.updateRepostComment(repostQuoteTargetId, quote) :
-                            await window.PostsAPI.toggleRepostAPI(repostQuoteTargetId, quote);
-                        if (!editing && result && result.reposted) confirmRepostSound(repostSound);
+                            await window.PostsAPI.updateRepostComment(targetId, quote) :
+                            await window.PostsAPI.toggleRepostAPI(targetId, quote);
+                        if (!editing && result && result.reposted) confirmRepostSound(repostSound, targetId);
                         else discardRepostSound(repostSound);
-                        const post = allPosts.find(p => p.id === repostQuoteTargetId);
+                        const post = allPosts.find(p => p.id === targetId);
                         if (post && typeof result.count === 'number') post.repostCount = result.count;
-                        window.IndexInteractions?.notify(repostQuoteTargetId, 'repost');
+                        window.IndexInteractions?.notify(targetId, 'repost');
                         await reloadPosts();
                         renderUI();
                         showToast(window.fuT('✓ Reposted successfully'));
@@ -2957,7 +2961,7 @@
                     pendingHomeReposts.add(id);
                     try {
                         const result = await window.PostsAPI.toggleRepostAPI(id, '');
-                        if (result && result.reposted) confirmRepostSound(repostSound);
+                        if (result && result.reposted) confirmRepostSound(repostSound, id);
                         else discardRepostSound(repostSound);
                         const post = allPosts.find(p => p.id === id);
                         if (post) { post.myRepost = !!result.reposted; if (typeof result.count === 'number') post.repostCount = result.count; }
