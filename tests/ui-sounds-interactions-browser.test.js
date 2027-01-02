@@ -57,6 +57,7 @@ test('trusted mouse, touch and keyboard actions sound once, preserve Video likes
     await page.evaluate(source => {
       window.videoPosts = [{ id: 'v1', likes: 0, liked: false }];
       window.likeWrites = 0; window.fmtNum = String; window.showToast = () => {};
+      window.engagementSignedIn = () => true; // alice session above; handler auth gate
       window.PostsAPI = { async toggleLike() { window.likeWrites++; return { liked: window.likeWrites % 2 === 1, count: window.likeWrites % 2 }; } };
       (0, eval)(source);
       const button = document.createElement('button'); button.id = 'realVideoLike'; button.textContent = 'Like video';

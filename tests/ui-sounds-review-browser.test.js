@@ -86,7 +86,7 @@ test('Video failure, interruption recovery, offline activation, rapid taps and o
   const video=await readFile('video.html','utf8');
   const handler=video.slice(video.indexOf('        async function toggleLike(idx)'),video.indexOf('        async function toggleSave(idx)'));
   await h.page.evaluate(source=>{
-   window.videoPosts=[{id:'fixture-video',liked:false,likes:0}];window.fmtNum=String;
+   window.videoPosts=[{id:'fixture-video',liked:false,likes:0}];window.fmtNum=String;window.engagementSignedIn=()=>true;
    window.messages=[];window.showToast=message=>messages.push(message);window.writes=0;window.timings=[];
    const original=FUSound.interaction;
    FUSound.interaction=(...args)=>{const start=performance.now();const value=original(...args);timings.push(performance.now()-start);return value;};
