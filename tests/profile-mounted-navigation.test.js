@@ -66,6 +66,13 @@ test(`${engine}${pwa?'/PWA':''}: Home → Profile → Home restores complete fir
  assert.equal(await f.locator('#statPosts').textContent(),'40');assert.equal(await h.page.locator('iframe[data-fu-mounted=profile]').evaluate(el=>getComputedStyle(el).visibility),'hidden');
  assert.equal(await f.evaluate(()=>calls.filter(c=>c.kind==='page').length),1);assert.equal(await f.evaluate(()=>calls.filter(c=>c.kind==='page')[0].limit),24);
  assert.equal(await f.evaluate(()=>calls.filter(c=>c.kind==='can_view_profile_tab').length),0);
+ // Phase 1a idle Search pre-warm is an intended extra document. WebKit
+ // has no requestIdleCallback, so it uses the 1200ms timer and can land
+ // after Profile is ready (Chromium idle usually fires earlier). Wait
+ // for that one pre-warm document before capturing the count, then the
+ // final assertion proves Home/Profile navigation itself loads none.
+ await h.page.waitForFunction(()=>document.querySelector('iframe[data-fu-mounted="search"]'),null,{timeout:10000});
+ assert.equal(h.documents.filter(url=>url.startsWith('/search')).length,1);
  const marker=await h.page.evaluate(()=>pageMarker);const documentCount=h.documents.length;
  const first=await h.page.evaluate(async()=>{const start=performance.now();document.querySelector('[data-nav-key="profile"]').click();await new Promise(requestAnimationFrame);const win=document.querySelector('iframe[data-fu-mounted=profile]').contentWindow;return {ms:performance.now()-start,name:win.document.getElementById('displayName').textContent,posts:win.document.getElementById('statPosts').textContent,cards:win.document.querySelectorAll('#panel-posts .grid-card').length,skeletons:win.document.querySelectorAll('#panel-posts .skl-block').length};});
  assert.equal(first.name,'viewer name');assert.equal(first.posts,'40');assert.equal(first.cards,24);assert.equal(first.skeletons,0);t.diagnostic(`warm first RAF: ${first.ms.toFixed(1)}ms`);

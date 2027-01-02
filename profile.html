@@ -4061,7 +4061,10 @@
             // ─── RENDER TAB ────────────────────────────────────────────
             function renderTab(tab, data) {
                 if(viewerIsBlockedByPrivacy)return;
-                window.ProfileContent?.pause();
+                // ProfileContent.render owns pause/commit: pausing here first
+                // would destroy already-rendered Notes/Gallery before a
+                // same-context refresh can preserve them content-first.
+                if(tab==='market')window.ProfileContent?.pause();
                 if(window.ProfileContent && tab!=='market'){
                     var container=document.getElementById('panel-'+tab);
                     if(container){window.ProfileContent.render({container,tab,owner:targetUserId,cardHTML:buildGridPostCard,openPost:window.openPostFromGrid});return;}
