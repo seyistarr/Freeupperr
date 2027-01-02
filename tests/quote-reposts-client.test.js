@@ -64,6 +64,9 @@ test('video and Explore legacy behavior remains unchanged apart from additive in
    .replace('js/screen-lifecycle.js?v=floating-pill-nav-v1','js/screen-lifecycle.js?v=sidebar-v1')
    .replace('video-shell.js?v=floating-pill-nav-v1','video-shell.js?v=gallery-v1')
    .replace('video-player.js?v=engagement-sparkle-v1','video-player.js?v=gallery-v1')
+   // v2.5.21 silent comment success in inlined player: normalize back
+   // to the legacy toast line for the whole-file hash gate.
+   .replace('// Silent success (v2.5.21): comment in list is feedback.', "showToast(parentId ? 'Reply posted' : 'Comment posted');")
    .replace('<svg viewBox="0 0 24 24" data-fu-nav-icon="video"></svg>','<svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>');
   const legacy=soundNeutral.replaceAll('side-nav.css?v=sidebar-v1','side-nav.css').replaceAll('side-nav.js?v=sidebar-v1','side-nav.js?v=clean-urls-v1').replaceAll('js/screen-lifecycle.js?v=sidebar-v1','js/screen-lifecycle.js?v=native-tabs-v1').replaceAll('bottom-nav.js?v=sidebar-v1','bottom-nav.js?v=native-tabs-v1').replaceAll('js/screen-lifecycle.js?v=native-tabs-v1','js/screen-lifecycle.js?v=clean-urls-v1').replaceAll('bottom-nav.js?v=native-tabs-v1','bottom-nav.js?v=clean-urls-v1');
   // Approved fullscreen video author header: 17px display name, 14px handle,
