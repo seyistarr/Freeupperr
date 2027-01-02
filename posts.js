@@ -397,6 +397,9 @@
       views: safeNumber(row.views),
       comments: safeNumber(row.comment_count),
       likes: safeNumber(row.like_count),
+      // Canonical like count for Home/Post System readers. Without this,
+      // a reloaded post (loadPostById) rendered 0 likes on Home (v2.5.20).
+      reactions: { like: safeNumber(row.like_count) },
       repostCount: safeNumber(row.repost_count),
       bookmarkCount: safeNumber(row.bookmark_count),
       shareCount: safeNumber(row.share_count),

@@ -168,7 +168,7 @@
                     const score = p => {
                         const ah = (Date.now() - new Date(p.timestamp || p.date)) / 36e5;
                         const commentCount = Array.isArray(p.comments) ? p.comments.filter(c => c.approved !== false).length : (p.comments || 0);
-                        const eg = (p.views || 0) + ((p.reactions.like || 0) * 2) + (commentCount * 2);
+                        const eg = (p.views || 0) + ((p.reactions?.like ?? p.likes ?? 0) * 2) + (commentCount * 2);
                         return (eg / Math.pow(ah + 2, 1.5)) * (1 + (jitter.get(p.id) || 0));
                     };
                     return (score(b) * (uc.includes(b.category) ? 1.4 : 1)) - (score(a) * (uc.includes(a.category) ? 1.4 : 1));

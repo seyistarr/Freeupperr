@@ -334,6 +334,6 @@ test('ownership gates: direct Notes, per-surface scroll, single close, disposal'
   assert.match(docs, /External adapters/);
   // Release pins.
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.19'/);
-  assert.match(sw, /freeupper-pwa-v86-home-content-first-v1/);
+  assert.match(sw, /APP_VERSION = '2\.5\.20'/);
+  assert.match(sw, /freeupper-pwa-v87-like-count-fix-v1/);
 });
