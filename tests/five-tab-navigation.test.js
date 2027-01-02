@@ -304,7 +304,14 @@ test('ten-second feed: Profile prefetch overlaps warm navigation without reloadi
   await h.waitForProfileRequest();
   const profileURL='/profile.html?fuMounted=1';
   // Phase 1a: exactly one idle Search pre-warm joins the Profile prefetch.
+  // Idle scheduling is engine-timed (requestIdleCallback / fallback delay),
+  // so wait for the Search document request itself before asserting the
+  // exact background set; WebKit may idle later than Chromium.
   const searchURL='/search.html?fuMounted=1';
+  for(let waited=0;!h.documents.some(d=>d.url===searchURL);waited+=100){
+   if(waited>=12000) throw Error('Search pre-warm did not request its document: '+JSON.stringify(h.documents));
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }
   assert.deepEqual(h.documents.slice(visitedURLs.length).map(d=>d.url).sort(),[profileURL,searchURL].sort());
   const during=await h.page.evaluate(async()=>{
    document.querySelector('[data-nav-key=video]').click();await new Promise(requestAnimationFrame);
