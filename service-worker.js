@@ -4,16 +4,16 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.22';
-const CACHE_NAME = 'freeupper-pwa-v89-instant-switch-v1';
+const APP_VERSION = '2.5.23';
+const CACHE_NAME = 'freeupper-pwa-v90-engagement-sounds-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
   './posts.js?v=like-count-fix-v1',
   './foryou.js?v=like-count-fix-v1',
   './gallery-viewer.html',
-  './post-system.js?v=engagement-sparkle-v1',
-  './post-system.css?v=engagement-sparkle-v1',
+  './post-system.js?v=engagement-sounds-v1',
+  './post-system.css?v=engagement-sounds-v1',
   './profile-content.js?v=post-show-more-v1',
   './gallery-api.js?v=gallery-v1',
   './gallery-preview.js?v=gallery-v1',
@@ -21,7 +21,7 @@ const URLS_TO_CACHE = [
   './gallery-session.js?v=gallery-v1',
   './gallery.css?v=notes-scroll-v1',
   './video-player.css?v=gallery-v1',
-  './video-player.js?v=engagement-sparkle-v1',
+  './video-player.js?v=engagement-sounds-v1',
   './video-shell.js?v=floating-pill-nav-v1',
 
   './',
@@ -37,7 +37,7 @@ const URLS_TO_CACHE = [
   './notification.js?v=post-show-more-v1',
   './js/freeupper-routes.js?v=clean-urls-v1',
   './chat.js?v=e2ee-default-v13',
-  './ui-sounds.js?v=4',
+  './ui-sounds.js?v=5',
   './auth.js?v=profile-setup-v1',
   './settings.js?v=e2ee-default-v13',
   './chat-private-auto-backup.js?v=e2ee-default-v13',
@@ -58,7 +58,7 @@ const URLS_TO_CACHE = [
   './chat-private-text-signatures.js?v=e2ee-default-v13',
   './onboarding.js?v=profile-setup-v1',
   './onboarding-setup.js?v=profile-setup-v2',
-  './market.js?v=home-content-first-v1',
+  './market.js?v=engagement-sounds-v1',
   './explore.js?v=like-count-fix-v1',
   './index-feed.js?v=home-content-first-v1',
   './js/freeupper-time.js',

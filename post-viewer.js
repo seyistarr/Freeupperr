@@ -1935,11 +1935,11 @@
     async function toggleCommentLikeUI(btn) {
         const commentId = btn.dataset.commentId;
         if (!commentId || btn.dataset.busy === '1') return;
-        window.FUSound?.interaction?.('like');
+        const wasLiked = btn.classList.contains('liked');
+        if (!wasLiked && window.AuthUser?.getCurrentUser?.()?.isLoggedIn) window.FUSound?.interaction?.('like');
         btn.dataset.busy = '1';
 
         const countEl = btn.querySelector('.like-count');
-        const wasLiked = btn.classList.contains('liked');
         const currentCount = parseInt(countEl.dataset.count || countEl.textContent || '0', 10) || 0;
         const optimisticCount = wasLiked ? Math.max(0, currentCount - 1) : currentCount + 1;
 

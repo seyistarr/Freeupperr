@@ -1500,14 +1500,50 @@ window.FreeUpperPostCard={render:buildPostHTML};
 
     const fx = { sparkleBurst, animateLike, animateBookmark, bookmarkToast };
 
+    // Engagement sounds (Mia's chosen set, v2.5.23) are owned here so
+    // every Post System surface sounds identical, injected host hooks
+    // included: this controller sounds (like/bookmark/quote) or
+    // prepares (repost) centrally BEFORE any hook runs, and FUSound's
+    // per-tap dedupe means a host handler that also sounds can never
+    // double-play one tap. Only the turning-on action sounds: unlike /
+    // unbookmark / undo-repost / menu-open stay silent, and no sound
+    // or preparation happens before authentication is established.
+    // Repost is prepared in the trusted tap and played only when the
+    // server confirms the repost is active (see ui-sounds.js
+    // prepareInteraction); rejection/undo discard it silently. The
+    // existing Settings "Interaction sounds" toggle gates everything.
+    const sound = type => { try { window.FUSound?.interaction?.(type); } catch (_) {} };
+    const signedIn = () => {
+        try { const u = window.AuthUser?.getCurrentUser?.(); return !!(u && u.isLoggedIn); }
+        catch (_) { return false; }
+    };
+    const prepareRepostSound = postId => {
+        if (!signedIn()) return null;
+        try { return window.FUSound?.prepareInteraction?.('repost', postId) || null; }
+        catch (_) { return null; }
+    };
+    const confirmRepostSound = (token, postId) => {
+        try { window.FUSound?.confirmInteraction?.(token, postId); } catch (_) {}
+    };
+    const discardRepostSound = token => {
+        try { window.FUSound?.discardInteraction?.(token); } catch (_) {}
+    };
+
     async function toggleLike(postId) {
         if (!postId || pending.has('like:' + postId)) return;
+        // Central sound ownership: sound here, before any injected
+        // hook, when the canonical post state says this tap turns the
+        // like on. Unknown state defers to the handler below (the
+        // in-callback fallback / host handler), never a guess.
+        const knownLike = data() && data().get(postId);
+        if (signedIn() && knownLike && knownLike.likedByMe === false) sound('like');
         if (hooks.toggleLike) return hooks.toggleLike(postId);
         requireAuth(async () => {
             pending.add('like:' + postId);
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.reactions?.like ?? before.likes ?? 0;
             const optimisticLiked = !before.likedByMe;
+            if (optimisticLiked) sound('like');
             animateLike(postId, optimisticLiked);
             // Immediate optimistic count/state — no network lag.
             data().patch(postId, { likedByMe: optimisticLiked,
@@ -1530,12 +1566,15 @@ window.FreeUpperPostCard={render:buildPostHTML};
 
     async function toggleBookmark(postId, article) {
         if (!postId || pending.has('bm:' + postId)) return;
+        const knownBookmark = data() && data().get(postId);
+        if (signedIn() && knownBookmark && knownBookmark.bookmarkedByMe === false) sound('save');
         if (hooks.toggleBookmark) return hooks.toggleBookmark(postId, article);
         requireAuth(async () => {
             pending.add('bm:' + postId);
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.bookmarkCount ?? before.bookmarks ?? 0;
             const optimistic = !before.bookmarkedByMe;
+            if (optimistic) sound('save');
             animateBookmark(postId, optimistic);
             data().patch(postId, { bookmarkedByMe: optimistic,
                 bookmarkCount: Math.max(0, beforeCount + (optimistic ? 1 : -1)) }, 'bookmark-optimistic');
@@ -1807,8 +1846,12 @@ window.FreeUpperPostCard={render:buildPostHTML};
         overlay.querySelector('#fuRepostDo').addEventListener('click', () => { const id = _repostPostId; close(); toggleRepost(id); });
         overlay.querySelector('#fuRepostQuote').addEventListener('click', () => {
             const id = _repostPostId; close();
-            requireAuth(() => { (window.FreeUpperScreen?.navigationWindow || window).location.href =
-                '/create?quote=' + encodeURIComponent(id); });
+            const goQuote = () => { (window.FreeUpperScreen?.navigationWindow || window).location.href =
+                '/create?quote=' + encodeURIComponent(id); };
+            // Compose Bubble only for an already signed-in tap; a
+            // guest hears nothing before authentication.
+            if (signedIn()) { sound('quote'); goQuote(); }
+            else requireAuth(goQuote);
         });
         return overlay;
     }
@@ -1829,6 +1872,11 @@ window.FreeUpperPostCard={render:buildPostHTML};
             const before = data().get(postId) || { id: postId };
             const beforeCount = before.repostCount ?? before.reposts ?? 0;
             const optimistic = !(before.repostedByMe ?? before.myRepost);
+            // Prepare inside this trusted tap (requireAuth runs the
+            // callback synchronously only when already signed in; a
+            // guest deferred past signup gets no token). Bubble Loop
+            // itself waits for server confirmation below.
+            const repostSound = optimistic ? prepareRepostSound(postId) : null;
             data().patch(postId, { repostedByMe: optimistic, myRepost: optimistic,
                 repostCount: Math.max(0, beforeCount + (optimistic ? 1 : -1)),
                 reposts: Math.max(0, beforeCount + (optimistic ? 1 : -1)) }, 'repost-optimistic');
@@ -1843,7 +1891,10 @@ window.FreeUpperPostCard={render:buildPostHTML};
                 }
                 patch.myRepost = reposted;
                 data().patch(postId, patch, 'repost');
+                if (reposted) confirmRepostSound(repostSound, postId);
+                else discardRepostSound(repostSound);
             } catch (err) {
+                discardRepostSound(repostSound);
                 data().patch(postId, { repostedByMe: !!(before.repostedByMe ?? before.myRepost),
                     myRepost: !!(before.repostedByMe ?? before.myRepost),
                     repostCount: beforeCount, reposts: beforeCount }, 'repost-rollback');
@@ -2037,6 +2088,7 @@ window.FreeUpperPostCard={render:buildPostHTML};
 
     window.FreeUpperPostEngagement = {
         attach, toggleLike, toggleBookmark, share, repost, follow, fx,
+        prepareRepostSound, confirmRepostSound, discardRepostSound, toggleRepost,
         quoteOpen, openShareSheet, closeShareSheet,
         commentOpen, mediaOpen, authorOpen, hashtagOpen, linkOpen, contentToggle,
         _setHooks(h) { hooks = h || {}; },
@@ -3982,11 +4034,11 @@ window.FreeUpperPostCard={render:buildPostHTML};
     async function toggleCommentLikeUI(btn) {
         const commentId = btn.dataset.commentId;
         if (!commentId || btn.dataset.busy === '1') return;
-        window.FUSound?.interaction?.('like');
+        const wasLiked = btn.classList.contains('liked');
+        if (!wasLiked && window.AuthUser?.getCurrentUser?.()?.isLoggedIn) window.FUSound?.interaction?.('like');
         btn.dataset.busy = '1';
 
         const countEl = btn.querySelector('.like-count');
-        const wasLiked = btn.classList.contains('liked');
         const currentCount = parseInt(countEl.dataset.count || countEl.textContent || '0', 10) || 0;
         const optimisticCount = wasLiked ? Math.max(0, currentCount - 1) : currentCount + 1;
 
