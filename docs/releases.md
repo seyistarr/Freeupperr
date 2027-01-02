@@ -45,4 +45,6 @@ to /messages and /notifications, usable before posts load. Delivered via
 FreeUpper Smart Updates: installed apps download the new version in the
 background and offer an in-app update card; no reinstall needed.
 
+## 2.5.22 — Instant-switching Phase 1a
 
+Optimistic pill feedback on pointerdown, idle Search pre-warm (offline/Save-Data guarded), shaped cold skeletons, tap-to-content metrics. PR #177 merged as 80f2b0f with a tree identical to the green PR head b2823272, but the main regressions run failed and deploy-production was skipped; this docs-only commit retriggers the main workflow to complete Mia's approved v2.5.22 production deploy. No shipped assets or version changed.
