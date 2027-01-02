@@ -152,15 +152,15 @@ test('old generic Saved toast replaced; Home + default paths use shared fx', () 
   assert.match(eng, /bookmarkToast\(bookmarked\)/);
 });
 
-test('version/cache/asset pins bumped together to v2.5.22', () => {
+test('version/cache/asset pins bumped together to v2.5.24', () => {
   const sw = read('service-worker.js');
-  assert.match(sw, /APP_VERSION = '2\.5\.22'/);
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v89-instant-switch-v1'/);
+  assert.match(sw, /APP_VERSION = '2\.5\.24'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v91-profile-header-birthday-v1'/);
   assert.match(sw, /post-system\.js\?v=engagement-sparkle-v1/);
   assert.match(sw, /post-system\.css\?v=engagement-sparkle-v1/);
   for (const f of ['index.html', 'search.html', 'notification.html', 'profile.html']) {
     assert.match(read(f), /post-system\.js\?v=engagement-sparkle-v1/, f);
     assert.match(read(f), /post-system\.css\?v=engagement-sparkle-v1/, f);
   }
-  assert.match(read('settings.html'), /v2\.5\.22/);
+  assert.match(read('settings.html'), /v2\.5\.24/);
 });
