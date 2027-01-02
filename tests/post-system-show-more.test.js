@@ -33,8 +33,9 @@ test('show more has one shared owner (static gates)', async () => {
   assert.match(viewerCss, /\.lightbox-modal \{[^}]*background: #000/,
     'black fullscreen media viewer preserved');
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.23'/);
-  assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);});
+  assert.match(sw, /APP_VERSION = '2\.5\.24'/);
+  assert.match(sw, /freeupper-pwa-v91-profile-header-birthday-v1/);
+});
 
 test('all consumers: show more/less identical, Home and Tailwind absent', { timeout: 90000 }, async () => {
   const server = createServer(async (req, res) => {

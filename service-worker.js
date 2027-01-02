@@ -4,8 +4,8 @@ importScripts('/js/freeupper-routes.js?v=clean-urls-v1');
 // APP_VERSION is the user-facing release shown by FreeUpper Smart Updates.
 // Bump APP_VERSION and CACHE_NAME together on every release.
 // CACHE_NAME is the versioned precache that release downloads into.
-const APP_VERSION = '2.5.23';
-const CACHE_NAME = 'freeupper-pwa-v90-engagement-sounds-v1';
+const APP_VERSION = '2.5.24';
+const CACHE_NAME = 'freeupper-pwa-v91-profile-header-birthday-v1';
 const CACHE_PREFIX = 'freeupper-pwa-';
 
 const URLS_TO_CACHE = [
@@ -15,6 +15,8 @@ const URLS_TO_CACHE = [
   './post-system.js?v=engagement-sounds-v1',
   './post-system.css?v=engagement-sounds-v1',
   './profile-content.js?v=post-show-more-v1',
+  './profile-header.js?v=profile-header-birthday-v1',
+  './profile-header.css?v=profile-header-birthday-v1',
   './gallery-api.js?v=gallery-v1',
   './gallery-preview.js?v=gallery-v1',
   './inline-video.js',

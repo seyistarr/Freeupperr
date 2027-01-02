@@ -2,7 +2,7 @@
   "name": "freeupper",
   "version": "1.0.0",
   "type": "module",
-  "description": "Freeupper \u2013 a video sharing platform",
+  "description": "Freeupper – a video sharing platform",
   "main": "index.html",
   "scripts": {
     "start": "vercel dev",
@@ -11,6 +11,7 @@
     "test:profile-seo": "node --test tests/profile-seo-privacy.test.js",
     "test:bottom-nav": "node --test tests/bottom-nav-theme.test.js tests/bottom-nav-layout.test.js",
     "test:privacy-v2": "node --test --test-isolation=none tests/post-media-authorization.test.js tests/approved-asset-access.test.js tests/production-delivery-gate.test.js tests/production-media-resolver.test.js tests/post-media-disabled-handler.test.js tests/protected-media-client.test.js tests/protected-publishing-client.test.js tests/privacy-v2-pages.test.js tests/follow-approval-lifecycle.test.js tests/production-verification.test.js tests/verification-edge.test.js tests/permanent-beta.test.js tests/protected-maintenance.test.js tests/global-privacy-release.test.js tests/global-release-health.test.js tests/release-audit-guards.test.js",
+    "build:profile-header": "node scripts/build-profile-header.mjs",
     "build:cloudflare": "node cloudflare/build.mjs",
     "deploy:cloudflare": "wrangler deploy --keep-vars",
     "test:cloudflare": "node --test --test-isolation=none tests/cloudflare.test.js tests/cloudflare-post-media.test.js tests/clean-routes.test.js tests/clean-routes-browser.test.js",
@@ -26,11 +27,13 @@
     "@vercel/og": "^0.8.5",
     "cloudinary": "^2.5.1",
     "i18next": "25.6.0",
-    "react": "^18.3.1"
+    "react": "^18.3.1",
+    "react-dom": "18.3.1"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.11",
     "@playwright/test": "1.56.1",
+    "esbuild": "^0.25.5",
     "https-proxy-agent": "7.0.6",
     "miniflare": "5.20261019.2-beta",
     "vercel": "^60.1.3",

@@ -191,11 +191,11 @@ test('Phase 1a: Video cold skeleton is always dark; logout destroys pre-warmed S
 
 test('Phase 1a: version, cache and nav asset pins move together', async () => {
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.23'/); // v2.5.23 sounds release on top of Phase 1a
-  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v90-engagement-sounds-v1'/);
+  assert.match(sw, /APP_VERSION = '2\.5\.24'/);
+  assert.match(sw, /CACHE_NAME = 'freeupper-pwa-v91-profile-header-birthday-v1'/);
   for (const asset of ['bottom-nav.js', 'side-nav.js', 'profile-shell.js', 'js/screen-lifecycle.js']) {
     assert(sw.includes(`./${asset}?v=instant-switch-v1`), asset + ' precache pin');
   }
   const settings = await readFile('settings.html', 'utf8');
-  assert.match(settings, /fuAppVersionBadge">v2\.5\.23</);
+  assert.match(settings, /fuAppVersionBadge">v2\.5\.24</);
 });

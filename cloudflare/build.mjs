@@ -9,6 +9,9 @@ const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).sp
 const files = tracked.filter(p => !p.includes('/') && /\.(html|js|css|png|ico|svg|webmanifest)$/.test(p));
 files.push('robots.txt', 'sitemap.xml');
 for (const path of files) await cp(path, new URL('public/' + path, output));
+// The React profile header is bundled from src/profile-header at build time
+// so a deploy can never ship a stale committed bundle.
+execFileSync('node', ['scripts/build-profile-header.mjs', '--out', 'cloudflare/generated/public/profile-header.js'], { stdio: 'inherit' });
 // Both composer and Studio enforce authenticated server-side beta readiness.
 // Do not override their gates in generated assets.
 const swFile = new URL('public/service-worker.js', output);

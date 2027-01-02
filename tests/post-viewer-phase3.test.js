@@ -345,6 +345,7 @@ test('viewer/comments extracted; Phase 4 surfaces untouched', async () => {
     assert.doesNotMatch(src, /fu-post-viewer|FreeUpperPostViewer/, file);
   }
   const sw = await readFile('service-worker.js', 'utf8');
-  assert.match(sw, /APP_VERSION = '2\.5\.23'/);
-  assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);
-  assert.match(sw, /post-system\.js\?v=engagement-sounds-v1/);});
+  assert.match(sw, /APP_VERSION = '2\.5\.24'/);
+  assert.match(sw, /freeupper-pwa-v91-profile-header-birthday-v1/);
+  assert.match(sw, /post-system\.js\?v=engagement-sounds-v1/);
+});
