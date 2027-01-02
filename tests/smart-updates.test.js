@@ -77,8 +77,7 @@ test('worker reports its release version to the update card and Settings', async
     ports: [{ postMessage: message => replies.push(message) }]
   });
   assert.equal(JSON.stringify(replies), JSON.stringify([{
-    type: 'FU_VERSION', version: '2.5.23', cacheName: 'freeupper-pwa-v90-engagement-sounds-v1'
-  }]));
+    type: 'FU_VERSION', version: '2.5.23', cacheName: 'freeupper-pwa-v90-engagement-sounds-v1'  }]));
 });
 
 test('activate removes only obsolete FreeUpper shell caches and claims clients', async () => {

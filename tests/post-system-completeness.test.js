@@ -154,8 +154,7 @@ test('completeness boundaries: no blocking font import, unified pins, checklist 
   const repostZ = cardCss.match(/\.repost-modal-overlay \{[\s\S]*?z-index: (\d+);/);
   assert.ok(repostZ && Number(repostZ[1]) > 12200, 'repost overlay above viewer: ' + (repostZ && repostZ[1]));
   assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);
-  assert.match(sw, /APP_VERSION = '2\.5\.23'/);
-  for (const f of ['post-system.js', 'post-system.css'])
+  assert.match(sw, /APP_VERSION = '2\.5\.23'/);  for (const f of ['post-system.js', 'post-system.css'])
     assert.ok(sw.includes('./' + f + '?v=engagement-sounds-v1'), f + ' precache pin unified');
   assert.ok(!searchJs.includes("vid.preload = 'none'"), 'Search video not preload-blocked');
   assert.match(viewerCss, /\.explore-fullscreen \{/, 'identical Home post modal styled standalone');

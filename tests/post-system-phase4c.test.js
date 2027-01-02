@@ -352,5 +352,4 @@ test('Phase 4c boundaries: Search installs Post System, duplicate deleted, Profi
   assert.match(sw, /APP_VERSION = '2\.5\.23'/);
   assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);
   assert.match(sw, /search\.js\?v=post-show-more-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.23</);
-});
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.23</);});

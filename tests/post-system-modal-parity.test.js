@@ -136,5 +136,4 @@ test('no page-specific modal variants remain', async () => {
   assert.match(viewer, /function buildSinglePostHTML/, 'builder owned by standalone viewer');
   assert.match(runtime, /options\.comments \|\| options\.commentId/, 'commentId uses same modal');
   assert.match(sw, /APP_VERSION = '2\.5\.23'/);
-  assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);
-});
+  assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);});

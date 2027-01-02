@@ -10,6 +10,7 @@
     notesHandle = null,
     notesViewerOpen = false,
     context = null,
+    renderedKey = null,
     viewer = null;
   const categories = new Map();
   const escape = (s) =>
@@ -172,7 +173,6 @@
       );
     }
     if (!["posts", "love", "share", "star"].includes(tab)) return false;
-    pause();
     const version = ++generation;
     const category =
       categories.get(owner + ":" + tab) ||
@@ -180,7 +180,22 @@
       route.searchParams.get("content") === "gallery"
         ? "gallery"
         : "notes");
-    container.replaceChildren();
+    // Content-first refresh: a same-context re-render (secondary-data
+    // refresh, content change, resume) must not blank already-rendered
+    // Notes/Gallery to "Loading…" while it refetches. Keep the existing
+    // DOM until the new data is ready, then swap atomically. A context
+    // change (owner/tab/category/viewer) still wipes immediately so a
+    // previous profile's content is never shown.
+    const key = [scope(), owner, tab, category].join(":");
+    const preserve =
+      renderedKey === key &&
+      !!container.querySelector(
+        ".profile-notes-root .feed-post, .grid-3 [data-gallery-index]",
+      );
+    if (!preserve) {
+      pause();
+      container.replaceChildren();
+    }
     const tabsBar = document.getElementById("tabsBar");
     if (tabsBar)
       document.documentElement.style.setProperty(
@@ -206,15 +221,32 @@
       };
       nav.append(b);
     }
-    const root = document.createElement("div");
-    container.append(nav, root);
+    // On a preserved refresh, update the existing root in place so the
+    // nav/root never detach (no blank frame, no lost scroll/focus).
+    const root = preserve
+      ? container.children[1] || document.createElement("div")
+      : document.createElement("div");
     if (tab === "star" && owner !== scope()) {
+      pause();
+      renderedKey = null;
+      container.replaceChildren(nav, root);
       root.innerHTML =
         '<div class="empty-state">Saved content is private.</div>';
       return true;
     }
-    root.innerHTML = '<div class="empty-state">Loading…</div>';
+    if (!preserve) {
+      container.append(nav, root);
+      root.innerHTML = '<div class="empty-state">Loading…</div>';
+    }
+    const commit = () => {
+      if (!preserve) return;
+      if (category === "gallery") {
+        preview?.dispose();
+        preview = null;
+      }
+    };
     function more(page, items) {
+      root.querySelectorAll(":scope > .act-btn").forEach((b) => b.remove());
       if (!(page.hasMore ?? page.length >= 24)) return;
       const button = document.createElement("button");
       button.className = "act-btn";
@@ -227,13 +259,20 @@
         const page = await GalleryAPI.notes(owner, tab, offset);
         const posts = [...accumulated, ...page];
         if (version === generation) {
-          await notes(root, posts, version);
+          if (preserve && notesHandle && posts.length) {
+            notesHandle.update(posts);
+          } else {
+            if (preserve) pause();
+            await notes(root, posts, version);
+          }
+          renderedKey = key;
           more(page, posts);
         }
       } else {
         const page = await GalleryAPI.profile(owner, tab, offset);
         const rows = [...accumulated, ...page];
         if (version !== generation) return true;
+        commit();
         root.innerHTML = rows.length
           ? '<div class="grid-3">' +
             rows
@@ -266,10 +305,12 @@
         );
         root.querySelectorAll('[data-gallery-index]').forEach(b=>b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();b.click();}});
         preview = new window.GalleryPreviews(root);
+        renderedKey = key;
         more(page, rows);
       }
     } catch (error) {
-      if (version === generation)
+      // A failed refresh keeps the preserved content on screen.
+      if (version === generation && !preserve)
         root.innerHTML =
           '<div class="empty-state"><h3>Content unavailable</h3><p>Please try again later.</p></div>';
       console.warn("Profile content failed", error);
@@ -345,6 +386,7 @@
     contentViewer = nextViewer;
     ++generation;
     context = null;
+    renderedKey = null;
     pause();
     closeViewer();
     window.FreeUpperPostSystem?.close();
@@ -358,6 +400,7 @@
     dispose() {
       ++generation;
       context = null;
+      renderedKey = null;
       pause();
       closeViewer();
       window.FreeUpperPostSystem?.close();

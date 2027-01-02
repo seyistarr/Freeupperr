@@ -67,6 +67,56 @@
     return { avatar: '' };
   }
 
+
+  // Phase 1a instant tap feedback: move the pill on pointerdown, before
+  // shell/auth bootstrap resolves. Shared state across bottom+side nav so
+  // rapid taps are last-wins and an unconfirmed (cancelled) tap reverts to
+  // the tab that is actually active. Visual design is untouched: this only
+  // calls the existing setActive() earlier.
+  function navAnnounce(key) {
+    document.querySelectorAll('bottom-nav, side-nav').forEach(nav => nav.setActive?.(key));
+  }
+  function navRevertOptimistic(force) {
+    const state = window.__fuNavOptimistic;
+    if (!state || (state.confirmed && !force)) return;
+    clearTimeout(state.timer); window.__fuNavOptimistic = null;
+    const actual = window.FreeUpperProfileShell?.getActive?.() || state.prev;
+    if (actual) navAnnounce(actual);
+  }
+  function navOptimistic(key) {
+    const existing = window.__fuNavOptimistic;
+    const prev = existing && !existing.confirmed ? existing.prev
+      : (window.FreeUpperProfileShell?.getActive?.() || currentPageKey());
+    if (existing) clearTimeout(existing.timer);
+    window.__fuNavTap = { key, at: performance.now() };
+    if (key === prev) { window.__fuNavOptimistic = null; return; }
+    const state = { key, prev, confirmed: false, timer: null };
+    state.timer = setTimeout(() => navRevertOptimistic(false), 900);
+    window.__fuNavOptimistic = state;
+    navAnnounce(key);
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent('fu-nav-metric', { detail: { kind: key, phase: 'pill-paint', ms: performance.now() - window.__fuNavTap.at } }));
+    });
+  }
+  function navConfirm(key) {
+    let state = window.__fuNavOptimistic;
+    if (!state || state.key !== key) {
+      window.__fuNavTap = { key, at: performance.now() };
+      state = { key, prev: window.FreeUpperProfileShell?.getActive?.() || currentPageKey(), confirmed: false, timer: null };
+      window.__fuNavOptimistic = state;
+      if (key !== state.prev) navAnnounce(key);
+    }
+    state.confirmed = true; clearTimeout(state.timer);
+    // If we are still on this document seconds later and the shell never
+    // accepted the destination (failed/cancelled/auth-gated navigation),
+    // put the pill back on the tab that is actually showing.
+    state.timer = setTimeout(() => {
+      const shell = window.FreeUpperProfileShell;
+      if (window.__fuNavOptimistic === state && shell?.getActive && shell.getActive() !== key) navRevertOptimistic(true);
+      else if (window.__fuNavOptimistic === state) window.__fuNavOptimistic = null;
+    }, 4000);
+  }
+
   class SideNav extends HTMLElement {
     connectedCallback() {
       if (this._built) return;
@@ -79,12 +129,20 @@
       this.render();
       this.updateAvatar();
       this.setActive(window.FreeUpperProfileShell?.getActive() || currentPageKey());
+      this.addEventListener('pointerdown',event=>{
+        const link=event.target.closest('[data-side-key]');
+        if(!link || event.button>0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return;
+        if(!['home','search','create','video','profile'].includes(link.dataset.sideKey))return;
+        navOptimistic(link.dataset.sideKey);
+      });
+      this.addEventListener('pointercancel',()=>navRevertOptimistic(false));
       this.addEventListener('click',event=>{
         const link=event.target.closest('[data-side-key]');
         if(!link || event.defaultPrevented || event.button>0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return;
-        window.FUSound?.interaction?.('tap', event);
         const key=link.dataset.sideKey;
         if(!['home','search','create','video','profile'].includes(key))return;
+        navConfirm(key);
+        window.FUSound?.interaction?.('tap', event);
         const intent=Symbol();
         if(window.FreeUpperScreen)window.FreeUpperScreen.navigationIntent=intent;
         if(window.FreeUpperProfileShell?.request(key)){event.preventDefault();return;}
@@ -97,8 +155,8 @@
           window.FreeUpperScreen.ensureCoordinator().then(shell=>{
             if(this._pendingIntent!==window.FreeUpperScreen.navigationIntent)return;
             const next=this._pendingLink;
-            if(!shell?.request(next.dataset.sideKey))window.top.location.href=next.href;
-          }).catch(()=>{if(this._pendingIntent===window.FreeUpperScreen.navigationIntent)window.top.location.href=this._pendingLink.href;}).finally(()=>{this._loading=false;});
+            if(!shell?.request(next.dataset.sideKey)){navRevertOptimistic(true);window.top.location.href=next.href;}
+          }).catch(()=>{if(this._pendingIntent===window.FreeUpperScreen.navigationIntent){navRevertOptimistic(true);window.top.location.href=this._pendingLink.href;}}).finally(()=>{this._loading=false;});
         }
       });
 

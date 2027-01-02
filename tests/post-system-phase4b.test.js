@@ -304,5 +304,4 @@ test('Phase 4b boundaries: Notifications installs Post System, release pins', as
   assert.match(sw, /APP_VERSION = '2\.5\.23'/);
   assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);
   assert.match(sw, /notification\.js\?v=post-show-more-v1/);
-  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.23</);
-});
+  assert.match(settings, /id="fuAppVersionBadge">v2\.5\.23</);});

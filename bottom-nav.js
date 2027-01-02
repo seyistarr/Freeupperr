@@ -69,12 +69,62 @@
     return { avatar: '' };
   }
 
+
+  // Phase 1a instant tap feedback: move the pill on pointerdown, before
+  // shell/auth bootstrap resolves. Shared state across bottom+side nav so
+  // rapid taps are last-wins and an unconfirmed (cancelled) tap reverts to
+  // the tab that is actually active. Visual design is untouched: this only
+  // calls the existing setActive() earlier.
+  function navAnnounce(key) {
+    document.querySelectorAll('bottom-nav, side-nav').forEach(nav => nav.setActive?.(key));
+  }
+  function navRevertOptimistic(force) {
+    const state = window.__fuNavOptimistic;
+    if (!state || (state.confirmed && !force)) return;
+    clearTimeout(state.timer); window.__fuNavOptimistic = null;
+    const actual = window.FreeUpperProfileShell?.getActive?.() || state.prev;
+    if (actual) navAnnounce(actual);
+  }
+  function navOptimistic(key) {
+    const existing = window.__fuNavOptimistic;
+    const prev = existing && !existing.confirmed ? existing.prev
+      : (window.FreeUpperProfileShell?.getActive?.() || currentPageKey());
+    if (existing) clearTimeout(existing.timer);
+    window.__fuNavTap = { key, at: performance.now() };
+    if (key === prev) { window.__fuNavOptimistic = null; return; }
+    const state = { key, prev, confirmed: false, timer: null };
+    state.timer = setTimeout(() => navRevertOptimistic(false), 900);
+    window.__fuNavOptimistic = state;
+    navAnnounce(key);
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent('fu-nav-metric', { detail: { kind: key, phase: 'pill-paint', ms: performance.now() - window.__fuNavTap.at } }));
+    });
+  }
+  function navConfirm(key) {
+    let state = window.__fuNavOptimistic;
+    if (!state || state.key !== key) {
+      window.__fuNavTap = { key, at: performance.now() };
+      state = { key, prev: window.FreeUpperProfileShell?.getActive?.() || currentPageKey(), confirmed: false, timer: null };
+      window.__fuNavOptimistic = state;
+      if (key !== state.prev) navAnnounce(key);
+    }
+    state.confirmed = true; clearTimeout(state.timer);
+    // If we are still on this document seconds later and the shell never
+    // accepted the destination (failed/cancelled/auth-gated navigation),
+    // put the pill back on the tab that is actually showing.
+    state.timer = setTimeout(() => {
+      const shell = window.FreeUpperProfileShell;
+      if (window.__fuNavOptimistic === state && shell?.getActive && shell.getActive() !== key) navRevertOptimistic(true);
+      else if (window.__fuNavOptimistic === state) window.__fuNavOptimistic = null;
+    }, 4000);
+  }
+
   let shellLoading=null;
   function loadProfileShell() {
     if(window.FreeUpperScreen?.ensureCoordinator)return window.FreeUpperScreen.ensureCoordinator();
     if(window.FreeUpperProfileShell)return Promise.resolve(window.FreeUpperProfileShell);
     if(!shellLoading)shellLoading=new Promise((resolve,reject)=>{
-      const script=document.createElement('script');script.src='/profile-shell.js?v=floating-pill-nav-v1';
+      const script=document.createElement('script');script.src='/profile-shell.js?v=instant-switch-v1';
       script.onload=()=>resolve(window.FreeUpperProfileShell);script.onerror=()=>{shellLoading=null;reject(new Error('Profile navigation unavailable'));};
       document.head.appendChild(script);
     });
@@ -125,20 +175,27 @@
       try{if(window.parent!==window && window.parent.FreeUpperProfileShell)window.FreeUpperProfileShell=window.parent.FreeUpperProfileShell;}catch(_){}
       // Native anchors remain the fallback for guests, modified clicks, and
       // environments without authenticated session support.
+      this.addEventListener('pointerdown',event=>{
+        const link=event.target.closest('[data-nav-key]');
+        if (!link || event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        navOptimistic(link.dataset.navKey);
+      });
+      this.addEventListener('pointercancel',()=>navRevertOptimistic(false));
       this.addEventListener('click',event=>{
         const link=event.target.closest('[data-nav-key]');
         const key=link?.dataset.navKey;
         if (!link || event.defaultPrevented || event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        navConfirm(key);
         window.FUSound?.interaction?.('tap', event);
         // A later click in either component supersedes an unfinished bootstrap.
         const intent=Symbol();
         if(window.FreeUpperScreen)window.FreeUpperScreen.navigationIntent=intent;
-        if (key === currentPageKey() && !window.FreeUpperProfileShell) { event.preventDefault(); return; }
+        if (key === currentPageKey() && !window.FreeUpperProfileShell) { navRevertOptimistic(true); event.preventDefault(); return; }
         if (this._leaving) { event.preventDefault(); return; }
-        if(!getUser()?.isLoggedIn || !window.sb?.auth?.getSession){markLeaving();if(key==='create'){event.preventDefault();window.location.href='/create';}return;}
+        if(!getUser()?.isLoggedIn || !window.sb?.auth?.getSession){navRevertOptimistic(true);markLeaving();if(key==='create'){event.preventDefault();window.location.href='/create';}return;}
         const shell=window.FreeUpperProfileShell;
         if(shell?.request(key)){event.preventDefault();return;}
-        if(shell && key==='create'){event.preventDefault();window.location.href='/create';return;}
+        if(shell && key==='create'){navRevertOptimistic(true);event.preventDefault();window.location.href='/create';return;}
         if(!shell){
           event.preventDefault();
           this._pendingLink=link;this._pendingIntent=intent;
@@ -148,8 +205,8 @@
           loadProfileShell().then(next=>{
             if(!latest())return;
             const target=this._pendingLink;
-            if(!next?.request(target.dataset.navKey))window.location.href=target.href || '/create';
-          }).catch(()=>{if(latest())window.location.href=this._pendingLink.href || '/create';}).finally(()=>{this._shellPending=false;});
+            if(!next?.request(target.dataset.navKey)){navRevertOptimistic(true);window.location.href=target.href || '/create';}
+          }).catch(()=>{if(latest()){navRevertOptimistic(true);window.location.href=this._pendingLink.href || '/create';}}).finally(()=>{this._shellPending=false;});
         }
       });
       const start=()=>{if(getUser()?.isLoggedIn && window.sb?.auth?.getSession)loadProfileShell().catch(()=>{});};

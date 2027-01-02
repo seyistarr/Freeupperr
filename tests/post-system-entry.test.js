@@ -60,8 +60,7 @@ test('consumers load only the single entry; bundle matches module sources', asyn
   assert.match(sw, /APP_VERSION = '2\.5\.23'/);
   assert.match(sw, /freeupper-pwa-v90-engagement-sounds-v1/);
   assert.match(sw, /post-system\.js\?v=engagement-sounds-v1/);
-  assert.match(sw, /post-system\.css\?v=engagement-sounds-v1/);
-});
+  assert.match(sw, /post-system\.css\?v=engagement-sounds-v1/);});
 
 test('blank page with only the entry: video controls, parity, cleanup', async () => {
   const types = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' };
