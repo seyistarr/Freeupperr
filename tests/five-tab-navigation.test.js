@@ -303,7 +303,9 @@ test('ten-second feed: Profile prefetch overlaps warm navigation without reloadi
   await h.page.evaluate(()=>{window.__fuInitialHydrated=true;dispatchEvent(new Event('fu-app-hydrated'));});
   await h.waitForProfileRequest();
   const profileURL='/profile.html?fuMounted=1';
-  assert.deepEqual(h.documents.slice(visitedURLs.length).map(d=>d.url),[profileURL]);
+  // Phase 1a: exactly one idle Search pre-warm joins the Profile prefetch.
+  const searchURL='/search.html?fuMounted=1';
+  assert.deepEqual(h.documents.slice(visitedURLs.length).map(d=>d.url).sort(),[profileURL,searchURL].sort());
   const during=await h.page.evaluate(async()=>{
    document.querySelector('[data-nav-key=video]').click();await new Promise(requestAnimationFrame);
    const frame=document.querySelector('iframe[data-fu-mounted=video]'),profile=document.querySelector('iframe[data-fu-mounted=profile]');
@@ -314,10 +316,11 @@ test('ten-second feed: Profile prefetch overlaps warm navigation without reloadi
     profileState:FreeUpperProfileShell.status().screens.profile,feedPending:!frame.contentWindow.requests.includes('feed-complete')};
   });
   assert.deepEqual(during,{active:'video',videoVisible:'visible',videoActive:true,sameHome:true,sameVideo:true,sameTrack:true,profileHidden:true,profileState:'Initializing',feedPending:true});
-  // Account for precisely the one expected background request, rejecting any
-  // repeated visited tab, unexpected tab or duplicate Profile document.
-  assert.deepEqual(h.documents.filter(d=>d.url!==profileURL).map(d=>d.url),visitedURLs);
+  // Account for precisely the expected background requests, rejecting any
+  // repeated visited tab, unexpected tab or duplicate pre-warmed document.
+  assert.deepEqual(h.documents.filter(d=>d.url!==profileURL && d.url!==searchURL).map(d=>d.url),visitedURLs);
   assert.deepEqual(h.documents.filter(d=>d.url===profileURL).map(d=>d.url),[profileURL]);
+  assert.deepEqual(h.documents.filter(d=>d.url===searchURL).map(d=>d.url),[searchURL]);
   h.releaseProfile();await h.page.waitForFunction(()=>document.querySelector('iframe[data-fu-mounted=profile]')?.dataset.loaded==='true');
   assert.equal(await h.screen('profile').evaluate(()=>FreeUpperScreen.isActive()),false);
   assert.equal(await h.page.evaluate(()=>FreeUpperProfileShell.status().screens.profile),'Suspended');
